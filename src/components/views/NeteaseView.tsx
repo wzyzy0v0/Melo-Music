@@ -1,0 +1,324 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Button, Input, Tab, TabList } from '@fluentui/react-components';
+import {
+  Play20Filled,
+  QrCode20Regular,
+  RadioButton20Regular,
+  SignOut20Regular,
+} from '@fluentui/react-icons';
+import { neteaseApi } from '../../services/api';
+import { audioEngine } from '../../services/audioEngine';
+import { usePlayerStore } from '../../store/playerStore';
+import type { PlaylistSummary, Track } from '../../types/music';
+import { TrackTable } from '../TrackTable';
+
+type NcmTab = 'daily' | 'playlists' | 'toplists' | 'recommend' | 'fm';
+
+export const NeteaseView: React.FC = () => {
+  const neteaseProfile = usePlayerStore((s) => s.neteaseProfile);
+  const setNeteaseProfile = usePlayerStore((s) => s.setNeteaseProfile);
+  const neteasePlaylists = usePlayerStore((s) => s.neteasePlaylists);
+  const setNeteasePlaylists = usePlayerStore((s) => s.setNeteasePlaylists);
+  const neteaseDailySongs = usePlayerStore((s) => s.neteaseDailySongs);
+  const setNeteaseDailySongs = usePlayerStore((s) => s.setNeteaseDailySongs);
+  const neteaseRecommendPlaylists = usePlayerStore((s) => s.neteaseRecommendPlaylists);
+  const setNeteaseRecommendPlaylists = usePlayerStore((s) => s.setNeteaseRecommendPlaylists);
+  const openDetail = usePlayerStore((s) => s.openDetail);
+  const showToast = usePlayerStore((s) => s.showToast);
+
+  const [subTab, setSubTab] = useState<NcmTab>(neteaseProfile ? 'daily' : 'toplists');
+  const [toplists, setToplists] = useState<PlaylistSummary[]>([]);
+  const [fmSongs, setFmSongs] = useState<Track[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const [qrImg, setQrImg] = useState('');
+  const [qrStatus, setQrStatus] = useState('');
+  const [cookieInput, setCookieInput] = useState('');
+  const [showCookieBox, setShowCookieBox] = useState(false);
+  const pollRef = useRef<number | null>(null);
+
+  const stopPolling = () => {
+    if (pollRef.current) {
+      window.clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  };
+
+  useEffect(() => () => stopPolling(), []);
+
+  useEffect(() => {
+    if (toplists.length === 0) {
+      neteaseApi.toplists().then(setToplists).catch(() => {});
+    }
+    if (neteaseRecommendPlaylists.length === 0) {
+      neteaseApi.recommendPlaylists().then(setNeteaseRecommendPlaylists).catch(() => {});
+    }
+  }, []);
+
+  const refreshUserContent = async (uid: number) => {
+    setLoading(true);
+    try {
+      const [daily, pls, fm] = await Promise.all([
+        neteaseApi.recommendSongs().catch(() => ({ songs: [] })),
+        neteaseApi.userPlaylists(uid).catch(() => []),
+        neteaseApi.personalFm().catch(() => ({ songs: [] })),
+      ]);
+      setNeteaseDailySongs(daily.songs || []);
+      setNeteasePlaylists(pls || []);
+      setFmSongs(fm.songs || []);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!neteaseProfile) return;
+    if (neteasePlaylists.length === 0 || neteaseDailySongs.length === 0) {
+      refreshUserContent(neteaseProfile.userId);
+    }
+  }, [neteaseProfile]);
+
+  const startQrLogin = async () => {
+    stopPolling();
+    setQrStatus('正在生成二维码…');
+    try {
+      const { key, qrimg } = await neteaseApi.createQr();
+      setQrImg(qrimg);
+      setQrStatus('打开网易云 App 扫码');
+
+      pollRef.current = window.setInterval(async () => {
+        try {
+          const res = await neteaseApi.checkQr(key);
+          if (res.code === 800) {
+            setQrStatus('二维码已过期');
+            stopPolling();
+          } else if (res.code === 802) {
+            setQrStatus(`已扫码（${res.nickname || '待确认'}）`);
+          } else if (res.code === 803) {
+            stopPolling();
+            setQrImg('');
+            setQrStatus('');
+            const acc = await neteaseApi.getAccount();
+            if (acc.loggedIn && acc.profile) {
+              setNeteaseProfile(acc.profile);
+              setSubTab('daily');
+              showToast(`已登录：${acc.profile.nickname}`);
+              refreshUserContent(acc.profile.userId);
+            }
+          }
+        } catch {}
+      }, 2200);
+    } catch (err: any) {
+      setQrStatus(err?.message || '生成失败');
+    }
+  };
+
+  const handleCookieLogin = async () => {
+    if (!cookieInput.trim()) return;
+    try {
+      const res = await neteaseApi.loginCookie(cookieInput.trim());
+      if (res.ok && res.profile) {
+        const acc = await neteaseApi.getAccount();
+        if (acc.profile) {
+          setNeteaseProfile(acc.profile);
+          setShowCookieBox(false);
+          setCookieInput('');
+          setSubTab('daily');
+          showToast(`已登录：${acc.profile.nickname}`);
+          refreshUserContent(acc.profile.userId);
+        }
+      } else {
+        showToast('Cookie 无效');
+      }
+    } catch (err: any) {
+      showToast(err?.message || '登录失败');
+    }
+  };
+
+  const handleLogout = async () => {
+    await neteaseApi.logout().catch(() => {});
+    setNeteaseProfile(null);
+    setNeteasePlaylists([]);
+    setNeteaseDailySongs([]);
+    setFmSongs([]);
+    showToast('已退出登录');
+  };
+
+  const handleRefreshFm = async () => {
+    const res = await neteaseApi.personalFm().catch(() => ({ songs: [] }));
+    setFmSongs(res.songs || []);
+    if (res.songs?.length) {
+      audioEngine.playTrack(res.songs[0], res.songs);
+    }
+  };
+
+  const renderPlaylistGrid = (items: PlaylistSummary[]) => (
+    <div className="win-grid-cards">
+      {items.map((pl) => (
+        <div
+          key={pl.id}
+          className="win-playlist-card"
+          onClick={() =>
+            openDetail({
+              type: 'playlist',
+              id: pl.id,
+              name: pl.name,
+              coverUrl: pl.coverUrl,
+              source: 'netease',
+            })
+          }
+        >
+          <img className="win-playlist-cover" src={pl.coverUrl} alt={pl.name} loading="lazy" />
+          <div className="win-playlist-name">{pl.name}</div>
+          <div className="win-playlist-meta">
+            {pl.description || (pl.trackCount ? `${pl.trackCount} 首` : '')}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
+  return (
+    <div>
+      <div className="win-page-header">
+        <h1 className="win-page-title">网易云音乐</h1>
+
+        {neteaseProfile ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Button
+              appearance="secondary"
+              icon={<RadioButton20Regular />}
+              onClick={handleRefreshFm}
+            >
+              私人 FM
+            </Button>
+            <Button appearance="subtle" icon={<SignOut20Regular />} onClick={handleLogout}>
+              退出
+            </Button>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Button appearance="primary" icon={<QrCode20Regular />} onClick={startQrLogin}>
+              扫码登录
+            </Button>
+            <Button appearance="secondary" onClick={() => setShowCookieBox((v) => !v)}>
+              Cookie 登录
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {/* Logged-in Profile Card */}
+      {neteaseProfile && (
+        <div
+          className="win-card"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 16,
+            marginBottom: 18,
+          }}
+        >
+          <img
+            src={neteaseProfile.avatarUrl}
+            alt={neteaseProfile.nickname}
+            style={{ width: 52, height: 52, borderRadius: '50%', objectFit: 'cover' }}
+          />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 16, fontWeight: 700 }}>{neteaseProfile.nickname}</span>
+              {neteaseProfile.vipType > 0 && <span className="q-badge master">黑胶 VIP</span>}
+            </div>
+            {neteaseProfile.signature && (
+              <div
+                className="win-ellipsis"
+                style={{ fontSize: 12.5, color: 'var(--win-text-secondary)', marginTop: 2 }}
+              >
+                {neteaseProfile.signature}
+              </div>
+            )}
+          </div>
+          {neteaseDailySongs.length > 0 && (
+            <Button
+              appearance="primary"
+              icon={<Play20Filled />}
+              onClick={() => audioEngine.playTrack(neteaseDailySongs[0], neteaseDailySongs)}
+            >
+              播放日推
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* QR Login */}
+      {!neteaseProfile && (qrImg || qrStatus) && (
+        <div
+          className="win-card"
+          style={{ display: 'flex', alignItems: 'center', gap: 20, marginBottom: 18, maxWidth: 460 }}
+        >
+          {qrImg && (
+            <img
+              src={qrImg}
+              alt="QR"
+              style={{ width: 144, height: 144, borderRadius: 10, background: '#fff', padding: 6 }}
+            />
+          )}
+          <div>
+            <div style={{ fontWeight: 600, marginBottom: 6 }}>{qrStatus}</div>
+            <Button size="small" onClick={startQrLogin}>
+              刷新二维码
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Cookie Login */}
+      {!neteaseProfile && showCookieBox && (
+        <div className="win-card" style={{ marginBottom: 18, maxWidth: 600 }}>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Input
+              style={{ flex: 1 }}
+              placeholder="MUSIC_U=xxxx; __csrf=xxxx"
+              value={cookieInput}
+              onChange={(_, d) => setCookieInput(d.value)}
+            />
+            <Button appearance="primary" onClick={handleCookieLogin}>
+              登录
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Rich Tabs */}
+      <div style={{ marginBottom: 16 }}>
+        <TabList selectedValue={subTab} onTabSelect={(_, d) => setSubTab(d.value as NcmTab)}>
+          {neteaseProfile && <Tab value="daily">每日推荐 ({neteaseDailySongs.length})</Tab>}
+          {neteaseProfile && <Tab value="playlists">我的歌单 ({neteasePlaylists.length})</Tab>}
+          <Tab value="toplists">热门榜单</Tab>
+          <Tab value="recommend">推荐歌单</Tab>
+          {neteaseProfile && <Tab value="fm">私人 FM</Tab>}
+        </TabList>
+      </div>
+
+      {subTab === 'daily' && (
+        <TrackTable
+          tracks={neteaseDailySongs}
+          emptyText={loading ? '加载中…' : '暂无每日推荐'}
+        />
+      )}
+      {subTab === 'playlists' && renderPlaylistGrid(neteasePlaylists)}
+      {subTab === 'toplists' && renderPlaylistGrid(toplists)}
+      {subTab === 'recommend' && renderPlaylistGrid(neteaseRecommendPlaylists)}
+      {subTab === 'fm' && (
+        <div>
+          <div style={{ marginBottom: 12 }}>
+            <Button appearance="secondary" onClick={handleRefreshFm}>
+              换一批私人 FM
+            </Button>
+          </div>
+          <TrackTable tracks={fmSongs} emptyText="点击「换一批私人 FM」获取歌曲" />
+        </div>
+      )}
+    </div>
+  );
+};

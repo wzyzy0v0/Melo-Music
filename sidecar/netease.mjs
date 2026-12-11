@@ -1,0 +1,483 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import neteaseApi from '@neteasecloudmusicapienhanced/api';
+
+const DATA_DIR = path.join(
+  process.env.LOCALAPPDATA || path.join(os.homedir(), '.aura-music'),
+  'AuraMusic'
+);
+const SESSION_FILE = path.join(DATA_DIR, 'netease_session.json');
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+let savedCookie = '';
+try {
+  if (fs.existsSync(SESSION_FILE)) {
+    const data = JSON.parse(fs.readFileSync(SESSION_FILE, 'utf-8'));
+    savedCookie = data.cookie || '';
+  }
+} catch {
+  savedCookie = '';
+}
+
+function saveCookie(cookie) {
+  savedCookie = cookie || '';
+  try {
+    fs.writeFileSync(SESSION_FILE, JSON.stringify({ cookie: savedCookie }, null, 2), 'utf-8');
+  } catch (err) {
+    console.warn('[Netease] Failed to persist cookie:', err.message);
+  }
+}
+
+function upgradeCoverUrl(url) {
+  if (!url) return '';
+  const clean = url.replace(/^http:\/\//i, 'https://').split('?param=')[0];
+  return `${clean}?param=1080y1080`;
+}
+
+function normalizeSong(raw) {
+  const ar = raw.ar || raw.artists || [];
+  const al = raw.al || raw.album || {};
+  return {
+    id: `ncm_${raw.id}`,
+    rawId: String(raw.id),
+    source: 'netease',
+    title: raw.name || '未知歌曲',
+    artist: ar.map((a) => a.name).filter(Boolean).join(' / ') || '未知艺术家',
+    artists: ar
+      .filter((a) => a && a.name)
+      .map((a) => ({ id: a.id ? String(a.id) : undefined, name: a.name })),
+    album: al.name || '',
+    albumId: al.id ? String(al.id) : undefined,
+    durationMs: raw.dt || raw.duration || 0,
+    coverUrl: upgradeCoverUrl(al.picUrl || raw.picUrl || ''),
+    fee: raw.fee ?? 0,
+    mv: raw.mv || 0,
+    privilege: raw.privilege || null,
+  };
+}
+
+async function callApi(fnName, params = {}) {
+  const fn = neteaseApi[fnName];
+  if (typeof fn !== 'function') {
+    throw new Error(`Netease API method not found: ${fnName}`);
+  }
+  const result = await fn({
+    ...params,
+    cookie: params.cookie ?? savedCookie,
+  });
+  return result?.body || result;
+}
+
+export function registerNeteaseRoutes(app) {
+  app.get('/api/netease/account', async (_req, res) => {
+    try {
+      if (!savedCookie) {
+        return res.json({ loggedIn: false, profile: null });
+      }
+      const status = await callApi('login_status');
+      const profile = status?.data?.profile || null;
+      const account = status?.data?.account || null;
+      if (!profile) {
+        return res.json({ loggedIn: false, profile: null });
+      }
+      res.json({
+        loggedIn: true,
+        profile: {
+          userId: profile.userId,
+          nickname: profile.nickname,
+          avatarUrl: upgradeCoverUrl(profile.avatarUrl),
+          signature: profile.signature || '',
+          vipType: profile.vipType || account?.vipType || 0,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message, loggedIn: false });
+    }
+  });
+
+  app.post('/api/netease/login/qr/create', async (_req, res) => {
+    try {
+      const keyRes = await callApi('login_qr_key', { timestamp: Date.now() });
+      const key = keyRes?.data?.unikey;
+      if (!key) throw new Error('无法获取网易云二维码 key');
+      const qrRes = await callApi('login_qr_create', {
+        key,
+        qrimg: true,
+        timestamp: Date.now(),
+      });
+      res.json({
+        key,
+        qrurl: qrRes?.data?.qrurl || '',
+        qrimg: qrRes?.data?.qrimg || '',
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/netease/login/qr/check', async (req, res) => {
+    try {
+      const key = String(req.query.key || '');
+      if (!key) return res.status(400).json({ error: 'missing key' });
+      const checkRes = await callApi('login_qr_check', {
+        key,
+        timestamp: Date.now(),
+      });
+      if (checkRes?.code === 803 && checkRes.cookie) {
+        saveCookie(checkRes.cookie);
+      }
+      res.json({
+        code: checkRes?.code,
+        message: checkRes?.message || '',
+        nickname: checkRes?.nickname || '',
+        avatarUrl: checkRes?.avatarUrl || '',
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/netease/login/cookie', async (req, res) => {
+    try {
+      const cookie = String(req.body?.cookie || '').trim();
+      if (!cookie) return res.status(400).json({ error: 'Cookie 不能为空' });
+      saveCookie(cookie);
+      const status = await callApi('login_status');
+      const profile = status?.data?.profile || null;
+      res.json({ ok: Boolean(profile), profile });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/netease/logout', async (_req, res) => {
+    try {
+      if (savedCookie) {
+        await callApi('logout').catch(() => {});
+      }
+      saveCookie('');
+      res.json({ ok: true });
+    } catch (err) {
+      saveCookie('');
+      res.json({ ok: true, warning: err.message });
+    }
+  });
+
+  app.get('/api/netease/recommend/songs', async (_req, res) => {
+    try {
+      const data = await callApi('recommend_songs');
+      const list = data?.data?.dailySongs || [];
+      res.json({ songs: list.map(normalizeSong) });
+    } catch (err) {
+      res.status(500).json({ error: err.message, songs: [] });
+    }
+  });
+
+  app.get('/api/netease/recommend/playlists', async (req, res) => {
+    try {
+      const limit = Number(req.query.limit) || 12;
+      const data = await callApi('personalized', { limit });
+      const playlists = (data?.result || []).map((p) => ({
+        id: String(p.id),
+        name: p.name,
+        coverUrl: upgradeCoverUrl(p.picUrl),
+        playCount: p.playCount || 0,
+        trackCount: p.trackCount || 0,
+        description: p.copywriter || '',
+      }));
+      res.json({ playlists });
+    } catch (err) {
+      res.status(500).json({ error: err.message, playlists: [] });
+    }
+  });
+
+  app.get('/api/netease/user/playlists', async (req, res) => {
+    try {
+      const uid = String(req.query.uid || '');
+      if (!uid) return res.status(400).json({ error: 'missing uid' });
+      const data = await callApi('user_playlist', { uid, limit: 60 });
+      const playlists = (data?.playlist || []).map((p) => ({
+        id: String(p.id),
+        name: p.name,
+        coverUrl: upgradeCoverUrl(p.coverImgUrl),
+        playCount: p.playCount || 0,
+        trackCount: p.trackCount || 0,
+        description: p.description || '',
+        creator: p.creator?.nickname || '',
+      }));
+      res.json({ playlists });
+    } catch (err) {
+      res.status(500).json({ error: err.message, playlists: [] });
+    }
+  });
+
+  app.get('/api/netease/playlist/tracks', async (req, res) => {
+    try {
+      const id = String(req.query.id || '');
+      const limit = Number(req.query.limit) || 200;
+      const offset = Number(req.query.offset) || 0;
+      if (!id) return res.status(400).json({ error: 'missing id' });
+      const [detail, trackRes] = await Promise.all([
+        callApi('playlist_detail', { id }).catch(() => null),
+        callApi('playlist_track_all', { id, limit, offset }),
+      ]);
+      const songs = (trackRes?.songs || []).map(normalizeSong);
+      const pl = detail?.playlist;
+      res.json({
+        playlist: pl
+          ? {
+              id: String(pl.id),
+              name: pl.name,
+              coverUrl: upgradeCoverUrl(pl.coverImgUrl),
+              description: pl.description || '',
+              trackCount: pl.trackCount || songs.length,
+              creator: pl.creator?.nickname || '',
+            }
+          : null,
+        songs,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message, songs: [] });
+    }
+  });
+
+  app.get('/api/netease/search', async (req, res) => {
+    try {
+      const keywords = String(req.query.keywords || '').trim();
+      const limit = Number(req.query.limit) || 30;
+      const offset = Number(req.query.offset) || 0;
+      if (!keywords) return res.json({ songs: [], total: 0 });
+      const data = await callApi('cloudsearch', { keywords, type: 1, limit, offset });
+      const songs = (data?.result?.songs || []).map(normalizeSong);
+      res.json({
+        songs,
+        total: data?.result?.songCount || songs.length,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message, songs: [] });
+    }
+  });
+
+  app.get('/api/netease/song/url', async (req, res) => {
+    try {
+      const id = String(req.query.id || '');
+      const level = String(req.query.level || 'exhigh');
+      if (!id) return res.status(400).json({ error: 'missing id' });
+      const data = await callApi('song_url_v1', { id, level });
+      const item = data?.data?.[0];
+      if (!item || !item.url) {
+        return res.json({ url: null, isTrial: false, level: null, bitrate: 0 });
+      }
+      res.json({
+        url: item.url.replace(/^http:\/\//i, 'https://'),
+        level: item.level || level,
+        bitrate: Math.round((item.br || 0) / 1000),
+        type: item.type || 'mp3',
+        isTrial: Boolean(item.freeTrialInfo),
+        freeTrialInfo: item.freeTrialInfo || null,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message, url: null });
+    }
+  });
+
+  // Query real available qualities for a NetEase track (only returns qualities this song actually has!)
+  app.get('/api/netease/song/qualities', async (req, res) => {
+    try {
+      const id = String(req.query.id || '');
+      if (!id) return res.status(400).json({ error: 'missing id', qualities: [] });
+      const data = await callApi('song_music_detail', { id });
+      const d = data?.data || {};
+      const fmtSize = (bytes) =>
+        bytes ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : '';
+      const fmtSr = (sr) => (sr ? `${(sr / 1000).toFixed(1).replace(/\.0$/, '')}kHz` : '');
+
+      const candidates = [
+        { key: 'l', id: 'standard', label: '标准', tag: '标准', tier: 'std' },
+        { key: 'h', id: 'exhigh', label: '极高', tag: 'HQ', tier: 'hq' },
+        { key: 'sq', id: 'lossless', label: '无损 FLAC', tag: 'SQ', tier: 'sq' },
+        { key: 'hr', id: 'hires', label: 'Hi-Res', tag: 'Hi-Res', tier: 'hires' },
+        { key: 'je', id: 'jyeffect', label: '高清臻音', tag: '臻音', tier: 'master' },
+        { key: 'sk', id: 'sky', label: '沉浸环绕声', tag: '空间', tier: 'master' },
+        { key: 'jm', id: 'jymaster', label: '超清母带', tag: '母带', tier: 'master' },
+      ];
+
+      const qualities = [];
+      for (const c of candidates) {
+        const info = d[c.key];
+        if (info && (info.br || info.size)) {
+          const br = info.br ? `${Math.round(info.br / 1000)}kbps` : '';
+          const desc = [fmtSr(info.sr), br, fmtSize(info.size)].filter(Boolean).join(' · ');
+          qualities.push({
+            id: c.id,
+            label: c.label,
+            tag: c.tag,
+            tier: c.tier,
+            desc,
+          });
+        }
+      }
+
+      res.json({ qualities });
+    } catch (err) {
+      res.status(500).json({ error: err.message, qualities: [] });
+    }
+  });
+
+  app.get('/api/netease/lyric', async (req, res) => {
+    try {
+      const id = String(req.query.id || '');
+      if (!id) return res.status(400).json({ error: 'missing id' });
+      const data = await callApi('lyric_new', { id });
+      res.json({
+        lrc: data?.lrc?.lyric || '',
+        yrc: data?.yrc?.lyric || '',
+        tlyric: data?.tlyric?.lyric || '',
+        ytlrc: data?.ytlrc?.lyric || '',
+        romalrc: data?.romalrc?.lyric || '',
+        yromalrc: data?.yromalrc?.lyric || '',
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message, lrc: '', yrc: '' });
+    }
+  });
+
+  app.get('/api/netease/artist/detail', async (req, res) => {
+    try {
+      const id = String(req.query.id || '');
+      const name = String(req.query.name || '').trim();
+      let artistId = id;
+      if (!artistId && name) {
+        const sr = await callApi('cloudsearch', { keywords: name, type: 100, limit: 1 });
+        artistId = sr?.result?.artists?.[0]?.id ? String(sr.result.artists[0].id) : '';
+      }
+      if (!artistId) return res.status(404).json({ error: '未找到该歌手' });
+
+      const [artistRes, albumsRes] = await Promise.all([
+        callApi('artists', { id: artistId }),
+        callApi('artist_album', { id: artistId, limit: 24 }).catch(() => ({ hotAlbums: [] })),
+      ]);
+      const ar = artistRes?.artist || {};
+      res.json({
+        artist: {
+          id: String(ar.id || artistId),
+          name: ar.name || name,
+          avatarUrl: upgradeCoverUrl(ar.img1v1Url || ar.picUrl || ''),
+          briefDesc: ar.briefDesc || '',
+          musicSize: ar.musicSize || 0,
+          albumSize: ar.albumSize || 0,
+        },
+        songs: (artistRes?.hotSongs || []).map(normalizeSong),
+        albums: (albumsRes?.hotAlbums || []).map((al) => ({
+          id: String(al.id),
+          name: al.name,
+          coverUrl: upgradeCoverUrl(al.picUrl),
+          publishTime: al.publishTime || 0,
+          size: al.size || 0,
+          artistName: al.artist?.name || ar.name || '',
+        })),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/netease/album/detail', async (req, res) => {
+    try {
+      const id = String(req.query.id || '');
+      const name = String(req.query.name || '').trim();
+      let albumId = id;
+      if (!albumId && name) {
+        const sr = await callApi('cloudsearch', { keywords: name, type: 10, limit: 1 });
+        albumId = sr?.result?.albums?.[0]?.id ? String(sr.result.albums[0].id) : '';
+      }
+      if (!albumId) return res.status(404).json({ error: '未找到该专辑' });
+
+      const data = await callApi('album', { id: albumId });
+      const al = data?.album || {};
+      res.json({
+        album: {
+          id: String(al.id || albumId),
+          name: al.name || name,
+          coverUrl: upgradeCoverUrl(al.picUrl || ''),
+          artistName: al.artist?.name || '',
+          artistId: al.artist?.id ? String(al.artist.id) : undefined,
+          publishTime: al.publishTime || 0,
+          company: al.company || '',
+          description: al.description || '',
+        },
+        songs: (data?.songs || []).map(normalizeSong),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/netease/toplists', async (_req, res) => {
+    try {
+      const data = await callApi('toplist');
+      const lists = (data?.list || []).slice(0, 16).map((p) => ({
+        id: String(p.id),
+        name: p.name,
+        coverUrl: upgradeCoverUrl(p.coverImgUrl),
+        description: p.updateFrequency || p.description || '',
+        trackCount: p.trackCount || 0,
+        playCount: p.playCount || 0,
+      }));
+      res.json({ playlists: lists });
+    } catch (err) {
+      res.status(500).json({ error: err.message, playlists: [] });
+    }
+  });
+
+  app.get('/api/netease/personal_fm', async (_req, res) => {
+    try {
+      const data = await callApi('personal_fm');
+      res.json({ songs: (data?.data || []).map(normalizeSong) });
+    } catch (err) {
+      res.status(500).json({ error: err.message, songs: [] });
+    }
+  });
+
+  app.get('/api/netease/likelist', async (req, res) => {
+    try {
+      const uid = String(req.query.uid || '');
+      if (!uid) return res.json({ ids: [] });
+      const data = await callApi('likelist', { uid });
+      res.json({ ids: (data?.ids || []).map((x) => String(x)) });
+    } catch (err) {
+      res.status(500).json({ error: err.message, ids: [] });
+    }
+  });
+
+  app.post('/api/netease/like', async (req, res) => {
+    try {
+      const { id, like = true } = req.body || {};
+      if (!id) return res.status(400).json({ error: 'missing id' });
+      const data = await callApi('like', { id: String(id), like: Boolean(like) });
+      res.json({ ok: data?.code === 200, code: data?.code });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/netease/playlist/add', async (req, res) => {
+    try {
+      const { pid, trackId, op = 'add' } = req.body || {};
+      if (!pid || !trackId) return res.status(400).json({ error: 'missing pid or trackId' });
+      const data = await callApi('playlist_tracks', {
+        op,
+        pid: String(pid),
+        tracks: String(trackId),
+      });
+      res.json({
+        ok: data?.body?.code === 200 || data?.status === 200 || data?.code === 200,
+        message: data?.body?.message || '',
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+}

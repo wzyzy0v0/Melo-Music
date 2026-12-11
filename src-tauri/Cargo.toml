@@ -1,0 +1,43 @@
+[package]
+name = "aura-music"
+version = "0.1.0"
+description = "Melo 觅乐 - WinUI 3 Immersive Multi-Source Player"
+authors = ["Melo 觅乐"]
+edition = "2021"
+
+[lib]
+name = "aura_music_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+lofty = "0.22"
+walkdir = "2"
+base64 = "0.22"
+sha2 = "0.10"
+hex = "0.4"
+window-vibrancy = "0.6"
+log = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Foundation",
+    "Media",
+    "Media_Playback",
+    "Storage",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_System_Com",
+] }

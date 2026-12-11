@@ -1,0 +1,394 @@
+import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+import type {
+  AppleMusicStatus,
+  BackdropMode,
+  LxSourceInfo,
+  LyricBundle,
+  NeteaseProfile,
+  PlaylistSummary,
+  SmtcStatus,
+  Track,
+} from '../types/music';
+
+export const SIDECAR_BASE = 'http://127.0.0.1:41920';
+
+export const isTauri = () =>
+  typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+export function toAssetUrl(filePath?: string | null): string {
+  if (!filePath) return '';
+  if (filePath.startsWith('http://') || filePath.startsWith('https://') || filePath.startsWith('data:')) {
+    return filePath;
+  }
+  return isTauri() ? convertFileSrc(filePath) : filePath;
+}
+
+async function sidecarFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${SIDECAR_BASE}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers || {}),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || `侧车请求失败: HTTP ${res.status}`);
+  }
+  return data as T;
+}
+
+/* ==================== Rust Native Tauri Commands ==================== */
+
+export async function checkSidecarHealth(): Promise<boolean> {
+  try {
+    const res = await sidecarFetch<{ ok: boolean }>('/api/health');
+    return Boolean(res.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function scanLocalMusicDirs(directories: string[]): Promise<Track[]> {
+  if (!isTauri()) return [];
+  const raw = await invoke<
+    Array<{
+      id: string;
+      path: string;
+      title: string;
+      artist: string;
+      album: string;
+      durationMs: number;
+      format: string;
+      bitrateKbps?: number;
+      sampleRateHz?: number;
+      bitDepth?: number;
+      lossless: boolean;
+      coverPath?: string;
+    }>
+  >('scan_local_music', { directories });
+
+  return raw.map((item) => ({
+    id: item.id,
+    source: 'local',
+    title: item.title,
+    artist: item.artist,
+    album: item.album,
+    durationMs: item.durationMs,
+    localPath: item.path,
+    localCoverPath: item.coverPath,
+    coverUrl: item.coverPath ? toAssetUrl(item.coverPath) : '',
+    format: item.format,
+    bitrateKbps: item.bitrateKbps,
+    sampleRateHz: item.sampleRateHz,
+    bitDepth: item.bitDepth,
+    lossless: item.lossless,
+  }));
+}
+
+export async function getLocalLyrics(audioPath: string): Promise<string | null> {
+  if (!isTauri()) return null;
+  return invoke<string | null>('get_local_lyrics', { audioPath });
+}
+
+export async function downloadAudioFile(url: string, filename: string): Promise<string> {
+  if (!isTauri()) throw new Error('仅桌面端支持下载到本地');
+  return invoke<string>('download_audio_file', { url, filename });
+}
+
+export async function revealInExplorer(path: string): Promise<void> {
+  if (!isTauri()) return;
+  await invoke('reveal_in_explorer', { path });
+}
+
+export async function openDownloadFolder(): Promise<string> {
+  if (!isTauri()) return '';
+  return invoke<string>('open_download_folder');
+}
+
+export async function getCacheInfo(): Promise<{
+  cacheBytes: number;
+  cacheFiles: number;
+  downloadDir: string;
+}> {
+  if (!isTauri()) {
+    return { cacheBytes: 0, cacheFiles: 0, downloadDir: 'Music/MeloMusic' };
+  }
+  return invoke('get_cache_info');
+}
+
+export async function clearCoverCache(): Promise<void> {
+  if (!isTauri()) return;
+  await invoke('clear_cover_cache');
+}
+
+export async function syncSmtcMetadata(payload: {
+  title: string;
+  artist: string;
+  album: string;
+  coverUrl?: string;
+  localCoverPath?: string;
+  durationMs?: number;
+  positionMs?: number;
+  isPlaying: boolean;
+}) {
+  if (!isTauri()) return;
+  try {
+    await invoke('smtc_update_metadata', { metadata: payload });
+  } catch (err) {
+    console.warn('[SMTC] metadata sync failed:', err);
+  }
+}
+
+export async function syncSmtcPlayback(
+  isPlaying: boolean,
+  positionMs: number,
+  durationMs: number
+) {
+  if (!isTauri()) return;
+  try {
+    await invoke('smtc_update_playback', {
+      isPlaying,
+      positionMs: Math.floor(positionMs),
+      durationMs: Math.floor(durationMs),
+    });
+  } catch {}
+}
+
+export async function clearSmtc() {
+  if (!isTauri()) return;
+  try {
+    await invoke('smtc_clear');
+  } catch {}
+}
+
+export async function getSmtcStatus(): Promise<SmtcStatus> {
+  if (!isTauri()) {
+    return { enabled: false, lastCoverBytes: 0, lastCoverSource: 'Browser Preview' };
+  }
+  return invoke<SmtcStatus>('smtc_get_status');
+}
+
+export async function setWindowBackdrop(mode: BackdropMode, dark: boolean) {
+  if (!isTauri()) return;
+  try {
+    await invoke('set_window_backdrop', { mode, dark });
+  } catch {}
+}
+
+export async function openAppleMusicWindow(show = true): Promise<string> {
+  if (!isTauri()) return 'browser';
+  return invoke<string>('open_apple_music_window', { show });
+}
+
+export async function hideAppleMusicWindow(): Promise<void> {
+  if (!isTauri()) return;
+  await invoke('hide_apple_music_window');
+}
+
+export async function resetAppleMusicWindow(): Promise<string> {
+  if (!isTauri()) return 'browser';
+  return invoke<string>('reset_apple_music_window');
+}
+
+export async function appleMusicExec(command: Record<string, unknown>): Promise<void> {
+  if (!isTauri()) return;
+  await invoke('apple_music_exec', { command });
+}
+
+/* ==================== NetEase Cloud Music API ==================== */
+
+export const neteaseApi = {
+  getAccount: () =>
+    sidecarFetch<{ loggedIn: boolean; profile: NeteaseProfile | null }>('/api/netease/account'),
+  createQr: () =>
+    sidecarFetch<{ key: string; qrurl: string; qrimg: string }>('/api/netease/login/qr/create', {
+      method: 'POST',
+    }),
+  checkQr: (key: string) =>
+    sidecarFetch<{ code: number; message: string; nickname?: string; avatarUrl?: string }>(
+      `/api/netease/login/qr/check?key=${encodeURIComponent(key)}`
+    ),
+  loginCookie: (cookie: string) =>
+    sidecarFetch<{ ok: boolean; profile: NeteaseProfile | null }>('/api/netease/login/cookie', {
+      method: 'POST',
+      body: JSON.stringify({ cookie }),
+    }),
+  logout: () => sidecarFetch<{ ok: boolean }>('/api/netease/logout', { method: 'POST' }),
+  recommendSongs: () => sidecarFetch<{ songs: Track[] }>('/api/netease/recommend/songs'),
+  recommendPlaylists: async (): Promise<PlaylistSummary[]> => {
+    const res = await sidecarFetch<{ playlists: Array<Omit<PlaylistSummary, 'source'>> }>(
+      '/api/netease/recommend/playlists?limit=12'
+    );
+    return (res.playlists || []).map((p) => ({ ...p, source: 'netease' }));
+  },
+  userPlaylists: async (uid: number): Promise<PlaylistSummary[]> => {
+    const res = await sidecarFetch<{ playlists: Array<Omit<PlaylistSummary, 'source'>> }>(
+      `/api/netease/user/playlists?uid=${uid}`
+    );
+    return (res.playlists || []).map((p) => ({ ...p, source: 'netease' }));
+  },
+  playlistTracks: (id: string) =>
+    sidecarFetch<{ playlist: PlaylistSummary | null; songs: Track[] }>(
+      `/api/netease/playlist/tracks?id=${encodeURIComponent(id)}`
+    ),
+  search: (keywords: string, limit = 30) =>
+    sidecarFetch<{ songs: Track[]; total: number }>(
+      `/api/netease/search?keywords=${encodeURIComponent(keywords)}&limit=${limit}`
+    ),
+  songUrl: (id: string, level = 'exhigh') =>
+    sidecarFetch<{
+      url: string | null;
+      level: string | null;
+      bitrate: number;
+      type: string;
+      isTrial: boolean;
+    }>(`/api/netease/song/url?id=${encodeURIComponent(id)}&level=${encodeURIComponent(level)}`),
+  songQualities: (id: string) =>
+    sidecarFetch<{
+      qualities: Array<{
+        id: string;
+        label: string;
+        tag: string;
+        tier: 'master' | 'hires' | 'sq' | 'hq' | 'std';
+        desc: string;
+      }>;
+    }>(`/api/netease/song/qualities?id=${encodeURIComponent(id)}`),
+  lyric: (id: string) =>
+    sidecarFetch<LyricBundle>(`/api/netease/lyric?id=${encodeURIComponent(id)}`),
+  artistDetail: (params: { id?: string; name?: string }) => {
+    const qs = new URLSearchParams();
+    if (params.id) qs.set('id', params.id);
+    if (params.name) qs.set('name', params.name);
+    return sidecarFetch<{
+      artist: {
+        id: string;
+        name: string;
+        avatarUrl: string;
+        briefDesc: string;
+        musicSize: number;
+        albumSize: number;
+      };
+      songs: Track[];
+      albums: Array<{
+        id: string;
+        name: string;
+        coverUrl: string;
+        publishTime: number;
+        size: number;
+        artistName: string;
+      }>;
+    }>(`/api/netease/artist/detail?${qs.toString()}`);
+  },
+  albumDetail: (params: { id?: string; name?: string }) => {
+    const qs = new URLSearchParams();
+    if (params.id) qs.set('id', params.id);
+    if (params.name) qs.set('name', params.name);
+    return sidecarFetch<{
+      album: {
+        id: string;
+        name: string;
+        coverUrl: string;
+        artistName: string;
+        artistId?: string;
+        publishTime: number;
+        company: string;
+        description: string;
+      };
+      songs: Track[];
+    }>(`/api/netease/album/detail?${qs.toString()}`);
+  },
+  toplists: async (): Promise<PlaylistSummary[]> => {
+    const res = await sidecarFetch<{ playlists: Array<Omit<PlaylistSummary, 'source'>> }>(
+      '/api/netease/toplists'
+    );
+    return (res.playlists || []).map((p) => ({ ...p, source: 'netease' }));
+  },
+  personalFm: () => sidecarFetch<{ songs: Track[] }>('/api/netease/personal_fm'),
+  likeList: (uid: number) =>
+    sidecarFetch<{ ids: string[] }>(`/api/netease/likelist?uid=${uid}`),
+  likeSong: (id: string, like: boolean) =>
+    sidecarFetch<{ ok: boolean }>('/api/netease/like', {
+      method: 'POST',
+      body: JSON.stringify({ id, like }),
+    }),
+  addToPlaylist: (pid: string, trackId: string, op: 'add' | 'del' = 'add') =>
+    sidecarFetch<{ ok: boolean; message?: string }>('/api/netease/playlist/add', {
+      method: 'POST',
+      body: JSON.stringify({ pid, trackId, op }),
+    }),
+};
+
+/* ==================== LX Custom Source API ==================== */
+
+export const lxApi = {
+  listSources: () =>
+    sidecarFetch<{ activeId: string | null; sources: LxSourceInfo[] }>('/api/lx/sources'),
+  importScript: (payload: { script?: string; url?: string; filename?: string }) =>
+    sidecarFetch<{ ok: boolean; source: LxSourceInfo; activeId: string | null; sources: LxSourceInfo[] }>(
+      '/api/lx/import',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  setActive: (id: string | null) =>
+    sidecarFetch<{ ok: boolean; activeId: string | null; sources: LxSourceInfo[] }>('/api/lx/active', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
+  removeSource: (id: string) =>
+    sidecarFetch<{ ok: boolean; activeId: string | null; sources: LxSourceInfo[] }>(
+      `/api/lx/sources/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+  reinitSource: (id: string) =>
+    sidecarFetch<{ ok: boolean; source: LxSourceInfo; activeId: string | null; sources: LxSourceInfo[] }>(
+      `/api/lx/reinit/${encodeURIComponent(id)}`,
+      { method: 'POST' }
+    ),
+  resolveMusicUrl: (payload: {
+    sourceId?: string;
+    platform?: string;
+    quality?: string;
+    musicInfo: Record<string, unknown>;
+  }) =>
+    sidecarFetch<{ ok: boolean; url: string; quality: string; sourceName: string }>(
+      '/api/lx/music-url',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+};
+
+/* ==================== Apple Music Bridge & API ==================== */
+
+export const appleApi = {
+  status: () => sidecarFetch<AppleMusicStatus>('/api/apple/status'),
+  sendCommand: (cmd: Record<string, unknown>) =>
+    sidecarFetch<{ ok: boolean }>('/api/apple/command', {
+      method: 'POST',
+      body: JSON.stringify(cmd),
+    }),
+  getConfig: () =>
+    sidecarFetch<{
+      developerToken: string;
+      musicUserToken: string;
+      storefront: string;
+      configured: boolean;
+    }>('/api/apple/config'),
+  saveConfig: (payload: {
+    developerToken?: string;
+    musicUserToken?: string;
+    storefront?: string;
+  }) =>
+    sidecarFetch<{ ok: boolean }>('/api/apple/config', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  librarySongs: () => sidecarFetch<{ songs: Track[] }>('/api/apple/library/songs?limit=60'),
+  recentSongs: () => sidecarFetch<{ songs: Track[] }>('/api/apple/library/recent'),
+  libraryPlaylists: async (): Promise<PlaylistSummary[]> => {
+    const res = await sidecarFetch<{ playlists: Array<Omit<PlaylistSummary, 'source'>> }>(
+      '/api/apple/library/playlists'
+    );
+    return (res.playlists || []).map((p) => ({ ...p, source: 'apple' }));
+  },
+  search: (term: string) =>
+    sidecarFetch<{ songs: Track[] }>(`/api/apple/search?term=${encodeURIComponent(term)}`),
+};

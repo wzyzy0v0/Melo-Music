@@ -1,0 +1,52 @@
+export type QualityBadgeTier = 'master' | 'hires' | 'sq' | 'hq' | 'std';
+
+export interface QualityBadge {
+  label: string;
+  tier: QualityBadgeTier;
+}
+
+export function resolveQualityBadge(params: {
+  level?: string | null;
+  format?: string | null;
+  bitrateKbps?: number | null;
+  sampleRateHz?: number | null;
+  bitDepth?: number | null;
+  lossless?: boolean;
+}): QualityBadge {
+  const lv = (params.level || '').toLowerCase();
+  const fmt = (params.format || '').toUpperCase();
+  const br = params.bitrateKbps || 0;
+  const sr = params.sampleRateHz || 0;
+  const bd = params.bitDepth || 0;
+
+  if (lv === 'jymaster' || lv === 'sky' || lv === 'jyeffect') {
+    return {
+      label: lv === 'sky' ? '空间音频' : lv === 'jyeffect' ? '臻音' : '母带',
+      tier: 'master',
+    };
+  }
+  // Standard CD lossless FLAC is 16bit/44.1kHz (~700-1411kbps) -> SQ, NOT Hi-Res
+  if (lv === 'lossless' || lv === 'flac') {
+    return { label: 'SQ', tier: 'sq' };
+  }
+  if (
+    lv === 'hires' ||
+    lv === 'flac24bit' ||
+    sr > 48000 ||
+    bd >= 24 ||
+    br >= 1650
+  ) {
+    return { label: 'Hi-Res', tier: 'hires' };
+  }
+  if (
+    params.lossless ||
+    ['FLAC', 'WAV', 'ALAC', 'AIFF', 'APE', 'WV'].includes(fmt) ||
+    br >= 600
+  ) {
+    return { label: 'SQ', tier: 'sq' };
+  }
+  if (lv === 'exhigh' || lv === '320k' || lv === 'higher' || br >= 250) {
+    return { label: 'HQ', tier: 'hq' };
+  }
+  return { label: '标准', tier: 'std' };
+}

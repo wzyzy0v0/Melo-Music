@@ -1,0 +1,43 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependencies
+        run: |
+          pnpm install
+          pnpm --dir sidecar install
+
+      - name: Build Tauri NSIS (.exe) & MSI (.msi)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Melo ${{ github.ref_name }}'
+          releaseBody: '下载下方的 `.exe` (NSIS) 或 `.msi` (WiX) 安装包即可安装使用。'
+          releaseDraft: true
+          prerelease: false
