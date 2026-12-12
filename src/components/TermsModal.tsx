@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Button, Checkbox } from '@fluentui/react-components';
 import { Dismiss16Regular, ShieldCheckmark20Regular } from '@fluentui/react-icons';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { isTauri } from '../services/api';
+import { isTauri, quitApp } from '../services/api';
 import { usePlayerStore } from '../store/playerStore';
 
 export const TermsModal: React.FC = () => {
@@ -18,7 +18,7 @@ export const TermsModal: React.FC = () => {
     if (termsAccepted) {
       setTermsModalOpen(false);
     } else if (isTauri()) {
-      getCurrentWindow().close().catch(() => {});
+      quitApp().catch(() => getCurrentWindow().close().catch(() => {}));
     }
   };
 
@@ -70,7 +70,7 @@ export const TermsModal: React.FC = () => {
         >
           <p style={{ marginTop: 0 }}>
             <strong>1. 项目定位与非商业性质：</strong>
-            Melo 觅乐为基于 MIT 开源协议发布的免费个人学习项目，仅用于跨平台桌面开发研究与个人本地音频管理，严禁任何个人或机构用于商业盈利、付费分发、捆绑广告或非法传播用途。
+            Melo 为基于 MIT 开源协议发布的免费个人学习项目，仅用于跨平台桌面开发研究与个人本地音频管理，严禁任何个人或机构用于商业盈利、付费分发、捆绑广告或非法传播用途。
           </p>
           <p>
             <strong>2. 零版权资源声明：</strong>

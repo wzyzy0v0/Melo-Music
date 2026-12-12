@@ -1,6 +1,10 @@
 node_modules/
 dist/
+dist-release/
 src-tauri/target/
+installer/stage/
+installer/src-tauri/target/
+installer/src-tauri/payload.zip
 sidecar/node_modules/
 .DS_Store
 *.log

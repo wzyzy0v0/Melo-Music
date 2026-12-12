@@ -4,6 +4,8 @@ import {
   ArrowSync20Regular,
   Delete16Regular,
   FolderAdd20Regular,
+  Pin16Filled,
+  Pin16Regular,
   Play20Filled,
   Search20Regular,
 } from '@fluentui/react-icons';
@@ -23,6 +25,8 @@ export const LocalMusicView: React.FC = () => {
   const likedTrackIds = usePlayerStore((s) => s.likedTrackIds);
   const recentTracks = usePlayerStore((s) => s.recentTracks);
   const localPlaylists = usePlayerStore((s) => s.localPlaylists);
+  const pinnedPlaylists = usePlayerStore((s) => s.pinnedPlaylists);
+  const togglePinPlaylist = usePlayerStore((s) => s.togglePinPlaylist);
   const showToast = usePlayerStore((s) => s.showToast);
 
   const [subTab, setSubTab] = useState<LocalTab>('all');
@@ -196,7 +200,7 @@ export const LocalMusicView: React.FC = () => {
           </div>
         ) : (
           <div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14, alignItems: 'center' }}>
               {localPlaylists.map((pl) => (
                 <Button
                   key={pl.id}
@@ -207,6 +211,29 @@ export const LocalMusicView: React.FC = () => {
                   {pl.name} ({pl.tracks.length})
                 </Button>
               ))}
+              {selectedLocalPl && (() => {
+                const pinned = pinnedPlaylists.some(
+                  (p) => p.id === selectedLocalPl.id && p.source === 'local'
+                );
+                return (
+                  <Button
+                    appearance="subtle"
+                    size="small"
+                    icon={pinned ? <Pin16Filled /> : <Pin16Regular />}
+                    onClick={() => {
+                      const nowPinned = togglePinPlaylist({
+                        id: selectedLocalPl.id,
+                        name: selectedLocalPl.name,
+                        coverUrl: selectedLocalPl.tracks[0]?.coverUrl,
+                        source: 'local',
+                      });
+                      showToast(nowPinned ? '已固定到侧栏' : '已取消侧栏固定');
+                    }}
+                  >
+                    {pinned ? '已固定' : '固定到侧栏'}
+                  </Button>
+                );
+              })()}
             </div>
             {selectedLocalPl && (
               <TrackTable tracks={selectedLocalPl.tracks} emptyText="歌单为空" />

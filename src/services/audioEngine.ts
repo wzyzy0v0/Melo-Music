@@ -22,7 +22,7 @@ import type { LyricCandidate, PlaybackMetaBadge, Track } from '../types/music';
 class AuraAudioEngine {
   private audio: HTMLAudioElement;
   private outgoingAudio: HTMLAudioElement | null = null;
-  private fadeRafId: number | null = null;
+  private fadeTimerId: number | null = null;
   private autoCrossfadeTriggeredFor = '';
   private smtcTickAt = 0;
   private applePollTimer: number | null = null;
@@ -32,6 +32,8 @@ class AuraAudioEngine {
   private shuffleOrder: number[] = [];
   private shufflePos = 0;
   private shuffleQueueSig = '';
+  private pendingResumeSec = 0;
+  private lastPersistAt = 0;
 
   constructor() {
     this.audio = this.createDeck();
@@ -45,9 +47,9 @@ class AuraAudioEngine {
   }
 
   private stopOutgoingFade() {
-    if (this.fadeRafId !== null) {
-      cancelAnimationFrame(this.fadeRafId);
-      this.fadeRafId = null;
+    if (this.fadeTimerId !== null) {
+      window.clearInterval(this.fadeTimerId);
+      this.fadeTimerId = null;
     }
     if (this.outgoingAudio) {
       this.outgoingAudio.pause();
@@ -59,23 +61,24 @@ class AuraAudioEngine {
   /**
    * Equal-Power Crossfade between outgoing deck and incoming deck:
    * gainOut = cos(t * pi / 2), gainIn = sin(t * pi / 2)
+   * Uses setInterval instead of rAF so background/tray playback never stalls fades.
    */
   private runEqualPowerFade(
     outEl: HTMLAudioElement | null,
     inEl: HTMLAudioElement,
     durationMs: number
   ) {
-    if (this.fadeRafId !== null) {
-      cancelAnimationFrame(this.fadeRafId);
-      this.fadeRafId = null;
+    if (this.fadeTimerId !== null) {
+      window.clearInterval(this.fadeTimerId);
+      this.fadeTimerId = null;
     }
     const startAt = performance.now();
     const outStartVol = outEl ? outEl.volume : 0;
 
-    const step = (now: number) => {
+    const step = () => {
       const store = usePlayerStore.getState();
       const targetVol = store.muted ? 0 : store.volume;
-      const t = Math.min(1, Math.max(0, (now - startAt) / Math.max(120, durationMs)));
+      const t = Math.min(1, Math.max(0, (performance.now() - startAt) / Math.max(120, durationMs)));
       const inGain = Math.sin((t * Math.PI) / 2);
       const outGain = Math.cos((t * Math.PI) / 2);
 
@@ -84,10 +87,11 @@ class AuraAudioEngine {
         outEl.volume = Math.max(0, Math.min(1, outStartVol * outGain));
       }
 
-      if (t < 1) {
-        this.fadeRafId = requestAnimationFrame(step);
-      } else {
-        this.fadeRafId = null;
+      if (t >= 1) {
+        if (this.fadeTimerId !== null) {
+          window.clearInterval(this.fadeTimerId);
+          this.fadeTimerId = null;
+        }
         inEl.volume = targetVol;
         if (outEl) {
           outEl.pause();
@@ -98,21 +102,43 @@ class AuraAudioEngine {
     };
 
     inEl.volume = 0;
-    this.fadeRafId = requestAnimationFrame(step);
+    this.fadeTimerId = window.setInterval(step, 25);
   }
 
   init() {
     if (this.initialized) return;
     this.initialized = true;
 
-    const { volume } = usePlayerStore.getState();
-    this.audio.volume = volume;
+    const store = usePlayerStore.getState();
+    this.audio.volume = store.volume;
+
+    // Restore last playback session (paused, ready to resume from exact position)
+    const saved = store.getSavedPlaybackSnapshot();
+    if (saved && saved.currentTrack) {
+      const q = saved.queue && saved.queue.length > 0 ? saved.queue : [saved.currentTrack];
+      const idx = Math.max(
+        0,
+        q.findIndex((t) => t.id === saved.currentTrack.id)
+      );
+      store.setQueueAndTrack(q, idx);
+      store.setProgress(saved.currentTimeMs || 0, saved.durationMs || saved.currentTrack.durationMs);
+      if (saved.activePlaybackLabel) store.setActivePlaybackLabel(saved.activePlaybackLabel);
+      if (saved.activePlaybackMeta) store.setActivePlaybackMeta(saved.activePlaybackMeta);
+      this.pendingResumeSec = Math.max(0, (saved.currentTimeMs || 0) / 1000);
+      this.pushSmtc(saved.currentTrack, false, saved.currentTimeMs || 0).catch(() => {});
+      this.loadLyricsForTrack(saved.currentTrack).catch(() => {});
+    }
+
+    window.addEventListener('beforeunload', () => {
+      usePlayerStore.getState().persistPlaybackSnapshot();
+    });
 
     if (isTauri()) {
       listen<{ action: string; positionMs?: number }>('smtc-action', (event) => {
         const { action, positionMs } = event.payload || {};
         if (action === 'play') this.play();
         else if (action === 'pause') this.pause();
+        else if (action === 'toggle') this.togglePlay();
         else if (action === 'next') this.next();
         else if (action === 'previous') this.previous();
         else if (action === 'stop') this.pause();
@@ -193,6 +219,10 @@ class AuraAudioEngine {
       if (now - this.smtcTickAt > 1500) {
         this.smtcTickAt = now;
         syncSmtcPlayback(!el.paused, posMs, durMs);
+      }
+      if (now - this.lastPersistAt > 3000) {
+        this.lastPersistAt = now;
+        store.persistPlaybackSnapshot(posMs);
       }
     });
 
@@ -429,9 +459,16 @@ class AuraAudioEngine {
     store.setIsPlaying(true);
   }
 
-  async playTrack(track: Track, queue?: Track[], options?: { autoCrossfade?: boolean }) {
+  async playTrack(
+    track: Track,
+    queue?: Track[],
+    options?: { autoCrossfade?: boolean; resumePositionSec?: number }
+  ) {
     const seq = ++this.playSeq;
     const store = usePlayerStore.getState();
+    const resumeSec = Math.max(0, options?.resumePositionSec || 0);
+    this.pendingResumeSec = 0;
+
     if (queue && queue.length > 0) {
       const idx = queue.findIndex((t) => t.id === track.id);
       store.setQueueAndTrack(queue, idx >= 0 ? idx : 0);
@@ -444,21 +481,23 @@ class AuraAudioEngine {
       }
     }
 
-    const fadeMs = !store.smartCrossfade
-      ? 0
-      : options?.autoCrossfade
-      ? store.crossfadeSeconds * 1000
-      : 550;
+    const fadeMs =
+      resumeSec > 0 || !store.smartCrossfade
+        ? 0
+        : options?.autoCrossfade
+        ? store.crossfadeSeconds * 1000
+        : 550;
 
     store.setIsLoadingTrack(true);
-    store.setProgress(0, track.durationMs);
+    store.setProgress(Math.floor(resumeSec * 1000), track.durationMs);
     store.pushRecentTrack(track);
-    if (!store.smartCrossfade || track.source === 'apple') {
+    store.persistPlaybackSnapshot(Math.floor(resumeSec * 1000));
+    if (!store.smartCrossfade || resumeSec > 0 || track.source === 'apple') {
       this.stopOutgoingFade();
       this.audio.pause();
     }
 
-    this.pushSmtc(track, true, 0);
+    this.pushSmtc(track, true, Math.floor(resumeSec * 1000));
     this.loadLyricsForTrack(track).catch(() => {});
 
     try {
@@ -511,7 +550,7 @@ class AuraAudioEngine {
             activeEngine: 'local',
           },
           seq,
-          0,
+          resumeSec,
           fadeMs
         );
         return;
@@ -544,7 +583,7 @@ class AuraAudioEngine {
             lxPlatform: track.lxPlatform || 'wy',
           },
           seq,
-          0,
+          resumeSec,
           fadeMs
         );
         return;
@@ -569,7 +608,7 @@ class AuraAudioEngine {
               activeEngine: 'netease',
             },
             seq,
-            0,
+            resumeSec,
             fadeMs
           );
           return;
@@ -602,7 +641,7 @@ class AuraAudioEngine {
                 lxPlatform: 'wy',
               },
               seq,
-              0,
+              resumeSec,
               fadeMs
             );
             return;
@@ -621,7 +660,7 @@ class AuraAudioEngine {
               activeEngine: 'netease',
             },
             seq,
-            0,
+            resumeSec,
             fadeMs
           );
           return;
@@ -835,7 +874,9 @@ class AuraAudioEngine {
       return;
     }
     if (!this.audio.src) {
-      await this.playTrack(store.currentTrack);
+      const resumeSec = this.pendingResumeSec;
+      this.pendingResumeSec = 0;
+      await this.playTrack(store.currentTrack, store.queue, { resumePositionSec: resumeSec });
       return;
     }
     try {
@@ -846,6 +887,7 @@ class AuraAudioEngine {
 
   async pause() {
     const store = usePlayerStore.getState();
+    store.persistPlaybackSnapshot();
     if (store.currentTrack?.source === 'apple') {
       await appleMusicExec({ type: 'pause' }).catch(() => {});
       store.setIsPlaying(false);
@@ -867,8 +909,13 @@ class AuraAudioEngine {
     const store = usePlayerStore.getState();
     const clamped = Math.max(0, Math.min(store.durationMs || positionMs, positionMs));
     store.setProgress(clamped);
+    store.persistPlaybackSnapshot(clamped);
     if (store.currentTrack?.source === 'apple') {
       appleMusicExec({ type: 'seek', positionSec: clamped / 1000 }).catch(() => {});
+      return;
+    }
+    if (!this.audio.src) {
+      this.pendingResumeSec = clamped / 1000;
       return;
     }
     if (Number.isFinite(this.audio.duration)) {

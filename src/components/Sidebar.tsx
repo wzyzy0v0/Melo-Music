@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Cloud20Regular,
+  Dismiss12Regular,
   Folder20Regular,
   Home20Regular,
   MusicNote220Regular,
@@ -22,7 +23,12 @@ interface NavEntry {
 export const Sidebar: React.FC = () => {
   const [collapsed, setCollapsed] = useState(false);
   const activeTab = usePlayerStore((s) => s.activeTab);
+  const detailTarget = usePlayerStore((s) => s.detailTarget);
   const setActiveTab = usePlayerStore((s) => s.setActiveTab);
+  const openDetail = usePlayerStore((s) => s.openDetail);
+  const pinnedPlaylists = usePlayerStore((s) => s.pinnedPlaylists);
+  const togglePinPlaylist = usePlayerStore((s) => s.togglePinPlaylist);
+  const showToast = usePlayerStore((s) => s.showToast);
   const neteaseProfile = usePlayerStore((s) => s.neteaseProfile);
   const appleStatus = usePlayerStore((s) => s.appleStatus);
   const activeLxSourceId = usePlayerStore((s) => s.activeLxSourceId);
@@ -77,23 +83,82 @@ export const Sidebar: React.FC = () => {
 
   return (
     <aside className={`win-sidebar ${collapsed ? 'collapsed' : ''}`}>
-      <div className="win-nav-group">
-        <button
-          className="win-nav-item"
-          onClick={() => setCollapsed((v) => !v)}
-          title={collapsed ? '展开导航栏' : '折叠导航栏'}
-        >
-          <Navigation20Regular />
-          {!collapsed && <span style={{ fontSize: 12.5, opacity: 0.72 }}>导航</span>}
-        </button>
+      <div className="win-nav-scroll">
+        <div className="win-nav-group">
+          <button
+            className="win-nav-item"
+            onClick={() => setCollapsed((v) => !v)}
+            title={collapsed ? '展开导航栏' : '折叠导航栏'}
+          >
+            <Navigation20Regular />
+            {!collapsed && <span style={{ fontSize: 12.5, opacity: 0.72 }}>导航</span>}
+          </button>
 
-        {mainNav.map(renderItem)}
+          {mainNav.map(renderItem)}
 
-        {!collapsed && <div className="win-nav-section-label">在线音乐与音源</div>}
-        {onlineNav.map(renderItem)}
+          {!collapsed && <div className="win-nav-section-label">在线音乐与音源</div>}
+          {onlineNav.map(renderItem)}
+        </div>
+
+        {pinnedPlaylists.length > 0 && (
+          <div className="win-nav-group" style={{ marginTop: 4 }}>
+            {!collapsed && <div className="win-nav-section-label">固定歌单</div>}
+            {pinnedPlaylists.map((pl) => {
+              const isCurrent =
+                activeTab === 'detail' &&
+                detailTarget?.type === 'playlist' &&
+                detailTarget.id === pl.id &&
+                detailTarget.source === pl.source;
+              return (
+                <div
+                  key={`${pl.source}_${pl.id}`}
+                  className={`win-nav-item win-pinned-item ${isCurrent ? 'active' : ''}`}
+                  onClick={() =>
+                    openDetail({
+                      type: 'playlist',
+                      id: pl.id,
+                      name: pl.name,
+                      coverUrl: pl.coverUrl,
+                      source: pl.source,
+                    })
+                  }
+                  title={pl.name}
+                  role="button"
+                  tabIndex={0}
+                >
+                  {pl.coverUrl ? (
+                    <img className="win-pinned-cover" src={pl.coverUrl} alt="" />
+                  ) : (
+                    <span className="win-pinned-fallback">
+                      <MusicNote220Regular />
+                    </span>
+                  )}
+                  {!collapsed && (
+                    <>
+                      <span className="win-ellipsis" style={{ flex: 1 }}>
+                        {pl.name}
+                      </span>
+                      <button
+                        className="win-unpin-btn"
+                        title="取消固定"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          togglePinPlaylist(pl);
+                          showToast(`已取消固定「${pl.name}」`);
+                        }}
+                      >
+                        <Dismiss12Regular />
+                      </button>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      <div className="win-nav-group">
+      <div className="win-nav-group" style={{ flexShrink: 0, paddingTop: 6 }}>
         {renderItem({ id: 'settings', label: '设置', icon: <Settings20Regular /> })}
       </div>
     </aside>

@@ -13,7 +13,20 @@ export type NavTab =
 export type DetailTarget =
   | { type: 'artist'; id?: string; name: string; source: MusicSource }
   | { type: 'album'; id?: string; name: string; artist?: string; source: MusicSource }
-  | { type: 'playlist'; id: string; name: string; coverUrl?: string; source: 'netease' | 'apple' };
+  | {
+      type: 'playlist';
+      id: string;
+      name: string;
+      coverUrl?: string;
+      source: 'netease' | 'apple' | 'local';
+    };
+
+export interface PinnedPlaylist {
+  id: string;
+  name: string;
+  coverUrl?: string;
+  source: 'netease' | 'apple' | 'local';
+}
 
 export interface PlaybackMetaBadge {
   sourceName: string;

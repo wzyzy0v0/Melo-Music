@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Tab, TabList } from '@fluentui/react-components';
-import { ArrowLeft20Regular, Play20Filled } from '@fluentui/react-icons';
+import { ArrowLeft20Regular, Pin20Filled, Pin20Regular, Play20Filled } from '@fluentui/react-icons';
 import { neteaseApi } from '../../services/api';
 import { audioEngine } from '../../services/audioEngine';
 import { usePlayerStore } from '../../store/playerStore';
@@ -12,6 +12,9 @@ export const DetailView: React.FC = () => {
   const closeDetail = usePlayerStore((s) => s.closeDetail);
   const openDetail = usePlayerStore((s) => s.openDetail);
   const localTracks = usePlayerStore((s) => s.localTracks);
+  const localPlaylists = usePlayerStore((s) => s.localPlaylists);
+  const pinnedPlaylists = usePlayerStore((s) => s.pinnedPlaylists);
+  const togglePinPlaylist = usePlayerStore((s) => s.togglePinPlaylist);
   const showToast = usePlayerStore((s) => s.showToast);
 
   const [loading, setLoading] = useState(false);
@@ -41,6 +44,21 @@ export const DetailView: React.FC = () => {
         if (detailTarget.type === 'playlist') {
           setTitle(detailTarget.name);
           setCoverUrl(detailTarget.coverUrl || '');
+          if (detailTarget.source === 'local') {
+            const localPl = usePlayerStore
+              .getState()
+              .localPlaylists.find((p) => p.id === detailTarget.id);
+            if (localPl) {
+              setTitle(localPl.name);
+              setCoverUrl(localPl.tracks[0]?.coverUrl || detailTarget.coverUrl || '');
+              setSubtitle(`跨源歌单 · ${localPl.tracks.length} 首`);
+              setSongs(localPl.tracks);
+            } else {
+              setSubtitle('歌单不存在');
+              setSongs([]);
+            }
+            return;
+          }
           const data = await neteaseApi.playlistTracks(detailTarget.id);
           if (cancelled) return;
           if (data.playlist) {
@@ -129,11 +147,17 @@ export const DetailView: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [detailTarget]);
+  }, [detailTarget, localPlaylists]);
 
   if (!detailTarget) return null;
 
   const isArtist = detailTarget.type === 'artist';
+  const isPlaylist = detailTarget.type === 'playlist';
+  const isPinned =
+    isPlaylist &&
+    pinnedPlaylists.some(
+      (p) => p.id === detailTarget.id && p.source === detailTarget.source
+    );
 
   return (
     <div>
@@ -197,14 +221,33 @@ export const DetailView: React.FC = () => {
               {desc}
             </div>
           )}
-          <Button
-            appearance="primary"
-            icon={<Play20Filled />}
-            disabled={songs.length === 0}
-            onClick={() => audioEngine.playTrack(songs[0], songs)}
-          >
-            播放全部
-          </Button>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <Button
+              appearance="primary"
+              icon={<Play20Filled />}
+              disabled={songs.length === 0}
+              onClick={() => audioEngine.playTrack(songs[0], songs)}
+            >
+              播放全部
+            </Button>
+            {isPlaylist && (
+              <Button
+                appearance={isPinned ? 'subtle' : 'secondary'}
+                icon={isPinned ? <Pin20Filled /> : <Pin20Regular />}
+                onClick={() => {
+                  const pinned = togglePinPlaylist({
+                    id: detailTarget.id,
+                    name: title || detailTarget.name,
+                    coverUrl: coverUrl || detailTarget.coverUrl,
+                    source: detailTarget.source,
+                  });
+                  showToast(pinned ? '已固定到侧栏' : '已取消侧栏固定');
+                }}
+              >
+                {isPinned ? '已固定到侧栏' : '固定到侧栏'}
+              </Button>
+            )}
+          </div>
         </div>
       </div>
 

@@ -18,6 +18,7 @@ export const HomeView: React.FC = () => {
   const openDetail = usePlayerStore((s) => s.openDetail);
   const localTracks = usePlayerStore((s) => s.localTracks);
   const recentTracks = usePlayerStore((s) => s.recentTracks);
+  const currentTrack = usePlayerStore((s) => s.currentTrack);
   const neteaseProfile = usePlayerStore((s) => s.neteaseProfile);
   const neteaseDailySongs = usePlayerStore((s) => s.neteaseDailySongs);
   const setNeteaseDailySongs = usePlayerStore((s) => s.setNeteaseDailySongs);
@@ -53,11 +54,17 @@ export const HomeView: React.FC = () => {
     <div>
       <div className="win-page-header" style={{ marginBottom: 16 }}>
         <h1 className="win-page-title">主页</h1>
-        {recentTracks.length > 0 && (
+        {(currentTrack || recentTracks.length > 0) && (
           <Button
             appearance="primary"
             icon={<Play20Filled />}
-            onClick={() => audioEngine.playTrack(recentTracks[0], recentTracks)}
+            onClick={() => {
+              if (currentTrack) {
+                audioEngine.play();
+              } else if (recentTracks.length > 0) {
+                audioEngine.playTrack(recentTracks[0], recentTracks);
+              }
+            }}
           >
             继续播放
           </Button>

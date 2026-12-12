@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Input, Tab, TabList } from '@fluentui/react-components';
 import {
+  Pin16Filled,
+  Pin16Regular,
   Play20Filled,
   QrCode20Regular,
   RadioButton20Regular,
@@ -24,6 +26,8 @@ export const NeteaseView: React.FC = () => {
   const neteaseRecommendPlaylists = usePlayerStore((s) => s.neteaseRecommendPlaylists);
   const setNeteaseRecommendPlaylists = usePlayerStore((s) => s.setNeteaseRecommendPlaylists);
   const openDetail = usePlayerStore((s) => s.openDetail);
+  const pinnedPlaylists = usePlayerStore((s) => s.pinnedPlaylists);
+  const togglePinPlaylist = usePlayerStore((s) => s.togglePinPlaylist);
   const showToast = usePlayerStore((s) => s.showToast);
 
   const [subTab, setSubTab] = useState<NcmTab>(neteaseProfile ? 'daily' : 'toplists');
@@ -154,27 +158,47 @@ export const NeteaseView: React.FC = () => {
 
   const renderPlaylistGrid = (items: PlaylistSummary[]) => (
     <div className="win-grid-cards">
-      {items.map((pl) => (
-        <div
-          key={pl.id}
-          className="win-playlist-card"
-          onClick={() =>
-            openDetail({
-              type: 'playlist',
-              id: pl.id,
-              name: pl.name,
-              coverUrl: pl.coverUrl,
-              source: 'netease',
-            })
-          }
-        >
-          <img className="win-playlist-cover" src={pl.coverUrl} alt={pl.name} loading="lazy" />
-          <div className="win-playlist-name">{pl.name}</div>
-          <div className="win-playlist-meta">
-            {pl.description || (pl.trackCount ? `${pl.trackCount} 首` : '')}
+      {items.map((pl) => {
+        const pinned = pinnedPlaylists.some((p) => p.id === pl.id && p.source === 'netease');
+        return (
+          <div
+            key={pl.id}
+            className="win-playlist-card"
+            style={{ position: 'relative' }}
+            onClick={() =>
+              openDetail({
+                type: 'playlist',
+                id: pl.id,
+                name: pl.name,
+                coverUrl: pl.coverUrl,
+                source: 'netease',
+              })
+            }
+          >
+            <button
+              className={`win-card-pin-btn ${pinned ? 'pinned' : ''}`}
+              title={pinned ? '取消侧栏固定' : '固定到侧栏'}
+              onClick={(e) => {
+                e.stopPropagation();
+                const nowPinned = togglePinPlaylist({
+                  id: pl.id,
+                  name: pl.name,
+                  coverUrl: pl.coverUrl,
+                  source: 'netease',
+                });
+                showToast(nowPinned ? `已固定「${pl.name}」到侧栏` : `已取消固定「${pl.name}」`);
+              }}
+            >
+              {pinned ? <Pin16Filled /> : <Pin16Regular />}
+            </button>
+            <img className="win-playlist-cover" src={pl.coverUrl} alt={pl.name} loading="lazy" />
+            <div className="win-playlist-name">{pl.name}</div>
+            <div className="win-playlist-meta">
+              {pl.description || (pl.trackCount ? `${pl.trackCount} 首` : '')}
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 

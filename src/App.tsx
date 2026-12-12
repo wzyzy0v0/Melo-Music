@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   FluentProvider,
   webDarkTheme,
@@ -7,12 +7,16 @@ import {
 import {
   checkSidecarHealth,
   getSmtcStatus,
+  getSystemTheme,
   isTauri,
   lxApi,
   neteaseApi,
   scanLocalMusicDirs,
+  setCloseToTray,
   setWindowBackdrop,
+  type SystemThemeColors,
 } from './services/api';
+import { applySystemAccentCss, buildFluentThemeFromSystem } from './utils/systemTheme';
 import { audioEngine } from './services/audioEngine';
 import { usePlayerStore } from './store/playerStore';
 import { TitleBar } from './components/TitleBar';
@@ -44,11 +48,34 @@ export const App: React.FC = () => {
   const setLxState = usePlayerStore((s) => s.setLxState);
   const setLocalTracks = usePlayerStore((s) => s.setLocalTracks);
   const setSmtcStatus = usePlayerStore((s) => s.setSmtcStatus);
+  const [sysColors, setSysColors] = useState<SystemThemeColors | null>(null);
+
+  const fluentTheme = useMemo(() => {
+    if (sysColors) return buildFluentThemeFromSystem(sysColors, darkMode);
+    return darkMode ? webDarkTheme : webLightTheme;
+  }, [sysColors, darkMode]);
+
+  useEffect(() => {
+    if (sysColors) {
+      applySystemAccentCss(sysColors, darkMode);
+    }
+  }, [sysColors, darkMode]);
 
   useEffect(() => {
     audioEngine.init();
     setWindowBackdrop(backdrop, darkMode);
+    setCloseToTray(usePlayerStore.getState().closeToTray);
     getSmtcStatus().then(setSmtcStatus).catch(() => {});
+
+    const syncSystemColors = () => {
+      getSystemTheme()
+        .then((c) => {
+          if (c) setSysColors(c);
+        })
+        .catch(() => {});
+    };
+    syncSystemColors();
+    window.addEventListener('focus', syncSystemColors);
 
     // Auto-scan saved local music folders on startup (if enabled)
     const { localDirs: savedDirs, autoScanLocal } = usePlayerStore.getState();
@@ -118,6 +145,7 @@ export const App: React.FC = () => {
 
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', syncSystemColors);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('contextmenu', onGlobalContextMenu);
     };
@@ -148,7 +176,7 @@ export const App: React.FC = () => {
 
   return (
     <FluentProvider
-      theme={darkMode ? webDarkTheme : webLightTheme}
+      theme={fluentTheme}
       style={{ height: '100%', background: 'transparent' }}
     >
       <div

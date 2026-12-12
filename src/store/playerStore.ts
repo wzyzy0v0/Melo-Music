@@ -8,6 +8,7 @@ import type {
   LyricCandidate,
   NavTab,
   NeteaseProfile,
+  PinnedPlaylist,
   PlayMode,
   PlaybackMetaBadge,
   PlaylistSummary,
@@ -16,6 +17,16 @@ import type {
 } from '../types/music';
 
 const STORAGE_KEY = 'aura_music_persisted_v1';
+
+export interface LastPlaybackSnapshot {
+  queue: Track[];
+  currentIndex: number;
+  currentTrack: Track;
+  currentTimeMs: number;
+  durationMs: number;
+  activePlaybackLabel?: string;
+  activePlaybackMeta?: PlaybackMetaBadge | null;
+}
 
 interface PersistedPrefs {
   localDirs: string[];
@@ -37,11 +48,14 @@ interface PersistedPrefs {
   recentTracks: Track[];
   likedTrackIds: string[];
   localPlaylists: Array<{ id: string; name: string; tracks: Track[] }>;
+  pinnedPlaylists: PinnedPlaylist[];
+  lastPlayback: LastPlaybackSnapshot | null;
   termsAccepted: boolean;
   autoScanLocal: boolean;
   githubRepo: string;
   smartCrossfade: boolean;
   crossfadeSeconds: number;
+  closeToTray: boolean;
 }
 
 function loadPrefs(): Partial<PersistedPrefs> {
@@ -82,6 +96,7 @@ export interface PlayerStore {
   githubRepo: string;
   smartCrossfade: boolean;
   crossfadeSeconds: number;
+  closeToTray: boolean;
 
   // Playback state
   currentTrack: Track | null;
@@ -114,6 +129,7 @@ export interface PlayerStore {
   recentTracks: Track[];
   likedTrackIds: string[];
   localPlaylists: Array<{ id: string; name: string; tracks: Track[] }>;
+  pinnedPlaylists: PinnedPlaylist[];
   neteaseProfile: NeteaseProfile | null;
   neteasePlaylists: PlaylistSummary[];
   neteaseRecommendPlaylists: PlaylistSummary[];
@@ -146,6 +162,7 @@ export interface PlayerStore {
   setGithubRepo: (repo: string) => void;
   setSmartCrossfade: (v: boolean) => void;
   setCrossfadeSeconds: (sec: number) => void;
+  setCloseToTray: (v: boolean) => void;
 
   setQueueAndTrack: (queue: Track[], index: number) => void;
   insertPlayNext: (track: Track) => void;
@@ -154,6 +171,9 @@ export interface PlayerStore {
   mergeNeteaseLikes: (rawIds: string[]) => void;
   createLocalPlaylist: (name: string, firstTrack?: Track) => void;
   addTrackToLocalPlaylist: (playlistId: string, track: Track) => void;
+  togglePinPlaylist: (pl: PinnedPlaylist) => boolean;
+  persistPlaybackSnapshot: (overrideTimeMs?: number) => void;
+  getSavedPlaybackSnapshot: () => LastPlaybackSnapshot | null;
   setCurrentTrack: (track: Track | null) => void;
   setIsPlaying: (playing: boolean) => void;
   setIsLoadingTrack: (loading: boolean) => void;
@@ -211,6 +231,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   githubRepo: initialPrefs.githubRepo ?? 'wzyzy0v0/Melo-Music',
   smartCrossfade: initialPrefs.smartCrossfade ?? true,
   crossfadeSeconds: initialPrefs.crossfadeSeconds ?? 4,
+  closeToTray: initialPrefs.closeToTray ?? true,
 
   currentTrack: null,
   queue: [],
@@ -241,6 +262,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   recentTracks: initialPrefs.recentTracks ?? [],
   likedTrackIds: initialPrefs.likedTrackIds ?? [],
   localPlaylists: initialPrefs.localPlaylists ?? [],
+  pinnedPlaylists: initialPrefs.pinnedPlaylists ?? [],
   neteaseProfile: null,
   neteasePlaylists: [],
   neteaseRecommendPlaylists: [],
@@ -312,6 +334,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     savePrefs({ crossfadeSeconds: clamped });
     set({ crossfadeSeconds: clamped });
   },
+  setCloseToTray: (closeToTray) => {
+    savePrefs({ closeToTray });
+    set({ closeToTray });
+  },
 
   setQueueAndTrack: (queue, index) =>
     set({
@@ -369,6 +395,40 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     savePrefs({ localPlaylists: next });
     set({ localPlaylists: next });
   },
+  togglePinPlaylist: (pl) => {
+    const prev = get().pinnedPlaylists;
+    const exists = prev.some((x) => x.id === pl.id && x.source === pl.source);
+    const next = exists
+      ? prev.filter((x) => !(x.id === pl.id && x.source === pl.source))
+      : [pl, ...prev];
+    savePrefs({ pinnedPlaylists: next });
+    set({ pinnedPlaylists: next });
+    return !exists;
+  },
+  persistPlaybackSnapshot: (overrideTimeMs) => {
+    const s = get();
+    if (!s.currentTrack) return;
+    const maxQueue = 160;
+    let queueSlice = s.queue;
+    let idx = s.currentIndex;
+    if (queueSlice.length > maxQueue) {
+      const start = Math.max(0, Math.min(idx - 40, queueSlice.length - maxQueue));
+      queueSlice = queueSlice.slice(start, start + maxQueue);
+      idx = Math.max(0, idx - start);
+    }
+    savePrefs({
+      lastPlayback: {
+        queue: queueSlice,
+        currentIndex: idx,
+        currentTrack: s.currentTrack,
+        currentTimeMs: Math.max(0, Math.floor(overrideTimeMs ?? s.currentTimeMs)),
+        durationMs: s.durationMs || s.currentTrack.durationMs || 0,
+        activePlaybackLabel: s.activePlaybackLabel,
+        activePlaybackMeta: s.activePlaybackMeta,
+      },
+    });
+  },
+  getSavedPlaybackSnapshot: () => loadPrefs().lastPlayback ?? null,
   setCurrentTrack: (currentTrack) => set({ currentTrack }),
   setIsPlaying: (isPlaying) => set({ isPlaying }),
   setIsLoadingTrack: (isLoadingTrack) => set({ isLoadingTrack }),

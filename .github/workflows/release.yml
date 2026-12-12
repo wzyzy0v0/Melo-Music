@@ -31,13 +31,14 @@ jobs:
           pnpm install
           pnpm --dir sidecar install
 
-      - name: Build Tauri NSIS (.exe) & MSI (.msi)
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build Melo & WinUI 3 Setup
+        shell: pwsh
+        run: ./scripts/build-installer.ps1
+
+      - name: Upload installer to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: 'Melo ${{ github.ref_name }}'
-          releaseBody: '下载下方的 `.exe` (NSIS) 或 `.msi` (WiX) 安装包即可安装使用。'
-          releaseDraft: true
-          prerelease: false
+          files: dist-release/Melo-Setup-*.exe
+          draft: false
+          generate_release_notes: false

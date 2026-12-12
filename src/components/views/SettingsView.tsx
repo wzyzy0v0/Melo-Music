@@ -15,14 +15,16 @@ import {
   getSmtcStatus,
   isTauri,
   openDownloadFolder,
+  quitApp,
+  setCloseToTray as syncCloseToTray,
   setWindowBackdrop,
   syncSmtcMetadata,
 } from '../../services/api';
 import { usePlayerStore } from '../../store/playerStore';
 import type { BackdropMode } from '../../types/music';
-import meloLogo from '../../assets/melo-logo.png';
+import { MeloLogo } from '../MeloLogo';
 
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.2.0';
 
 function compareSemver(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(Number);
@@ -51,6 +53,8 @@ export const SettingsView: React.FC = () => {
   const setSmartCrossfade = usePlayerStore((s) => s.setSmartCrossfade);
   const crossfadeSeconds = usePlayerStore((s) => s.crossfadeSeconds);
   const setCrossfadeSeconds = usePlayerStore((s) => s.setCrossfadeSeconds);
+  const closeToTray = usePlayerStore((s) => s.closeToTray);
+  const setCloseToTray = usePlayerStore((s) => s.setCloseToTray);
   const showTranslation = usePlayerStore((s) => s.showTranslation);
   const setShowTranslation = usePlayerStore((s) => s.setShowTranslation);
   const showRoman = usePlayerStore((s) => s.showRoman);
@@ -119,7 +123,7 @@ export const SettingsView: React.FC = () => {
 
   const handleTestHdSmtc = async () => {
     await syncSmtcMetadata({
-      title: 'Melo 觅乐 高清 SMTC 测试',
+      title: 'Melo 高清 SMTC 测试',
       artist: 'WinRT Original HD Stream',
       album: 'Lossless Cover',
       coverUrl: 'https://p2.music.126.net/6y-UleORITEDbvrOLV0Q8A==/5639395138885805.jpg?param=1080y1080',
@@ -328,6 +332,26 @@ export const SettingsView: React.FC = () => {
         <h3 style={{ margin: '0 0 14px', fontSize: 15 }}>系统集成与快捷键</h3>
         <div className="win-setting-row">
           <div>
+            <div>关闭窗口时后台播放</div>
+            <div style={{ fontSize: 12, color: 'var(--win-text-secondary)' }}>
+              点击关闭按钮最小化到系统托盘，右键托盘图标可播控或彻底退出
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Switch
+              checked={closeToTray}
+              onChange={(_, d) => {
+                setCloseToTray(d.checked);
+                syncCloseToTray(d.checked);
+              }}
+            />
+            <Button appearance="subtle" size="small" onClick={() => quitApp()}>
+              退出应用
+            </Button>
+          </div>
+        </div>
+        <div className="win-setting-row">
+          <div>
             <div>Windows 原生高清 SMTC</div>
             <div style={{ fontSize: 12, color: 'var(--win-accent)' }}>
               {smtcStatus?.enabled ? '已启用' : '未启用'} · 原图：
@@ -390,7 +414,7 @@ export const SettingsView: React.FC = () => {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-            <img src={meloLogo} alt="Melo" style={{ width: 46, height: 46, objectFit: 'contain' }} />
+            <MeloLogo size={44} />
             <div>
               <div style={{ fontSize: 17, fontWeight: 700 }}>Melo</div>
               <div style={{ fontSize: 12.5, color: 'var(--win-text-secondary)' }}>

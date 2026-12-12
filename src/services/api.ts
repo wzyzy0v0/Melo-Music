@@ -169,10 +169,47 @@ export async function getSmtcStatus(): Promise<SmtcStatus> {
   return invoke<SmtcStatus>('smtc_get_status');
 }
 
+export interface SystemThemeColors {
+  accent: string;
+  accentLight1: string;
+  accentLight2: string;
+  accentLight3: string;
+  accentDark1: string;
+  accentDark2: string;
+  accentDark3: string;
+  isDark: boolean;
+  r: number;
+  g: number;
+  b: number;
+}
+
+export async function getSystemTheme(): Promise<SystemThemeColors | null> {
+  if (!isTauri()) return null;
+  try {
+    return await invoke<SystemThemeColors>('get_system_theme');
+  } catch {
+    return null;
+  }
+}
+
 export async function setWindowBackdrop(mode: BackdropMode, dark: boolean) {
   if (!isTauri()) return;
   try {
     await invoke('set_window_backdrop', { mode, dark });
+  } catch {}
+}
+
+export async function setCloseToTray(enabled: boolean) {
+  if (!isTauri()) return;
+  try {
+    await invoke('set_close_to_tray', { enabled });
+  } catch {}
+}
+
+export async function quitApp() {
+  if (!isTauri()) return;
+  try {
+    await invoke('quit_app');
   } catch {}
 }
 

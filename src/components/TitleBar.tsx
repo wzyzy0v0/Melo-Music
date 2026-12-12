@@ -10,12 +10,13 @@ import {
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { isTauri } from '../services/api';
 import { usePlayerStore } from '../store/playerStore';
-import meloLogo from '../assets/melo-logo.png';
+import { MeloLogo } from './MeloLogo';
 
 export const TitleBar: React.FC = () => {
   const searchQuery = usePlayerStore((s) => s.searchQuery);
   const setSearchQuery = usePlayerStore((s) => s.setSearchQuery);
   const setActiveTab = usePlayerStore((s) => s.setActiveTab);
+  const closeToTray = usePlayerStore((s) => s.closeToTray);
   const [maximized, setMaximized] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -64,7 +65,7 @@ export const TitleBar: React.FC = () => {
   return (
     <header className="win-titlebar" data-tauri-drag-region>
       <div className="win-titlebar-left" data-tauri-drag-region>
-        <img className="win-app-logo-img" src={meloLogo} alt="Melo" />
+        <MeloLogo size={20} className="win-app-logo-img" />
         <span className="win-app-title">Melo</span>
       </div>
 
@@ -101,7 +102,7 @@ export const TitleBar: React.FC = () => {
         </button>
         <button
           className="win-caption-btn close"
-          title="关闭"
+          title={closeToTray ? '最小化到托盘（后台播放）' : '关闭'}
           onClick={handleClose}
           aria-label="关闭"
         >
