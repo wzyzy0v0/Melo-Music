@@ -1,6 +1,6 @@
 [package]
 name = "aura-music"
-version = "0.3.0"
+version = "0.3.1"
 description = "Melo - WinUI 3 Immersive Multi-Source Player"
 authors = ["Melo"]
 edition = "2021"

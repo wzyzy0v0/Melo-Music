@@ -5,6 +5,7 @@ src-tauri/target/
 installer/stage/
 installer/src-tauri/target/
 installer/src-tauri/payload.zip
+installer/src-tauri/payload.sha256
 sidecar/node_modules/
 sidecar-dist/
 src-tauri/binaries/*.exe

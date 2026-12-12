@@ -69,7 +69,10 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
     $false
 )
 $zipMB = [math]::Round((Get-Item $payloadZip).Length / 1MB, 2)
-Write-Host "payload.zip created: $zipMB MB" -ForegroundColor Green
+$payloadShaPath = Join-Path $root 'installer\src-tauri\payload.sha256'
+$payloadHash = (Get-FileHash -Path $payloadZip -Algorithm SHA256).Hash.ToLower()
+[System.IO.File]::WriteAllText($payloadShaPath, $payloadHash, (New-Object System.Text.UTF8Encoding($false)))
+Write-Host "payload.zip created: $zipMB MB (SHA256: $payloadHash)" -ForegroundColor Green
 
 # 7. Build WinUI 3 Mica single-file installer
 Write-Host "=== Compiling WinUI 3 Mica Installer ===" -ForegroundColor Cyan
@@ -109,10 +112,17 @@ $sc.Save()
 Write-Host "=== Cleaning temporary build artifacts ===" -ForegroundColor Cyan
 Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item $payloadZip -Force -ErrorAction SilentlyContinue
+Remove-Item $payloadShaPath -Force -ErrorAction SilentlyContinue
 Remove-Item (Join-Path $root 'src-tauri\target\release\incremental') -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item (Join-Path $root 'installer\src-tauri\target\release\incremental') -Recurse -Force -ErrorAction SilentlyContinue
 Get-ChildItem (Join-Path $root 'src-tauri\target\release') -Filter '*.pdb' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 Get-ChildItem (Join-Path $root 'installer\src-tauri\target\release') -Filter '*.pdb' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
 $finalMB = [math]::Round((Get-Item $finalExe).Length / 1MB, 2)
+$finalHash = (Get-FileHash -Path $finalExe -Algorithm SHA256).Hash.ToLower()
+$nodeHash = (Get-FileHash -Path $bundledNode -Algorithm SHA256).Hash.ToLower()
+$shaFile = "$finalExe.sha256"
+[System.IO.File]::WriteAllText($shaFile, "$finalHash  Melo-Setup-$version-x64.exe`n", (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "=== Done! Self-contained installer ready: $finalExe ($finalMB MB) ===" -ForegroundColor Green
+Write-Host "Installer SHA256: $finalHash" -ForegroundColor Cyan
+Write-Host "Bundled node.exe SHA256: $nodeHash" -ForegroundColor Cyan

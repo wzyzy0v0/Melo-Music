@@ -26,7 +26,7 @@ import type { BackdropMode } from '../../types/music';
 import { MeloLogo } from '../MeloLogo';
 import { DesktopLyricsView } from './DesktopLyricsView';
 
-const APP_VERSION = '0.3.0';
+const APP_VERSION = '0.3.1';
 
 function compareSemver(a: string, b: string): number {
   const [coreA, preA = ''] = a.replace(/^v/i, '').split('-');

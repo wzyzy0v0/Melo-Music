@@ -8,8 +8,9 @@ use std::process::Command;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
-const APP_VERSION: &str = "0.3.0";
+const APP_VERSION: &str = "0.3.1";
 const PAYLOAD_ZIP: &[u8] = include_bytes!("../payload.zip");
+const PAYLOAD_SHA256: &str = include_str!("../payload.sha256");
 const LOGO_ALPHA_64: &[u8] = include_bytes!("../icons/logo-alpha-64.bin");
 const LOGO_ALPHA_128: &[u8] = include_bytes!("../icons/logo-alpha-128.bin");
 
@@ -212,14 +213,173 @@ fn stop_running_melo() {
     );
 }
 
+#[cfg(target_os = "windows")]
+fn read_reg_sz(root: windows::Win32::System::Registry::HKEY, subkey: &str, value_name: &str) -> Option<String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, KEY_READ, REG_SZ, REG_VALUE_TYPE,
+    };
+
+    let mut subkey_w: Vec<u16> = subkey.encode_utf16().collect();
+    subkey_w.push(0);
+    let mut val_w: Vec<u16> = value_name.encode_utf16().collect();
+    val_w.push(0);
+
+    let mut hkey = HKEY::default();
+    let status = unsafe {
+        RegOpenKeyExW(root, PCWSTR(subkey_w.as_ptr()), 0, KEY_READ, &mut hkey)
+    };
+    if status.is_err() {
+        return None;
+    }
+
+    let mut reg_type = REG_VALUE_TYPE(0);
+    let mut size: u32 = 0;
+    let q1 = unsafe {
+        RegQueryValueExW(hkey, PCWSTR(val_w.as_ptr()), None, Some(&mut reg_type), None, Some(&mut size))
+    };
+    if q1.is_err() || size == 0 || reg_type != REG_SZ {
+        unsafe { let _ = RegCloseKey(hkey); }
+        return None;
+    }
+
+    let mut buf = vec![0u8; size as usize];
+    let q2 = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR(val_w.as_ptr()),
+            None,
+            Some(&mut reg_type),
+            Some(buf.as_mut_ptr()),
+            Some(&mut size),
+        )
+    };
+    unsafe { let _ = RegCloseKey(hkey); }
+    if q2.is_err() {
+        return None;
+    }
+
+    let wide: Vec<u16> = buf
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .take_while(|&ch| ch != 0)
+        .collect();
+    let s = String::from_utf16_lossy(&wide).trim().to_string();
+    if s.is_empty() { None } else { Some(s) }
+}
+
+#[cfg(target_os = "windows")]
+fn is_webview2_installed() -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+
+    const SUBKEYS: &[(windows::Win32::System::Registry::HKEY, &str)] = &[
+        (
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+        ),
+        (
+            HKEY_CURRENT_USER,
+            r"Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+        ),
+    ];
+
+    for (root, subkey) in SUBKEYS {
+        if let Some(pv) = read_reg_sz(*root, subkey, "pv") {
+            if pv != "0.0.0.0" {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "windows")]
+fn show_native_msgbox(title: &str, text: &str, flags: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE) -> windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::WindowsAndMessaging::MessageBoxW;
+
+    let mut t_w: Vec<u16> = title.encode_utf16().collect();
+    t_w.push(0);
+    let mut b_w: Vec<u16> = text.encode_utf16().collect();
+    b_w.push(0);
+    unsafe { MessageBoxW(None, PCWSTR(b_w.as_ptr()), PCWSTR(t_w.as_ptr()), flags) }
+}
+
+#[cfg(target_os = "windows")]
+fn ensure_webview2_runtime() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MB_YESNO};
+
+    if is_webview2_installed() {
+        return true;
+    }
+
+    let answer = show_native_msgbox(
+        "Melo 安装程序",
+        "当前系统缺少 Microsoft Edge WebView2 运行时，安装界面与 Melo 主程序需要该组件。\n\n是否立即自动下载并安装官方 WebView2 运行时？",
+        MB_YESNO | MB_ICONINFORMATION,
+    );
+    if answer != IDYES {
+        return false;
+    }
+
+    let install_script = r#"
+        $ErrorActionPreference = 'Stop'
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $dst = Join-Path $env:TEMP 'MicrosoftEdgeWebview2Setup.exe'
+        Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $dst -UseBasicParsing
+        $p = Start-Process -FilePath $dst -ArgumentList '/silent','/install' -Wait -PassThru
+        Remove-Item $dst -Force -ErrorAction SilentlyContinue
+        if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+    "#;
+
+    if let Err(err) = run_hidden_powershell(install_script) {
+        show_native_msgbox(
+            "Melo 安装程序",
+            &format!(
+                "自动安装 WebView2 运行时失败：{err}\n\n请手动访问微软官网下载安装 Evergreen WebView2 Runtime 后重新运行本安装程序。"
+            ),
+            MB_OK | MB_ICONERROR,
+        );
+        return false;
+    }
+
+    if !is_webview2_installed() {
+        show_native_msgbox(
+            "Melo 安装程序",
+            "未检测到已安装的 WebView2 运行时，请手动安装 Microsoft Edge WebView2 Runtime 后重试。",
+            MB_OK | MB_ICONERROR,
+        );
+        return false;
+    }
+    true
+}
+
 fn default_install_dir() -> String {
-    if Path::new(r"D:\").exists() {
-        return r"D:\Program Files\Melo".to_string();
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+        if let Some(existing) = read_reg_sz(
+            HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Melo",
+            "InstallLocation",
+        ) {
+            if !existing.is_empty() {
+                return existing;
+            }
+        }
     }
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        return PathBuf::from(local).join("Melo").to_string_lossy().to_string();
+        return PathBuf::from(local)
+            .join("Programs")
+            .join("Melo")
+            .to_string_lossy()
+            .to_string();
     }
-    r"C:\Melo".to_string()
+    r"C:\Users\Public\Melo".to_string()
 }
 
 fn is_uninstall_mode() -> bool {
@@ -294,7 +454,17 @@ async fn run_install(app: AppHandle, options: InstallOptions) -> Result<String, 
             return Err("安装路径不能为空".into());
         }
 
-        emit_progress(&handle, 5, "正在准备安装环境…");
+        emit_progress(&handle, 5, "正在校验安装包完整性…");
+        {
+            use sha2::{Digest, Sha256};
+            let actual = hex::encode(Sha256::digest(PAYLOAD_ZIP));
+            let expected = PAYLOAD_SHA256.trim().to_ascii_lowercase();
+            if expected.len() == 64 && actual != expected {
+                return Err("安装包数据校验失败 (SHA256 不匹配)，请重新下载官方安装包".into());
+            }
+        }
+
+        emit_progress(&handle, 8, "正在准备安装环境…");
         stop_running_melo();
         std::thread::sleep(std::time::Duration::from_millis(250));
 
@@ -439,6 +609,7 @@ async fn run_uninstall(app: AppHandle, options: UninstallOptions) -> Result<(), 
         if dir.exists() {
             let _ = fs::remove_file(dir.join("Melo.exe"));
             let _ = fs::remove_file(dir.join("Melo.ico"));
+            let _ = fs::remove_dir_all(dir.join("runtime"));
             let _ = fs::remove_dir_all(dir.join("sidecar"));
         }
 
@@ -472,6 +643,11 @@ async fn run_uninstall(app: AppHandle, options: UninstallOptions) -> Result<(), 
 }
 
 fn main() {
+    #[cfg(target_os = "windows")]
+    if !ensure_webview2_runtime() {
+        return;
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {

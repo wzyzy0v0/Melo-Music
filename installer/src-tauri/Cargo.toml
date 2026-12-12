@@ -1,6 +1,6 @@
 [package]
 name = "melo-setup"
-version = "0.3.0"
+version = "0.3.1"
 description = "Melo Installer"
 authors = ["Melo"]
 edition = "2021"
@@ -18,12 +18,17 @@ tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
+hex = "0.4"
 window-vibrancy = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
     "UI",
     "UI_ViewManagement",
+    "Win32_Foundation",
+    "Win32_System_Registry",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [profile.release]
