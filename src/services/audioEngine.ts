@@ -227,7 +227,8 @@ class AuraAudioEngine {
             'wallpaper',
           ];
           const nextMode = order[(order.indexOf(st.desktopLyrics.mode) + 1) % order.length];
-          st.setDesktopLyrics({ enabled: true, mode: nextMode });
+          st.applyDesktopLyricsPreset(nextMode);
+          st.setDesktopLyrics({ enabled: true });
           this.pushDesktopLyricsTimeline();
           syncDesktopLyricsClock(st.currentTimeMs, st.isPlaying);
           const labels = {

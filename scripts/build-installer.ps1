@@ -2,16 +2,42 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 $version = (Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
-Write-Host "=== Building Melo v$version ===" -ForegroundColor Cyan
+Write-Host "=== Building Melo v$version (Self-Contained, Zero System Node) ===" -ForegroundColor Cyan
 
 # 1. Stop running app & sidecar
 Get-Process -Name 'aura-music','Melo','melo-setup' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 $conn = Get-NetTCPConnection -LocalPort 41920 -ErrorAction SilentlyContinue
 if ($conn) {
-    $conn | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+    $conn | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object {
+        Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue
+    }
 }
+Start-Sleep -Milliseconds 400
 
-# 2. Build main Melo binary (with latest frontend + Rust backend)
+# 2. Verify locked official Node LTS binary (version + SHA256)
+Write-Host "=== Verifying bundled Node.js LTS runtime ===" -ForegroundColor Cyan
+powershell -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\fetch-node-runtime.ps1')
+if ($LASTEXITCODE -ne 0) { throw "Node runtime fetch/verification failed." }
+
+$bundledNode = Join-Path $root 'src-tauri\binaries\node-x86_64-pc-windows-msvc.exe'
+if (!(Test-Path $bundledNode)) { throw "Missing verified Node binary: $bundledNode" }
+
+# 3. Bundle sidecar into single CJS file (eliminates thousands of node_modules files)
+Write-Host "=== Bundling sidecar into single index.cjs ===" -ForegroundColor Cyan
+Push-Location $root
+if (!(Test-Path (Join-Path $root 'sidecar\node_modules'))) {
+    pnpm --dir sidecar install --prod --prefer-offline
+    if ($LASTEXITCODE -ne 0) { throw "sidecar dependency install failed." }
+}
+& $bundledNode (Join-Path $root 'scripts\bundle-sidecar.mjs')
+if ($LASTEXITCODE -ne 0) { throw "Sidecar single-file bundle failed." }
+Pop-Location
+
+$sidecarBundle = Join-Path $root 'sidecar-dist\index.cjs'
+if (!(Test-Path $sidecarBundle)) { throw "Missing sidecar bundle: $sidecarBundle" }
+
+# 4. Build main Melo binary (with latest frontend + Rust backend)
+Write-Host "=== Building main Melo binary ===" -ForegroundColor Cyan
 Push-Location $root
 pnpm tauri build --no-bundle
 if ($LASTEXITCODE -ne 0) { throw "Main app build failed." }
@@ -20,31 +46,17 @@ Pop-Location
 $mainExe = Join-Path $root 'src-tauri\target\release\aura-music.exe'
 if (!(Test-Path $mainExe)) { throw "Missing main binary: $mainExe" }
 
-# 3. Stage clean payload (Melo.exe + flat, symlink-free sidecar/)
+# 5. Stage clean self-contained payload (Melo.exe + runtime/node.exe + sidecar/index.cjs)
 $stageDir = Join-Path $root 'installer\stage'
 if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
+New-Item -ItemType Directory -Force -Path (Join-Path $stageDir 'runtime') | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $stageDir 'sidecar') | Out-Null
 
 Copy-Item $mainExe (Join-Path $stageDir 'Melo.exe') -Force
-Copy-Item (Join-Path $root 'sidecar\*.mjs') (Join-Path $stageDir 'sidecar') -Force
-Copy-Item (Join-Path $root 'sidecar\package.json') (Join-Path $stageDir 'sidecar\package.json') -Force
+Copy-Item $bundledNode (Join-Path $stageDir 'runtime\node.exe') -Force
+Copy-Item $sidecarBundle (Join-Path $stageDir 'sidecar\index.cjs') -Force
 
-Write-Host "=== Installing flat production sidecar dependencies ===" -ForegroundColor Cyan
-Set-Content -Path (Join-Path $stageDir 'sidecar\pnpm-workspace.yaml') -Value "nodeLinker: hoisted`npackages:`n  - '.'" -Encoding Ascii
-Push-Location (Join-Path $stageDir 'sidecar')
-pnpm install --prod --prefer-offline --ignore-scripts
-if ($LASTEXITCODE -ne 0) { throw "pnpm install for sidecar failed." }
-Pop-Location
-Remove-Item (Join-Path $stageDir 'sidecar\pnpm-workspace.yaml') -Force -ErrorAction SilentlyContinue
-Remove-Item (Join-Path $stageDir 'sidecar\pnpm-lock.yaml') -Force -ErrorAction SilentlyContinue
-Remove-Item (Join-Path $stageDir 'sidecar\node_modules\.pnpm') -Recurse -Force -ErrorAction SilentlyContinue
-
-# Trim docs/tests/maps inside sidecar/node_modules to keep installer lean
-$nm = Join-Path $stageDir 'sidecar\node_modules'
-Get-ChildItem $nm -Recurse -Include '*.md','*.map','*.ts','LICENSE*','CHANGELOG*' -File -ErrorAction SilentlyContinue |
-    Remove-Item -Force -ErrorAction SilentlyContinue
-
-# 4. Pack payload.zip
+# 6. Pack payload.zip
 $payloadZip = Join-Path $root 'installer\src-tauri\payload.zip'
 if (Test-Path $payloadZip) { Remove-Item $payloadZip -Force }
 
@@ -59,7 +71,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zipMB = [math]::Round((Get-Item $payloadZip).Length / 1MB, 2)
 Write-Host "payload.zip created: $zipMB MB" -ForegroundColor Green
 
-# 5. Build WinUI 3 Mica single-file installer
+# 7. Build WinUI 3 Mica single-file installer
 Write-Host "=== Compiling WinUI 3 Mica Installer ===" -ForegroundColor Cyan
 Push-Location (Join-Path $root 'installer\src-tauri')
 cargo build --release
@@ -71,12 +83,18 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $finalExe = Join-Path $outDir ("Melo-Setup-$version-x64.exe")
 Copy-Item (Join-Path $root 'installer\src-tauri\target\release\melo-setup.exe') $finalExe -Force
 
-# Refresh desktop shortcut to deployed D:\Program Files\Melo or main binary
+# 8. Deploy clean self-contained installation to D:\Program Files\Melo
 $appDir = 'D:\Program Files\Melo'
-if (!(Test-Path $appDir)) { New-Item -ItemType Directory -Force -Path $appDir | Out-Null }
+New-Item -ItemType Directory -Force -Path (Join-Path $appDir 'runtime') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $appDir 'sidecar') | Out-Null
 Copy-Item $mainExe (Join-Path $appDir 'Melo.exe') -Force
+Copy-Item $bundledNode (Join-Path $appDir 'runtime\node.exe') -Force
+Copy-Item $sidecarBundle (Join-Path $appDir 'sidecar\index.cjs') -Force
 Copy-Item (Join-Path $root 'src-tauri\icons\icon.ico') (Join-Path $appDir 'Melo.ico') -Force
-Copy-Item (Join-Path $root 'sidecar\*.mjs') (Join-Path $appDir 'sidecar') -Force -ErrorAction SilentlyContinue
+# Clean obsolete legacy unbundled sidecar files if present
+Remove-Item (Join-Path $appDir 'sidecar\node_modules') -Recurse -Force -ErrorAction SilentlyContinue
+Get-ChildItem (Join-Path $appDir 'sidecar') -Filter '*.mjs' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $appDir 'sidecar\package.json') -Force -ErrorAction SilentlyContinue
 
 $ws = New-Object -ComObject WScript.Shell
 $deskLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Melo.lnk'
@@ -87,7 +105,7 @@ $sc.IconLocation = (Join-Path $appDir 'Melo.ico') + ',0'
 $sc.Description = 'Melo'
 $sc.Save()
 
-# Clean up temporary / bloated build artifacts automatically
+# 9. Clean temporary / bloated build artifacts automatically
 Write-Host "=== Cleaning temporary build artifacts ===" -ForegroundColor Cyan
 Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item $payloadZip -Force -ErrorAction SilentlyContinue
@@ -97,4 +115,4 @@ Get-ChildItem (Join-Path $root 'src-tauri\target\release') -Filter '*.pdb' -File
 Get-ChildItem (Join-Path $root 'installer\src-tauri\target\release') -Filter '*.pdb' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
 $finalMB = [math]::Round((Get-Item $finalExe).Length / 1MB, 2)
-Write-Host "=== Done! Modern installer ready: $finalExe ($finalMB MB) ===" -ForegroundColor Green
+Write-Host "=== Done! Self-contained installer ready: $finalExe ($finalMB MB) ===" -ForegroundColor Green

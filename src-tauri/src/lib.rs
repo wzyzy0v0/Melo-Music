@@ -3,7 +3,9 @@ mod desktop_lyrics;
 mod discord_rpc;
 mod external_smtc;
 mod local_library;
+mod lyrics_fx;
 mod qq_music;
+mod sidecar;
 mod smtc;
 mod theme;
 
@@ -12,10 +14,11 @@ use desktop_lyrics::{DesktopLyricsConfig, DesktopLyricsManager, SyncLyricLine};
 use discord_rpc::DiscordRpcManager;
 use external_smtc::ExternalSmtcWatcher;
 use local_library::LocalTrack;
+use sidecar::{SidecarManager, SidecarStatus};
 use smtc::{SmtcManager, SmtcStatus, SmtcTrackMetadata};
 use theme::{build_tinted_logo_icon, get_system_theme_colors, SystemThemeColors};
 use std::path::PathBuf;
-use std::process::{Child, Command};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -29,7 +32,7 @@ struct AppState {
     discord_rpc: DiscordRpcManager,
     apple: AppleBridgeStore,
     cover_cache_dir: PathBuf,
-    sidecar_child: Mutex<Option<Child>>,
+    sidecar: SidecarManager,
     close_to_tray: AtomicBool,
     is_quitting: AtomicBool,
     tray_toggle_item: Mutex<Option<MenuItem<tauri::Wry>>>,
@@ -51,11 +54,7 @@ fn cleanup_and_exit(app: &AppHandle) {
     state.smtc.clear();
     state.desktop_lyrics.shutdown();
     state.discord_rpc.clear();
-    if let Ok(mut guard) = state.sidecar_child.lock() {
-        if let Some(mut child) = guard.take() {
-            let _ = child.kill();
-        }
-    };
+    state.sidecar.shutdown();
     for (_, win) in app.webview_windows() {
         let _ = win.destroy();
     }
@@ -84,10 +83,11 @@ fn get_system_theme(app: AppHandle) -> SystemThemeColors {
 }
 
 #[tauri::command]
-fn set_desktop_lyrics_config(state: State<'_, AppState>, config: DesktopLyricsConfig) {
+fn set_desktop_lyrics_config(state: State<'_, AppState>, config: serde_json::Value) {
+    let parsed = DesktopLyricsConfig::from_json_tolerant(config);
     if let Ok(guard) = state.tray_lyrics_item.lock() {
         if let Some(item) = guard.as_ref() {
-            let _ = item.set_text(if config.enabled {
+            let _ = item.set_text(if parsed.enabled {
                 "关闭桌面 / 状态栏歌词"
             } else {
                 "开启桌面 / 状态栏歌词"
@@ -96,14 +96,14 @@ fn set_desktop_lyrics_config(state: State<'_, AppState>, config: DesktopLyricsCo
     }
     if let Ok(guard) = state.tray_lyrics_lock_item.lock() {
         if let Some(item) = guard.as_ref() {
-            let _ = item.set_text(if config.locked {
+            let _ = item.set_text(if parsed.locked {
                 "解锁悬浮歌词拖拽"
             } else {
                 "锁定悬浮歌词穿透"
             });
         }
     }
-    state.desktop_lyrics.update_config(config);
+    state.desktop_lyrics.update_config(parsed);
 }
 
 #[tauri::command]
@@ -435,38 +435,9 @@ fn set_window_backdrop(app: AppHandle, mode: String, dark: bool) -> Result<(), S
     Ok(())
 }
 
-fn try_spawn_node_sidecar() -> Option<Child> {
-    // Check if sidecar is already listening on 127.0.0.1:41920
-    if std::net::TcpStream::connect("127.0.0.1:41920").is_ok() {
-        return None;
-    }
-
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("sidecar").join("server.mjs"));
-        if let Some(parent) = cwd.parent() {
-            candidates.push(parent.join("sidecar").join("server.mjs"));
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("sidecar").join("server.mjs"));
-            candidates.push(dir.join("resources").join("sidecar").join("server.mjs"));
-        }
-    }
-
-    let script = candidates.into_iter().find(|p| p.exists())?;
-    let mut cmd = Command::new("node");
-    cmd.arg(&script);
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    cmd.spawn().ok()
+#[tauri::command]
+fn get_sidecar_status(state: State<'_, AppState>) -> SidecarStatus {
+    state.sidecar.status()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -486,7 +457,7 @@ pub fn run() {
             let desktop_lyrics = DesktopLyricsManager::new(app.handle().clone());
             let external_smtc = ExternalSmtcWatcher::new(app.handle().clone());
             let discord_rpc = DiscordRpcManager::new();
-            let sidecar_child = try_spawn_node_sidecar();
+            let sidecar = SidecarManager::spawn(&app_data_dir);
 
             let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
@@ -582,7 +553,7 @@ pub fn run() {
                 discord_rpc,
                 apple: AppleBridgeStore::default(),
                 cover_cache_dir: local_cover_cache,
-                sidecar_child: Mutex::new(sidecar_child),
+                sidecar,
                 close_to_tray: AtomicBool::new(true),
                 is_quitting: AtomicBool::new(false),
                 tray_toggle_item: Mutex::new(Some(toggle_item)),
@@ -621,11 +592,8 @@ pub fn run() {
                             state.is_quitting.store(true, Ordering::SeqCst);
                             state.smtc.clear();
                             state.desktop_lyrics.shutdown();
-                            if let Ok(mut guard) = state.sidecar_child.lock() {
-                                if let Some(mut child) = guard.take() {
-                                    let _ = child.kill();
-                                }
-                            };
+                            state.discord_rpc.clear();
+                            state.sidecar.shutdown();
                             for (label, win) in window.app_handle().webview_windows() {
                                 if label != "main" {
                                     let _ = win.destroy();
@@ -637,11 +605,8 @@ pub fn run() {
                         let state = window.state::<AppState>();
                         state.smtc.clear();
                         state.desktop_lyrics.shutdown();
-                        if let Ok(mut guard) = state.sidecar_child.lock() {
-                            if let Some(mut child) = guard.take() {
-                                let _ = child.kill();
-                            }
-                        };
+                        state.discord_rpc.clear();
+                        state.sidecar.shutdown();
                     }
                     _ => {}
                 }
@@ -649,6 +614,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_system_theme,
+            get_sidecar_status,
             set_desktop_lyrics_config,
             update_desktop_lyrics_line,
             set_desktop_lyrics_timeline,

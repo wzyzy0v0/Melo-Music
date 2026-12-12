@@ -6,5 +6,7 @@ installer/stage/
 installer/src-tauri/target/
 installer/src-tauri/payload.zip
 sidecar/node_modules/
+sidecar-dist/
+src-tauri/binaries/*.exe
 .DS_Store
 *.log

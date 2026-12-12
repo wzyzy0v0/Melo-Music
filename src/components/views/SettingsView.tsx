@@ -22,18 +22,11 @@ import {
 } from '../../services/api';
 import { usePlayerStore } from '../../store/playerStore';
 import { audioEngine } from '../../services/audioEngine';
-import type { BackdropMode, LyricProviderId } from '../../types/music';
+import type { BackdropMode } from '../../types/music';
 import { MeloLogo } from '../MeloLogo';
+import { DesktopLyricsView } from './DesktopLyricsView';
 
-const PROVIDER_LABELS: Record<LyricProviderId, string> = {
-  local: '本地歌词',
-  netease: '网易云',
-  qq: 'QQ 音乐',
-  lrclib: 'LRCLIB',
-  kugou: '酷狗',
-};
-
-const APP_VERSION = '0.3.0-beta.1';
+const APP_VERSION = '0.3.0';
 
 function compareSemver(a: string, b: string): number {
   const [coreA, preA = ''] = a.replace(/^v/i, '').split('-');
@@ -70,8 +63,6 @@ export const SettingsView: React.FC = () => {
   const setCloseToTray = usePlayerStore((s) => s.setCloseToTray);
   const desktopLyrics = usePlayerStore((s) => s.desktopLyrics);
   const setDesktopLyrics = usePlayerStore((s) => s.setDesktopLyrics);
-  const lyricProviderOrder = usePlayerStore((s) => s.lyricProviderOrder);
-  const setLyricProviderOrder = usePlayerStore((s) => s.setLyricProviderOrder);
   const externalSmtcEnabled = usePlayerStore((s) => s.externalSmtcEnabled);
   const setExternalSmtcEnabled = usePlayerStore((s) => s.setExternalSmtcEnabled);
   const externalMedia = usePlayerStore((s) => s.externalMedia);
@@ -95,6 +86,7 @@ export const SettingsView: React.FC = () => {
   const setGithubRepo = usePlayerStore((s) => s.setGithubRepo);
   const showToast = usePlayerStore((s) => s.showToast);
 
+  const [settingsTab, setSettingsTab] = useState<'general' | 'lyrics'>('general');
   const [devToken, setDevToken] = useState('');
   const [userToken, setUserToken] = useState('');
   const [storefront, setStorefront] = useState('cn');
@@ -148,44 +140,6 @@ export const SettingsView: React.FC = () => {
     } catch (err: any) {
       showToast(err?.message || '保存失败');
     }
-  };
-
-  const handleExportLyricsConfig = () => {
-    const blob = new Blob([JSON.stringify(desktopLyrics, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'melo-lyrics-config.json';
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('已导出歌词配置');
-  };
-
-  const handleImportLyricsConfig = () => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.json,application/json';
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      try {
-        const parsed = JSON.parse(await file.text());
-        setDesktopLyrics(parsed);
-        showToast('已导入歌词配置');
-      } catch {
-        showToast('配置文件格式无效');
-      }
-    };
-    input.click();
-  };
-
-  const moveProvider = (idx: number, dir: -1 | 1) => {
-    const nextIdx = idx + dir;
-    if (nextIdx < 0 || nextIdx >= lyricProviderOrder.length) return;
-    const copy = [...lyricProviderOrder];
-    const [item] = copy.splice(idx, 1);
-    copy.splice(nextIdx, 0, item);
-    setLyricProviderOrder(copy);
   };
 
   const handleTestHdSmtc = async () => {
@@ -255,10 +209,67 @@ export const SettingsView: React.FC = () => {
   };
 
   return (
-    <div style={{ maxWidth: 820 }}>
-      <div className="win-page-header">
-        <h1 className="win-page-title">设置</h1>
+    <div style={{ maxWidth: 880 }}>
+      <div
+        className="win-page-header"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          flexWrap: 'wrap',
+        }}
+      >
+        <h1 className="win-page-title" style={{ margin: 0 }}>
+          设置
+        </h1>
+        <div
+          style={{
+            display: 'inline-flex',
+            gap: 4,
+            padding: 3,
+            borderRadius: 8,
+            background: 'var(--win-surface)',
+            border: '1px solid var(--win-stroke)',
+          }}
+        >
+          <button
+            onClick={() => setSettingsTab('general')}
+            style={{
+              padding: '6px 14px',
+              borderRadius: 6,
+              border: 'none',
+              cursor: 'pointer',
+              fontSize: 13,
+              fontWeight: settingsTab === 'general' ? 600 : 500,
+              background: settingsTab === 'general' ? 'var(--win-accent)' : 'transparent',
+              color: settingsTab === 'general' ? '#fff' : 'var(--win-text-primary)',
+            }}
+          >
+            常规
+          </button>
+          <button
+            onClick={() => setSettingsTab('lyrics')}
+            style={{
+              padding: '6px 14px',
+              borderRadius: 6,
+              border: 'none',
+              cursor: 'pointer',
+              fontSize: 13,
+              fontWeight: settingsTab === 'lyrics' ? 600 : 500,
+              background: settingsTab === 'lyrics' ? 'var(--win-accent)' : 'transparent',
+              color: settingsTab === 'lyrics' ? '#fff' : 'var(--win-text-primary)',
+            }}
+          >
+            桌面歌词
+          </button>
+        </div>
       </div>
+
+      {settingsTab === 'lyrics' ? (
+        <DesktopLyricsView embedded />
+      ) : (
+        <>
 
       {/* Appearance */}
       <section className="win-card" style={{ marginBottom: 14 }}>
@@ -399,430 +410,22 @@ export const SettingsView: React.FC = () => {
         </div>
       </section>
 
-      {/* Taskbar & Desktop Lyrics */}
+      {/* Desktop Lyrics Quick Entry */}
       <section className="win-card" style={{ marginBottom: 14 }}>
-        <h3 style={{ margin: '0 0 14px', fontSize: 15 }}>状态栏与桌面歌词</h3>
-        <div className="win-setting-row">
-          <span>启用状态栏 / 桌面歌词</span>
-          <Switch
-            checked={desktopLyrics.enabled}
-            onChange={(_, d) => {
-              setDesktopLyrics({ enabled: d.checked });
-              if (d.checked) {
-                audioEngine.pushDesktopLyricsTimeline();
-              }
-            }}
-          />
-        </div>
-
-        <div className="win-setting-row">
-          <span>显示模式</span>
-          <Dropdown
-            value={
-              desktopLyrics.mode === 'taskbar'
-                ? '任务栏嵌入'
-                : desktopLyrics.mode === 'dock-top'
-                ? '顶部停靠栏'
-                : desktopLyrics.mode === 'dock-bottom'
-                ? '底部停靠栏'
-                : desktopLyrics.mode === 'dock-left'
-                ? '左侧停靠栏'
-                : desktopLyrics.mode === 'dock-right'
-                ? '右侧停靠栏'
-                : desktopLyrics.mode === 'wallpaper'
-                ? '桌面壁纸模式'
-                : '桌面悬浮'
-            }
-            selectedOptions={[desktopLyrics.mode]}
-            onOptionSelect={(_, d) => {
-              const mode = (d.optionValue || 'taskbar') as
-                | 'taskbar'
-                | 'floating'
-                | 'dock-top'
-                | 'dock-bottom'
-                | 'dock-left'
-                | 'dock-right'
-                | 'wallpaper';
-              setDesktopLyrics({ mode });
-              if (desktopLyrics.enabled) {
-                audioEngine.pushDesktopLyricsTimeline();
-              }
-            }}
-            style={{ minWidth: 180 }}
-          >
-            <Option value="taskbar">任务栏嵌入</Option>
-            <Option value="floating">桌面悬浮</Option>
-            <Option value="dock-top">顶部停靠栏</Option>
-            <Option value="dock-bottom">底部停靠栏</Option>
-            <Option value="dock-left">左侧停靠栏</Option>
-            <Option value="dock-right">右侧停靠栏</Option>
-            <Option value="wallpaper">桌面壁纸模式</Option>
-          </Dropdown>
-        </div>
-
-        {desktopLyrics.mode === 'taskbar' && (
-          <>
-            <div className="win-setting-row">
-              <span>任务栏停靠位置</span>
-              <Dropdown
-                value={
-                  desktopLyrics.taskbarAlign === 'left'
-                    ? '左侧'
-                    : desktopLyrics.taskbarAlign === 'center'
-                    ? '居中'
-                    : '托盘左侧'
-                }
-                selectedOptions={[desktopLyrics.taskbarAlign]}
-                onOptionSelect={(_, d) =>
-                  setDesktopLyrics({
-                    taskbarAlign: (d.optionValue || 'left') as 'left' | 'center' | 'right',
-                  })
-                }
-                style={{ minWidth: 180 }}
-              >
-                <Option value="left">左侧</Option>
-                <Option value="center">居中</Option>
-                <Option value="right">托盘左侧</Option>
-              </Dropdown>
-            </div>
-            <div className="win-setting-row">
-              <span>显示宽度 ({desktopLyrics.taskbarWidth} px)</span>
-              <input
-                type="range"
-                className="win-range"
-                style={{
-                  maxWidth: 180,
-                  background: `linear-gradient(to right, var(--win-accent) 0%, var(--win-accent) ${
-                    ((desktopLyrics.taskbarWidth - 220) / 540) * 100
-                  }%, var(--win-stroke-strong) ${
-                    ((desktopLyrics.taskbarWidth - 220) / 540) * 100
-                  }%, var(--win-stroke-strong) 100%)`,
-                }}
-                min={220}
-                max={760}
-                step={10}
-                value={desktopLyrics.taskbarWidth}
-                onChange={(e) => setDesktopLyrics({ taskbarWidth: Number(e.target.value) })}
-              />
-            </div>
-            <div className="win-setting-row">
-              <span>
-                水平微调 (
-                {desktopLyrics.taskbarOffsetX >= 0
-                  ? `+${desktopLyrics.taskbarOffsetX}`
-                  : desktopLyrics.taskbarOffsetX}{' '}
-                px)
-              </span>
-              <input
-                type="range"
-                className="win-range"
-                style={{
-                  maxWidth: 180,
-                  background: `linear-gradient(to right, var(--win-accent) 0%, var(--win-accent) ${
-                    ((desktopLyrics.taskbarOffsetX + 320) / 640) * 100
-                  }%, var(--win-stroke-strong) ${
-                    ((desktopLyrics.taskbarOffsetX + 320) / 640) * 100
-                  }%, var(--win-stroke-strong) 100%)`,
-                }}
-                min={-320}
-                max={320}
-                step={8}
-                value={desktopLyrics.taskbarOffsetX}
-                onChange={(e) => setDesktopLyrics({ taskbarOffsetX: Number(e.target.value) })}
-              />
-            </div>
-          </>
-        )}
-
-        {desktopLyrics.mode === 'floating' && (
-          <div className="win-setting-row">
-            <span>锁定鼠标穿透</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <Switch
-                checked={desktopLyrics.locked}
-                onChange={(_, d) => setDesktopLyrics({ locked: d.checked })}
-              />
-              <Button
-                appearance="subtle"
-                size="small"
-                onClick={() => setDesktopLyrics({ floatingX: null, floatingY: null })}
-              >
-                重置位置
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {desktopLyrics.mode !== 'taskbar' && (
-          <div className="win-setting-row">
-            <span>背景不透明度 ({Math.round(desktopLyrics.bgOpacity * 100)}%)</span>
-            <input
-              type="range"
-              className="win-range"
-              style={{
-                maxWidth: 180,
-                background: `linear-gradient(to right, var(--win-accent) 0%, var(--win-accent) ${
-                  (desktopLyrics.bgOpacity / 0.85) * 100
-                }%, var(--win-stroke-strong) ${
-                  (desktopLyrics.bgOpacity / 0.85) * 100
-                }%, var(--win-stroke-strong) 100%)`,
-              }}
-              min={0}
-              max={0.85}
-              step={0.05}
-              value={desktopLyrics.bgOpacity}
-              onChange={(e) => setDesktopLyrics({ bgOpacity: Number(e.target.value) })}
-            />
-          </div>
-        )}
-
-        <div className="win-setting-row">
-          <span>双行显示</span>
-          <Dropdown
-            value={
-              desktopLyrics.subLineMode === 'auto'
-                ? '自动（译文 / 音译）'
-                : desktopLyrics.subLineMode === 'translation'
-                ? '仅译文'
-                : desktopLyrics.subLineMode === 'roman'
-                ? '仅音译'
-                : desktopLyrics.subLineMode === 'next'
-                ? '下一句预告'
-                : '单行'
-            }
-            selectedOptions={[desktopLyrics.subLineMode]}
-            onOptionSelect={(_, d) =>
-              setDesktopLyrics({
-                subLineMode: (d.optionValue || 'auto') as
-                  | 'auto'
-                  | 'translation'
-                  | 'roman'
-                  | 'next'
-                  | 'none',
-              })
-            }
-            style={{ minWidth: 180 }}
-          >
-            <Option value="auto">自动（译文 / 音译）</Option>
-            <Option value="translation">仅译文</Option>
-            <Option value="roman">仅音译</Option>
-            <Option value="next">下一句预告</Option>
-            <Option value="none">单行</Option>
-          </Dropdown>
-        </div>
-
-        <div className="win-setting-row">
-          <span>显示专辑封面</span>
-          <Switch
-            checked={desktopLyrics.showAlbumArt}
-            onChange={(_, d) => setDesktopLyrics({ showAlbumArt: d.checked })}
-          />
-        </div>
-        <div className="win-setting-row">
-          <span>逐字扫色高亮</span>
-          <Switch
-            checked={desktopLyrics.karaokeSweep}
-            onChange={(_, d) => setDesktopLyrics({ karaokeSweep: d.checked })}
-          />
-        </div>
-        <div className="win-setting-row">
-          <span>文字柔光</span>
-          <Switch
-            checked={desktopLyrics.glowEffect}
-            onChange={(_, d) => setDesktopLyrics({ glowEffect: d.checked })}
-          />
-        </div>
-        <div className="win-setting-row">
-          <span>文字描边</span>
-          <Switch
-            checked={desktopLyrics.textStroke}
-            onChange={(_, d) => setDesktopLyrics({ textStroke: d.checked })}
-          />
-        </div>
-        <div className="win-setting-row">
-          <span>切行平滑过渡</span>
-          <Switch
-            checked={desktopLyrics.lineTransition}
-            onChange={(_, d) => setDesktopLyrics({ lineTransition: d.checked })}
-          />
-        </div>
-        <div className="win-setting-row">
-          <span>暂停时自动隐藏</span>
-          <Switch
-            checked={desktopLyrics.autoHideWhenPaused}
-            onChange={(_, d) => setDesktopLyrics({ autoHideWhenPaused: d.checked })}
-          />
-        </div>
-
-        <div className="win-setting-row">
-          <span>字体</span>
-          <Dropdown
-            value={
-              desktopLyrics.fontFamily === 'Microsoft YaHei UI'
-                ? '微软雅黑 UI'
-                : desktopLyrics.fontFamily === 'Segoe UI Variable Display'
-                ? 'Segoe UI Variable'
-                : desktopLyrics.fontFamily === 'SimHei'
-                ? '黑体'
-                : desktopLyrics.fontFamily === 'SimSun'
-                ? '宋体'
-                : '楷体'
-            }
-            selectedOptions={[desktopLyrics.fontFamily]}
-            onOptionSelect={(_, d) =>
-              setDesktopLyrics({ fontFamily: d.optionValue || 'Microsoft YaHei UI' })
-            }
-            style={{ minWidth: 180 }}
-          >
-            <Option value="Microsoft YaHei UI">微软雅黑 UI</Option>
-            <Option value="Segoe UI Variable Display">Segoe UI Variable</Option>
-            <Option value="SimHei">黑体</Option>
-            <Option value="SimSun">宋体</Option>
-            <Option value="KaiTi">楷体</Option>
-          </Dropdown>
-        </div>
-
-        <div className="win-setting-row">
-          <span>字体大小 ({desktopLyrics.fontSize} px)</span>
-          <input
-            type="range"
-            className="win-range"
-            style={{
-              maxWidth: 180,
-              background: `linear-gradient(to right, var(--win-accent) 0%, var(--win-accent) ${
-                ((desktopLyrics.fontSize - 12) / 22) * 100
-              }%, var(--win-stroke-strong) ${
-                ((desktopLyrics.fontSize - 12) / 22) * 100
-              }%, var(--win-stroke-strong) 100%)`,
-            }}
-            min={12}
-            max={34}
-            step={1}
-            value={desktopLyrics.fontSize}
-            onChange={(e) => setDesktopLyrics({ fontSize: Number(e.target.value) })}
-          />
-        </div>
-
-        <div className="win-setting-row">
-          <span>字重</span>
-          <Dropdown
-            value={
-              desktopLyrics.fontWeight >= 700
-                ? '粗体'
-                : desktopLyrics.fontWeight >= 600
-                ? '半粗'
-                : desktopLyrics.fontWeight >= 500
-                ? '中等'
-                : '标准'
-            }
-            selectedOptions={[String(desktopLyrics.fontWeight)]}
-            onOptionSelect={(_, d) =>
-              setDesktopLyrics({ fontWeight: Number(d.optionValue || 500) })
-            }
-            style={{ minWidth: 180 }}
-          >
-            <Option value="400">标准</Option>
-            <Option value="500">中等</Option>
-            <Option value="600">半粗</Option>
-            <Option value="700">粗体</Option>
-          </Dropdown>
-        </div>
-
-        <div className="win-setting-row">
-          <span>文字配色</span>
-          <Dropdown
-            value={
-              desktopLyrics.colorMode === 'auto'
-                ? '跟随系统'
-                : desktopLyrics.colorMode === 'accent'
-                ? '系统强调色'
-                : desktopLyrics.colorMode === 'chameleon'
-                ? '封面取色'
-                : desktopLyrics.colorMode === 'white'
-                ? '纯白'
-                : '深黑'
-            }
-            selectedOptions={[desktopLyrics.colorMode]}
-            onOptionSelect={(_, d) =>
-              setDesktopLyrics({
-                colorMode: (d.optionValue || 'auto') as
-                  | 'auto'
-                  | 'accent'
-                  | 'chameleon'
-                  | 'white'
-                  | 'dark',
-              })
-            }
-            style={{ minWidth: 180 }}
-          >
-            <Option value="auto">跟随系统</Option>
-            <Option value="accent">系统强调色</Option>
-            <Option value="chameleon">封面取色</Option>
-            <Option value="white">纯白</Option>
-            <Option value="dark">深黑</Option>
-          </Dropdown>
-        </div>
-
-        <div className="win-setting-row">
-          <span>
-            歌词时间偏移 (
-            {desktopLyrics.lyricOffsetMs >= 0
-              ? `+${(desktopLyrics.lyricOffsetMs / 1000).toFixed(1)}`
-              : (desktopLyrics.lyricOffsetMs / 1000).toFixed(1)}{' '}
-            s)
-          </span>
-          <input
-            type="range"
-            className="win-range"
-            style={{
-              maxWidth: 180,
-              background: `linear-gradient(to right, var(--win-accent) 0%, var(--win-accent) ${
-                ((desktopLyrics.lyricOffsetMs + 3000) / 6000) * 100
-              }%, var(--win-stroke-strong) ${
-                ((desktopLyrics.lyricOffsetMs + 3000) / 6000) * 100
-              }%, var(--win-stroke-strong) 100%)`,
-            }}
-            min={-3000}
-            max={3000}
-            step={100}
-            value={desktopLyrics.lyricOffsetMs}
-            onChange={(e) => setDesktopLyrics({ lyricOffsetMs: Number(e.target.value) })}
-          />
-        </div>
-
-        <div className="win-setting-row">
-          <span>全局歌词快捷键</span>
-          <Switch
-            checked={desktopLyrics.globalHotkeys}
-            onChange={(_, d) => setDesktopLyrics({ globalHotkeys: d.checked })}
-          />
-        </div>
-
-        <div className="win-setting-row">
-          <span>歌词源优先级</span>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-            {lyricProviderOrder.map((pid, idx) => (
-              <Button
-                key={pid}
-                size="small"
-                appearance="secondary"
-                onClick={() => moveProvider(idx, idx === 0 ? 1 : -1)}
-                title="点击调整顺序"
-              >
-                {idx + 1}. {PROVIDER_LABELS[pid]}
-              </Button>
-            ))}
-          </div>
-        </div>
-
         <div className="win-setting-row" style={{ marginBottom: 0 }}>
-          <span>配置文件</span>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Button appearance="secondary" size="small" onClick={handleExportLyricsConfig}>
-              导出 JSON
-            </Button>
-            <Button appearance="secondary" size="small" onClick={handleImportLyricsConfig}>
-              导入 JSON
+          <span>状态栏与桌面歌词</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Switch
+              checked={desktopLyrics.enabled}
+              onChange={(_, d) => {
+                setDesktopLyrics({ enabled: d.checked });
+                if (d.checked) {
+                  audioEngine.pushDesktopLyricsTimeline();
+                }
+              }}
+            />
+            <Button appearance="secondary" size="small" onClick={() => setSettingsTab('lyrics')}>
+              打开配置
             </Button>
           </div>
         </div>
@@ -1149,6 +752,8 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 };

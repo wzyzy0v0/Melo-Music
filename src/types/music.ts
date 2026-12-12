@@ -9,6 +9,7 @@ export type NavTab =
   | 'lx'
   | 'search'
   | 'stats'
+  | 'lyrics'
   | 'detail'
   | 'settings';
 

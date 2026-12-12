@@ -35,7 +35,7 @@
 前往 [Releases](https://github.com/wzyzy0v0/Melo-Music/releases) 下载 `Melo-Setup-x.x.x-x64.exe` 直接运行安装。
 
 - 安装程序与主界面采用一致的 WinUI 3 Mica 风格，支持自定义安装目录与快捷方式，并会在安装时按当前系统主题色生成应用图标。
-- 在线多源功能依赖本地 Node.js 运行环境（Node.js 18+）。
+- 安装包已内置官方签名 Node.js LTS 运行时与单文件在线服务模块，装完即用，无需本机额外安装 Node.js。
 
 ## 本地开发与打包
 

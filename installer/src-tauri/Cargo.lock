@@ -1804,7 +1804,7 @@ dependencies = [
 
 [[package]]
 name = "melo-setup"
-version = "0.3.0-beta.1"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",

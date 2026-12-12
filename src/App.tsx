@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   FluentProvider,
   webDarkTheme,
@@ -6,6 +6,7 @@ import {
 } from '@fluentui/react-components';
 import {
   checkSidecarHealth,
+  getSidecarStatus,
   getSmtcStatus,
   getSystemTheme,
   isTauri,
@@ -23,26 +24,61 @@ import { usePlayerStore } from './store/playerStore';
 import { TitleBar } from './components/TitleBar';
 import { Sidebar } from './components/Sidebar';
 import { PlayerBar } from './components/PlayerBar';
-import { QueueDrawer } from './components/QueueDrawer';
-import { ImmersivePlayer } from './components/ImmersivePlayer';
 import { TrackContextMenu } from './components/TrackContextMenu';
-import { PlaylistPickerModal } from './components/PlaylistPickerModal';
-import { LyricCardModal } from './components/LyricCardModal';
 import { TermsModal } from './components/TermsModal';
 import { HomeView } from './components/views/HomeView';
-import { LocalMusicView } from './components/views/LocalMusicView';
-import { NeteaseView } from './components/views/NeteaseView';
-import { QqMusicView } from './components/views/QqMusicView';
-import { AppleMusicView } from './components/views/AppleMusicView';
-import { LxSourceView } from './components/views/LxSourceView';
-import { SearchView } from './components/views/SearchView';
-import { StatsView } from './components/views/StatsView';
-import { SettingsView } from './components/views/SettingsView';
-import { DetailView } from './components/views/DetailView';
+
+const QueueDrawer = lazy(() =>
+  import('./components/QueueDrawer').then((m) => ({ default: m.QueueDrawer }))
+);
+const ImmersivePlayer = lazy(() =>
+  import('./components/ImmersivePlayer').then((m) => ({ default: m.ImmersivePlayer }))
+);
+const PlaylistPickerModal = lazy(() =>
+  import('./components/PlaylistPickerModal').then((m) => ({ default: m.PlaylistPickerModal }))
+);
+const LyricCardModal = lazy(() =>
+  import('./components/LyricCardModal').then((m) => ({ default: m.LyricCardModal }))
+);
+const LocalMusicView = lazy(() =>
+  import('./components/views/LocalMusicView').then((m) => ({ default: m.LocalMusicView }))
+);
+const NeteaseView = lazy(() =>
+  import('./components/views/NeteaseView').then((m) => ({ default: m.NeteaseView }))
+);
+const QqMusicView = lazy(() =>
+  import('./components/views/QqMusicView').then((m) => ({ default: m.QqMusicView }))
+);
+const AppleMusicView = lazy(() =>
+  import('./components/views/AppleMusicView').then((m) => ({ default: m.AppleMusicView }))
+);
+const LxSourceView = lazy(() =>
+  import('./components/views/LxSourceView').then((m) => ({ default: m.LxSourceView }))
+);
+const SearchView = lazy(() =>
+  import('./components/views/SearchView').then((m) => ({ default: m.SearchView }))
+);
+const StatsView = lazy(() =>
+  import('./components/views/StatsView').then((m) => ({ default: m.StatsView }))
+);
+const DesktopLyricsView = lazy(() =>
+  import('./components/views/DesktopLyricsView').then((m) => ({ default: m.DesktopLyricsView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/views/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const DetailView = lazy(() =>
+  import('./components/views/DetailView').then((m) => ({ default: m.DetailView }))
+);
 
 // Keep native Fluent surface tokens intact so Dropdown/Popover menus stay opaque!
 export const App: React.FC = () => {
   const activeTab = usePlayerStore((s) => s.activeTab);
+  const fullPlayerOpen = usePlayerStore((s) => s.fullPlayerOpen);
+  const queueDrawerOpen = usePlayerStore((s) => s.queueDrawerOpen);
+  const playlistPickerTrack = usePlayerStore((s) => s.playlistPickerTrack);
+  const lyricCardOpen = usePlayerStore((s) => s.lyricCardOpen);
+  const [playerMounted, setPlayerMounted] = useState(false);
   const darkMode = usePlayerStore((s) => s.darkMode);
   const backdrop = usePlayerStore((s) => s.backdrop);
   const toastMessage = usePlayerStore((s) => s.toastMessage);
@@ -68,6 +104,19 @@ export const App: React.FC = () => {
   }, [sysColors, darkMode]);
 
   useEffect(() => {
+    if (fullPlayerOpen && !playerMounted) {
+      setPlayerMounted(true);
+    }
+  }, [fullPlayerOpen, playerMounted]);
+
+  useEffect(() => {
+    // Dismiss instant HTML splash smoothly once first paint is ready
+    const rafId = requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        (window as unknown as { __hideMeloSplash?: () => void }).__hideMeloSplash?.();
+      });
+    });
+
     audioEngine.init();
     setWindowBackdrop(backdrop, darkMode);
     setCloseToTray(usePlayerStore.getState().closeToTray);
@@ -83,18 +132,19 @@ export const App: React.FC = () => {
     syncSystemColors();
     window.addEventListener('focus', syncSystemColors);
 
-    // Auto-scan saved local music folders on startup (if enabled)
-    const { localDirs: savedDirs, autoScanLocal } = usePlayerStore.getState();
-    if (autoScanLocal && savedDirs.length > 0 && isTauri()) {
-      scanLocalMusicDirs(savedDirs).then(setLocalTracks).catch(() => {});
-    }
+    // Defer local folder scan slightly so cold start stays snappy
+    const scanTimer = window.setTimeout(() => {
+      const { localDirs: savedDirs, autoScanLocal } = usePlayerStore.getState();
+      if (autoScanLocal && savedDirs.length > 0 && isTauri()) {
+        scanLocalMusicDirs(savedDirs).then(setLocalTracks).catch(() => {});
+      }
+    }, 450);
 
-    // Connect to Node sidecar with quick retries while Rust spawns it
+    // Fast backoff handshake with Node sidecar
     let cancelled = false;
-    let attempts = 0;
+    const delays = [100, 150, 220, 320, 450, 600, 750, 800, 800, 800];
     const connectSidecar = async () => {
-      while (!cancelled && attempts < 10) {
-        attempts += 1;
+      for (let i = 0; !cancelled && i < delays.length; i++) {
         const ok = await checkSidecarHealth();
         if (ok) {
           setSidecarOnline(true);
@@ -129,7 +179,15 @@ export const App: React.FC = () => {
             .catch(() => {});
           return;
         }
-        await new Promise((r) => setTimeout(r, 800));
+        await new Promise((r) => setTimeout(r, delays[i]));
+      }
+      if (!cancelled) {
+        const st = await getSidecarStatus();
+        if (st?.error) {
+          usePlayerStore.getState().showToast(st.error);
+        } else {
+          usePlayerStore.getState().showToast('在线音乐服务未能启动，请检查 41920 端口占用或重新安装');
+        }
       }
     };
     connectSidecar();
@@ -160,6 +218,8 @@ export const App: React.FC = () => {
 
     return () => {
       cancelled = true;
+      cancelAnimationFrame(rafId);
+      window.clearTimeout(scanTimer);
       window.removeEventListener('focus', syncSystemColors);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('contextmenu', onGlobalContextMenu);
@@ -184,6 +244,8 @@ export const App: React.FC = () => {
         return <SearchView />;
       case 'stats':
         return <StatsView />;
+      case 'lyrics':
+        return <DesktopLyricsView />;
       case 'detail':
         return <DetailView />;
       case 'settings':
@@ -206,15 +268,19 @@ export const App: React.FC = () => {
 
         <div className="win-body">
           <Sidebar />
-          <main className="win-content-layer">{renderView()}</main>
+          <main className="win-content-layer">
+            <Suspense fallback={null}>{renderView()}</Suspense>
+          </main>
         </div>
 
         <PlayerBar />
-        <QueueDrawer />
-        <ImmersivePlayer />
+        <Suspense fallback={null}>
+          {queueDrawerOpen && <QueueDrawer />}
+          {(playerMounted || fullPlayerOpen) && <ImmersivePlayer />}
+          {playlistPickerTrack && <PlaylistPickerModal />}
+          {lyricCardOpen && <LyricCardModal />}
+        </Suspense>
         <TrackContextMenu />
-        <PlaylistPickerModal />
-        <LyricCardModal />
         <TermsModal />
 
         {toastMessage && <div className="win-toast">{toastMessage}</div>}

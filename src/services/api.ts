@@ -41,6 +41,24 @@ async function sidecarFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
 /* ==================== Rust Native Tauri Commands ==================== */
 
+export interface SidecarRuntimeStatus {
+  running: boolean;
+  mode: 'bundled' | 'system' | 'external' | 'error';
+  nodePath: string;
+  scriptPath: string;
+  logPath: string;
+  error?: string | null;
+}
+
+export async function getSidecarStatus(): Promise<SidecarRuntimeStatus | null> {
+  if (!isTauri()) return null;
+  try {
+    return await invoke<SidecarRuntimeStatus>('get_sidecar_status');
+  } catch {
+    return null;
+  }
+}
+
 export async function checkSidecarHealth(): Promise<boolean> {
   try {
     const res = await sidecarFetch<{ ok: boolean }>('/api/health');
@@ -215,36 +233,99 @@ export interface SyncLyricLinePayload {
   words: SyncLyricWordPayload[];
 }
 
+export type DesktopLyricsMode =
+  | 'taskbar'
+  | 'floating'
+  | 'dock-top'
+  | 'dock-bottom'
+  | 'dock-left'
+  | 'dock-right'
+  | 'wallpaper';
+
 export interface DesktopLyricsConfig {
+  // Window
   enabled: boolean;
-  mode:
-    | 'taskbar'
-    | 'floating'
-    | 'dock-top'
-    | 'dock-bottom'
-    | 'dock-left'
-    | 'dock-right'
-    | 'wallpaper';
-  taskbarAlign: 'left' | 'center' | 'right';
+  mode: DesktopLyricsMode;
+  taskbarAlign: 'auto' | 'left' | 'center' | 'right';
   taskbarOffsetX: number;
   taskbarWidth: number;
+  dockHeight: number;
+  alwaysOnTop: boolean;
   locked: boolean;
-  subLineMode: 'auto' | 'translation' | 'roman' | 'next' | 'none';
-  fontFamily: string;
-  fontSize: number;
-  fontWeight: number;
-  colorMode: 'auto' | 'accent' | 'chameleon' | 'white' | 'dark';
-  showAlbumArt: boolean;
-  karaokeSweep: boolean;
-  glowEffect: boolean;
-  textStroke: boolean;
-  lineTransition: boolean;
+  showHoverControls: boolean;
+  adaptToEnvironment: boolean;
   autoHideWhenPaused: boolean;
-  bgOpacity: number;
-  lyricOffsetMs: number;
+  autoHideDelayMs: number;
+  edgeFeatheringEnabled: boolean;
+  edgeFeatheringLeft: number;
+  edgeFeatheringTop: number;
+  edgeFeatheringRight: number;
+  edgeFeatheringBottom: number;
+  fps: 30 | 60 | 120;
   globalHotkeys: boolean;
   floatingX?: number | null;
   floatingY?: number | null;
+
+  // Layout
+  showAlbumArt: boolean;
+  albumArtRadius: number;
+  albumArtShadow: boolean;
+  subLineMode: 'auto' | 'translation' | 'roman' | 'next' | 'none';
+  textAlign: 'auto' | 'left' | 'center' | 'right';
+  autoWrap: boolean;
+  lineSpacing: number;
+  playingLineAnchor: number;
+
+  // Lyrics Style
+  fontFamily: string;
+  fontSize: number;
+  subFontSize: number;
+  fontWeight: number;
+  playedOpacity: number;
+  unplayedOpacity: number;
+  subOpacity: number;
+  colorMode: 'adaptive-gray' | 'accent' | 'chameleon' | 'white' | 'dark' | 'custom';
+  customPlayedColor: string;
+  customUnplayedColor: string;
+  strokeWidth: number;
+  strokeColor: string;
+
+  // Lyrics Effect
+  wordByWordMode: 'auto' | 'always' | 'never';
+  blurInactiveLines: boolean;
+  fadeInactiveLines: boolean;
+  glowEffect: boolean;
+  glowScope: 'long-syllable' | 'all';
+  glowLongSyllableMs: number;
+  glowAmount: number;
+  shadowEffect: boolean;
+  shadowAmount: number;
+  scaleEffect: boolean;
+  scaleAmount: number;
+  floatAnimation: boolean;
+  floatAmount: number;
+  scrollEasing: 'spring' | 'sine' | 'cubic';
+  scrollDurationMs: number;
+  gapDotsEnabled: boolean;
+  gapDotsMinMs: number;
+
+  // Background Layers
+  bgPureEnabled: boolean;
+  bgPureOpacity: number;
+  bgPureColor: string;
+  bgCoverEnabled: boolean;
+  bgCoverOpacity: number;
+  bgCoverBlur: number;
+  bgFluidEnabled: boolean;
+  bgFluidOpacity: number;
+  bgFluidSpeed: number;
+  bgSpectrumEnabled: boolean;
+  bgSpectrumStyle: 'bar' | 'curve';
+  bgSpectrumOpacity: number;
+  bgAmbient: 'none' | 'snow' | 'rain' | 'fog';
+
+  // Timing
+  lyricOffsetMs: number;
 }
 
 export async function setDesktopLyricsAccent(r: number, g: number, b: number) {
@@ -292,7 +373,9 @@ export async function syncDesktopLyricsConfig(config: DesktopLyricsConfig) {
   if (!isTauri()) return;
   try {
     await invoke('set_desktop_lyrics_config', { config });
-  } catch {}
+  } catch (err) {
+    console.error('[DesktopLyrics] sync config failed:', err);
+  }
 }
 
 export async function syncDesktopLyricsTimeline(

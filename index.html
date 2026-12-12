@@ -5,8 +5,117 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="/melo-logo.png" />
     <title>Melo</title>
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+      }
+      #melo-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        background: rgba(24, 24, 28, 0.92);
+        color: #f5f5f7;
+        font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+        transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+        user-select: none;
+      }
+      #melo-splash.light {
+        background: rgba(246, 246, 249, 0.94);
+        color: #1a1a1f;
+      }
+      #melo-splash.hide {
+        opacity: 0;
+        transform: scale(1.03);
+        pointer-events: none;
+      }
+      .melo-splash-logo {
+        width: 68px;
+        height: 68px;
+        background-color: var(--splash-accent, #60cdff);
+        -webkit-mask-image: url('/melo-logo-mask.png');
+        -webkit-mask-repeat: no-repeat;
+        -webkit-mask-position: center;
+        -webkit-mask-size: contain;
+        mask-image: url('/melo-logo-mask.png');
+        mask-repeat: no-repeat;
+        mask-position: center;
+        mask-size: contain;
+        animation: melo-logo-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      .melo-splash-title {
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        opacity: 0.92;
+        animation: melo-fade-up 0.45s 0.08s cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      .melo-splash-track {
+        width: 120px;
+        height: 3px;
+        border-radius: 99px;
+        background: rgba(128, 128, 140, 0.22);
+        overflow: hidden;
+        position: relative;
+      }
+      .melo-splash-bar {
+        position: absolute;
+        inset: 0;
+        width: 44%;
+        border-radius: 99px;
+        background: var(--splash-accent, #60cdff);
+        animation: melo-bar-slide 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      @keyframes melo-logo-in {
+        from { opacity: 0; transform: scale(0.84); }
+        to { opacity: 1; transform: scale(1); }
+      }
+      @keyframes melo-fade-up {
+        from { opacity: 0; transform: translateY(6px); }
+        to { opacity: 0.92; transform: translateY(0); }
+      }
+      @keyframes melo-bar-slide {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(260%); }
+      }
+    </style>
   </head>
   <body>
+    <div id="melo-splash" aria-hidden="true">
+      <div class="melo-splash-logo"></div>
+      <div class="melo-splash-title">Melo</div>
+      <div class="melo-splash-track"><div class="melo-splash-bar"></div></div>
+    </div>
+    <script>
+      (function () {
+        try {
+          var el = document.getElementById('melo-splash');
+          var raw = localStorage.getItem('aura_music_persisted_v1');
+          var prefs = raw ? JSON.parse(raw) : null;
+          var dark = prefs && typeof prefs.darkMode === 'boolean' ? prefs.darkMode : true;
+          if (!dark && el) el.classList.add('light');
+          var acc = localStorage.getItem('melo_accent_cache');
+          if (acc && el) el.style.setProperty('--splash-accent', acc);
+        } catch (e) {}
+        window.__hideMeloSplash = function () {
+          var el = document.getElementById('melo-splash');
+          if (!el || el.classList.contains('hide')) return;
+          el.classList.add('hide');
+          setTimeout(function () {
+            if (el && el.parentNode) el.parentNode.removeChild(el);
+          }, 320);
+        };
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

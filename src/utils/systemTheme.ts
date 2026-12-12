@@ -57,6 +57,7 @@ export function buildFluentThemeFromSystem(
 
 export function applySystemAccentCss(colors: SystemThemeColors, darkMode: boolean) {
   const root = document.documentElement;
+  const activeAccent = darkMode ? colors.accentLight2 : colors.accent;
   if (darkMode) {
     root.style.setProperty('--win-accent', colors.accentLight2);
     root.style.setProperty('--win-accent-light', colors.accentLight3);
@@ -66,4 +67,7 @@ export function applySystemAccentCss(colors: SystemThemeColors, darkMode: boolea
     root.style.setProperty('--win-accent-light', colors.accentLight1);
     root.style.setProperty('--win-logo-color', colors.accent);
   }
+  try {
+    localStorage.setItem('melo_accent_cache', activeAccent);
+  } catch {}
 }

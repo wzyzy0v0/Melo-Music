@@ -8,7 +8,7 @@ use std::process::Command;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
-const APP_VERSION: &str = "0.3.0-beta.1";
+const APP_VERSION: &str = "0.3.0";
 const PAYLOAD_ZIP: &[u8] = include_bytes!("../payload.zip");
 const LOGO_ALPHA_64: &[u8] = include_bytes!("../icons/logo-alpha-64.bin");
 const LOGO_ALPHA_128: &[u8] = include_bytes!("../icons/logo-alpha-128.bin");
@@ -207,7 +207,8 @@ fn stop_running_melo() {
     let _ = run_hidden_powershell(
         "Get-Process -Name 'Melo','aura-music' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; \
          $c = Get-NetTCPConnection -LocalPort 41920 -ErrorAction SilentlyContinue; \
-         if ($c) { $c | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue } }",
+         if ($c) { $c | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue } }; \
+         Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -like '*\\Melo\\runtime\\node.exe' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
     );
 }
 
@@ -298,8 +299,10 @@ async fn run_install(app: AppHandle, options: InstallOptions) -> Result<String, 
         std::thread::sleep(std::time::Duration::from_millis(250));
 
         fs::create_dir_all(&target_dir).map_err(|e| format!("无法创建安装目录: {e}"))?;
+        // Remove legacy unbundled sidecar/node_modules when upgrading over older versions
+        let _ = fs::remove_dir_all(target_dir.join("sidecar"));
 
-        emit_progress(&handle, 12, "正在解压核心程序与多源引擎…");
+        emit_progress(&handle, 12, "正在解压核心程序与内置运行时…");
         let reader = Cursor::new(PAYLOAD_ZIP);
         let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("安装包数据损坏: {e}"))?;
         let total = archive.len().max(1);

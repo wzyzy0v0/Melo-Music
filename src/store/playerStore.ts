@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { LyricLine } from '@applemusic-like-lyrics/core';
-import type { DesktopLyricsConfig } from '../services/api';
+import type { DesktopLyricsConfig, DesktopLyricsMode } from '../services/api';
 import {
   setDiscordRpcConfig,
   setExternalSmtcEnabled,
@@ -103,41 +103,183 @@ const EMPTY_STATS: ListeningStats = {
   sources: {},
 };
 
-const DEFAULT_DESKTOP_LYRICS: DesktopLyricsConfig = {
+export const DEFAULT_DESKTOP_LYRICS: DesktopLyricsConfig = {
   enabled: false,
   mode: 'taskbar',
-  taskbarAlign: 'left',
+  taskbarAlign: 'auto',
   taskbarOffsetX: 0,
-  taskbarWidth: 400,
+  taskbarWidth: 420,
+  dockHeight: 54,
+  alwaysOnTop: true,
   locked: false,
-  subLineMode: 'auto',
-  fontFamily: 'Microsoft YaHei UI',
-  fontSize: 14,
-  fontWeight: 500,
-  colorMode: 'auto',
-  showAlbumArt: true,
-  karaokeSweep: true,
-  glowEffect: false,
-  textStroke: false,
-  lineTransition: true,
+  showHoverControls: true,
+  adaptToEnvironment: true,
   autoHideWhenPaused: false,
-  bgOpacity: 0.42,
-  lyricOffsetMs: 0,
+  autoHideDelayMs: 250,
+  edgeFeatheringEnabled: true,
+  edgeFeatheringLeft: 14,
+  edgeFeatheringTop: 0,
+  edgeFeatheringRight: 18,
+  edgeFeatheringBottom: 0,
+  fps: 60,
   globalHotkeys: true,
   floatingX: null,
   floatingY: null,
+
+  showAlbumArt: true,
+  albumArtRadius: 18,
+  albumArtShadow: true,
+  subLineMode: 'auto',
+  textAlign: 'auto',
+  autoWrap: false,
+  lineSpacing: 0.45,
+  playingLineAnchor: 50,
+
+  fontFamily: 'Microsoft YaHei UI',
+  fontSize: 14,
+  subFontSize: 11,
+  fontWeight: 600,
+  playedOpacity: 100,
+  unplayedOpacity: 35,
+  subOpacity: 65,
+  colorMode: 'adaptive-gray',
+  customPlayedColor: '#FFFFFF',
+  customUnplayedColor: '#FFFFFF',
+  strokeWidth: 0,
+  strokeColor: '#000000',
+
+  wordByWordMode: 'auto',
+  blurInactiveLines: true,
+  fadeInactiveLines: true,
+  glowEffect: true,
+  glowScope: 'long-syllable',
+  glowLongSyllableMs: 700,
+  glowAmount: 7,
+  shadowEffect: false,
+  shadowAmount: 6,
+  scaleEffect: true,
+  scaleAmount: 112,
+  floatAnimation: true,
+  floatAmount: 4,
+  scrollEasing: 'spring',
+  scrollDurationMs: 480,
+  gapDotsEnabled: true,
+  gapDotsMinMs: 6000,
+
+  bgPureEnabled: false,
+  bgPureOpacity: 42,
+  bgPureColor: '#14141A',
+  bgCoverEnabled: false,
+  bgCoverOpacity: 55,
+  bgCoverBlur: 14,
+  bgFluidEnabled: false,
+  bgFluidOpacity: 65,
+  bgFluidSpeed: 100,
+  bgSpectrumEnabled: false,
+  bgSpectrumStyle: 'bar',
+  bgSpectrumOpacity: 55,
+  bgAmbient: 'none',
+
+  lyricOffsetMs: 0,
 };
 
-function migrateDesktopLyrics(raw?: Partial<DesktopLyricsConfig> & Record<string, any>): DesktopLyricsConfig {
-  const merged = { ...DEFAULT_DESKTOP_LYRICS, ...(raw || {}) };
+export function getModePresetPatch(mode: DesktopLyricsMode): Partial<DesktopLyricsConfig> {
+  switch (mode) {
+    case 'taskbar':
+      return {
+        mode,
+        textAlign: 'auto',
+        autoWrap: false,
+        fontSize: 14,
+        subFontSize: 11,
+        showAlbumArt: true,
+        bgPureEnabled: false,
+        bgCoverEnabled: false,
+        bgFluidEnabled: false,
+        edgeFeatheringEnabled: true,
+        edgeFeatheringLeft: 14,
+        edgeFeatheringRight: 18,
+        adaptToEnvironment: true,
+      };
+    case 'floating':
+      return {
+        mode,
+        textAlign: 'center',
+        autoWrap: false,
+        fontSize: 22,
+        subFontSize: 13,
+        showAlbumArt: false,
+        bgPureEnabled: true,
+        bgPureOpacity: 42,
+        adaptToEnvironment: true,
+        shadowEffect: true,
+        shadowAmount: 6,
+      };
+    case 'dock-top':
+    case 'dock-bottom':
+      return {
+        mode,
+        textAlign: 'center',
+        autoWrap: false,
+        fontSize: 18,
+        subFontSize: 12,
+        showAlbumArt: true,
+        bgPureEnabled: true,
+        bgPureOpacity: 55,
+        adaptToEnvironment: true,
+      };
+    case 'dock-left':
+    case 'dock-right':
+      return {
+        mode,
+        textAlign: mode === 'dock-left' ? 'left' : 'right',
+        autoWrap: false,
+        fontSize: 20,
+        subFontSize: 13,
+        showAlbumArt: false,
+        bgPureEnabled: false,
+        fadeInactiveLines: true,
+        blurInactiveLines: true,
+        adaptToEnvironment: true,
+      };
+    case 'wallpaper':
+      return {
+        mode,
+        textAlign: 'center',
+        autoWrap: false,
+        fontSize: 28,
+        subFontSize: 15,
+        showAlbumArt: false,
+        bgPureEnabled: false,
+        bgCoverEnabled: false,
+        bgFluidEnabled: false,
+        fadeInactiveLines: true,
+        shadowEffect: true,
+        shadowAmount: 8,
+        adaptToEnvironment: true,
+      };
+  }
+}
+
+function migrateDesktopLyrics(
+  raw?: Partial<DesktopLyricsConfig> & Record<string, any>
+): DesktopLyricsConfig {
+  const merged: DesktopLyricsConfig = { ...DEFAULT_DESKTOP_LYRICS, ...(raw || {}) };
   if ((merged.mode as string) === 'dock') merged.mode = 'dock-top';
-  // Upgrade legacy defaults cleanly once when showAlbumArt wasn't persisted yet
-  if (raw && raw.showAlbumArt === undefined) {
-    merged.showAlbumArt = true;
-    merged.glowEffect = false;
-    if (raw.fontSize === 16) merged.fontSize = 14;
-    if (raw.fontWeight === 600) merged.fontWeight = 500;
-    if (raw.bgOpacity === 0) merged.bgOpacity = 0.42;
+  if ((merged.colorMode as string) === 'auto') merged.colorMode = 'adaptive-gray';
+  // Upgrade smoothly from legacy config schema
+  if (raw && raw.playedOpacity === undefined) {
+    merged.playedOpacity = 100;
+    merged.unplayedOpacity = 35;
+    merged.subOpacity = 65;
+    merged.glowEffect = true;
+    merged.glowScope = 'long-syllable';
+    merged.glowAmount = 7;
+    merged.wordByWordMode = raw.karaokeSweep === false ? 'never' : 'auto';
+    merged.strokeWidth = raw.textStroke ? 1.0 : 0;
+    if (typeof raw.bgOpacity === 'number' && raw.bgOpacity > 0.05) {
+      merged.bgPureOpacity = Math.round(raw.bgOpacity * 100);
+    }
   }
   return merged;
 }
@@ -261,6 +403,8 @@ export interface PlayerStore {
   setCrossfadeSeconds: (sec: number) => void;
   setCloseToTray: (v: boolean) => void;
   setDesktopLyrics: (patch: Partial<DesktopLyricsConfig>) => void;
+  applyDesktopLyricsPreset: (mode: DesktopLyricsMode) => void;
+  resetDesktopLyrics: () => void;
   setSourceVisible: (key: keyof VisibleSources, visible: boolean) => void;
   setSidebarOnlineCollapsed: (collapsed: boolean) => void;
   setLyricProviderOrder: (order: LyricProviderId[]) => void;
@@ -470,6 +614,20 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   },
   setDesktopLyrics: (patch) => {
     const next = { ...get().desktopLyrics, ...patch };
+    savePrefs({ desktopLyrics: next });
+    set({ desktopLyrics: next });
+    syncDesktopLyricsConfig(next);
+  },
+  applyDesktopLyricsPreset: (mode) => {
+    const cur = get().desktopLyrics;
+    const next = { ...cur, ...getModePresetPatch(mode) };
+    savePrefs({ desktopLyrics: next });
+    set({ desktopLyrics: next });
+    syncDesktopLyricsConfig(next);
+  },
+  resetDesktopLyrics: () => {
+    const cur = get().desktopLyrics;
+    const next = { ...DEFAULT_DESKTOP_LYRICS, enabled: cur.enabled };
     savePrefs({ desktopLyrics: next });
     set({ desktopLyrics: next });
     syncDesktopLyricsConfig(next);
