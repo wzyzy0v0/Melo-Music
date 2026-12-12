@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Tab, TabList } from '@fluentui/react-components';
 import { ArrowLeft20Regular, Pin20Filled, Pin20Regular, Play20Filled } from '@fluentui/react-icons';
-import { neteaseApi } from '../../services/api';
+import { neteaseApi, qqApi } from '../../services/api';
 import { audioEngine } from '../../services/audioEngine';
 import { usePlayerStore } from '../../store/playerStore';
 import type { Track } from '../../types/music';
@@ -59,7 +59,10 @@ export const DetailView: React.FC = () => {
             }
             return;
           }
-          const data = await neteaseApi.playlistTracks(detailTarget.id);
+          const data =
+            detailTarget.source === 'qq'
+              ? await qqApi.playlistTracks(detailTarget.id)
+              : await neteaseApi.playlistTracks(detailTarget.id);
           if (cancelled) return;
           if (data.playlist) {
             setTitle(data.playlist.name);

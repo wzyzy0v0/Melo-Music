@@ -1,9 +1,16 @@
 mod apple_music;
+mod desktop_lyrics;
+mod discord_rpc;
+mod external_smtc;
 mod local_library;
+mod qq_music;
 mod smtc;
 mod theme;
 
 use apple_music::AppleBridgeStore;
+use desktop_lyrics::{DesktopLyricsConfig, DesktopLyricsManager, SyncLyricLine};
+use discord_rpc::DiscordRpcManager;
+use external_smtc::ExternalSmtcWatcher;
 use local_library::LocalTrack;
 use smtc::{SmtcManager, SmtcStatus, SmtcTrackMetadata};
 use theme::{build_tinted_logo_icon, get_system_theme_colors, SystemThemeColors};
@@ -17,12 +24,17 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 struct AppState {
     smtc: SmtcManager,
+    desktop_lyrics: DesktopLyricsManager,
+    external_smtc: ExternalSmtcWatcher,
+    discord_rpc: DiscordRpcManager,
     apple: AppleBridgeStore,
     cover_cache_dir: PathBuf,
     sidecar_child: Mutex<Option<Child>>,
     close_to_tray: AtomicBool,
     is_quitting: AtomicBool,
     tray_toggle_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    tray_lyrics_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    tray_lyrics_lock_item: Mutex<Option<MenuItem<tauri::Wry>>>,
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -37,11 +49,13 @@ fn cleanup_and_exit(app: &AppHandle) {
     let state = app.state::<AppState>();
     state.is_quitting.store(true, Ordering::SeqCst);
     state.smtc.clear();
+    state.desktop_lyrics.shutdown();
+    state.discord_rpc.clear();
     if let Ok(mut guard) = state.sidecar_child.lock() {
         if let Some(mut child) = guard.take() {
             let _ = child.kill();
         }
-    }
+    };
     for (_, win) in app.webview_windows() {
         let _ = win.destroy();
     }
@@ -67,6 +81,90 @@ fn get_system_theme(app: AppHandle) -> SystemThemeColors {
         let _ = win.set_icon(icon);
     }
     colors
+}
+
+#[tauri::command]
+fn set_desktop_lyrics_config(state: State<'_, AppState>, config: DesktopLyricsConfig) {
+    if let Ok(guard) = state.tray_lyrics_item.lock() {
+        if let Some(item) = guard.as_ref() {
+            let _ = item.set_text(if config.enabled {
+                "关闭桌面 / 状态栏歌词"
+            } else {
+                "开启桌面 / 状态栏歌词"
+            });
+        }
+    }
+    if let Ok(guard) = state.tray_lyrics_lock_item.lock() {
+        if let Some(item) = guard.as_ref() {
+            let _ = item.set_text(if config.locked {
+                "解锁悬浮歌词拖拽"
+            } else {
+                "锁定悬浮歌词穿透"
+            });
+        }
+    }
+    state.desktop_lyrics.update_config(config);
+}
+
+#[tauri::command]
+fn update_desktop_lyrics_line(state: State<'_, AppState>, text: String, translation: String) {
+    state.desktop_lyrics.update_line(text, translation);
+}
+
+#[tauri::command]
+fn set_desktop_lyrics_timeline(
+    state: State<'_, AppState>,
+    fallback_title: String,
+    fallback_sub: String,
+    lines: Vec<SyncLyricLine>,
+) {
+    state
+        .desktop_lyrics
+        .set_timeline(fallback_title, fallback_sub, lines);
+}
+
+#[tauri::command]
+fn sync_desktop_lyrics_clock(state: State<'_, AppState>, position_ms: u64, is_playing: bool) {
+    state.desktop_lyrics.sync_clock(position_ms, is_playing);
+}
+
+#[tauri::command]
+fn set_desktop_lyrics_accent(state: State<'_, AppState>, r: u8, g: u8, b: u8) {
+    state.desktop_lyrics.set_cover_accent(r, g, b);
+}
+
+#[tauri::command]
+fn set_desktop_lyrics_cover(state: State<'_, AppState>, width: u32, height: u32, bgra: Vec<u8>) {
+    state.desktop_lyrics.set_cover_bitmap(width, height, bgra);
+}
+
+#[tauri::command]
+fn set_external_smtc_enabled(state: State<'_, AppState>, enabled: bool) {
+    state.external_smtc.set_enabled(enabled);
+}
+
+#[tauri::command]
+fn set_discord_rpc_config(state: State<'_, AppState>, enabled: bool, client_id: Option<String>) {
+    state.discord_rpc.set_config(enabled, client_id);
+}
+
+#[tauri::command]
+fn update_discord_rpc_activity(
+    state: State<'_, AppState>,
+    title: String,
+    artist: String,
+    album: String,
+    is_playing: bool,
+    remaining_sec: u64,
+) {
+    state
+        .discord_rpc
+        .update_activity(title, artist, album, is_playing, remaining_sec);
+}
+
+#[tauri::command]
+fn get_desktop_lyrics_config(state: State<'_, AppState>) -> DesktopLyricsConfig {
+    state.desktop_lyrics.get_config()
 }
 
 #[tauri::command]
@@ -101,6 +199,7 @@ fn smtc_update_playback(
     duration_ms: u64,
 ) {
     update_tray_playback_label(&state, is_playing);
+    state.desktop_lyrics.sync_clock(position_ms, is_playing);
     state
         .smtc
         .update_playback(is_playing, position_ms, duration_ms);
@@ -254,6 +353,16 @@ fn clear_cover_cache(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn open_qq_music_login(app: AppHandle) -> Result<String, String> {
+    qq_music::open_qq_login_window(&app)
+}
+
+#[tauri::command]
+fn close_qq_music_login(app: AppHandle) -> Result<(), String> {
+    qq_music::close_qq_login_window(&app)
+}
+
+#[tauri::command]
 async fn open_apple_music_window(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -374,6 +483,9 @@ pub fn run() {
             let local_cover_cache = app_data_dir.join("local_covers");
 
             let smtc = SmtcManager::new(app.handle().clone(), smtc_cache);
+            let desktop_lyrics = DesktopLyricsManager::new(app.handle().clone());
+            let external_smtc = ExternalSmtcWatcher::new(app.handle().clone());
+            let discord_rpc = DiscordRpcManager::new();
             let sidecar_child = try_spawn_node_sidecar();
 
             let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
@@ -381,6 +493,13 @@ pub fn run() {
             let toggle_item = MenuItem::with_id(app, "toggle", "播放 / 暂停", true, None::<&str>)?;
             let prev_item = MenuItem::with_id(app, "prev", "上一首", true, None::<&str>)?;
             let next_item = MenuItem::with_id(app, "next", "下一首", true, None::<&str>)?;
+            let sep_lrc = PredefinedMenuItem::separator(app)?;
+            let lyrics_toggle_item =
+                MenuItem::with_id(app, "lyrics_toggle", "开启桌面 / 状态栏歌词", true, None::<&str>)?;
+            let lyrics_mode_item =
+                MenuItem::with_id(app, "lyrics_mode", "切换歌词模式（任务栏/悬浮/停靠）", true, None::<&str>)?;
+            let lyrics_lock_item =
+                MenuItem::with_id(app, "lyrics_lock", "锁定悬浮歌词穿透", true, None::<&str>)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
             let quit_item = MenuItem::with_id(app, "quit", "退出 Melo", true, None::<&str>)?;
             let tray_menu = Menu::with_items(
@@ -391,6 +510,10 @@ pub fn run() {
                     &toggle_item,
                     &prev_item,
                     &next_item,
+                    &sep_lrc,
+                    &lyrics_toggle_item,
+                    &lyrics_mode_item,
+                    &lyrics_lock_item,
                     &sep2,
                     &quit_item,
                 ],
@@ -411,6 +534,24 @@ pub fn run() {
                     }
                     "next" => {
                         let _ = app.emit("smtc-action", serde_json::json!({ "action": "next" }));
+                    }
+                    "lyrics_toggle" => {
+                        let _ = app.emit(
+                            "lyrics-tray-action",
+                            serde_json::json!({ "action": "toggle" }),
+                        );
+                    }
+                    "lyrics_mode" => {
+                        let _ = app.emit(
+                            "lyrics-tray-action",
+                            serde_json::json!({ "action": "switchMode" }),
+                        );
+                    }
+                    "lyrics_lock" => {
+                        let _ = app.emit(
+                            "lyrics-tray-action",
+                            serde_json::json!({ "action": "toggleLock" }),
+                        );
                     }
                     "quit" => cleanup_and_exit(app),
                     _ => {}
@@ -436,12 +577,17 @@ pub fn run() {
 
             app.manage(AppState {
                 smtc,
+                desktop_lyrics,
+                external_smtc,
+                discord_rpc,
                 apple: AppleBridgeStore::default(),
                 cover_cache_dir: local_cover_cache,
                 sidecar_child: Mutex::new(sidecar_child),
                 close_to_tray: AtomicBool::new(true),
                 is_quitting: AtomicBool::new(false),
                 tray_toggle_item: Mutex::new(Some(toggle_item)),
+                tray_lyrics_item: Mutex::new(Some(lyrics_toggle_item)),
+                tray_lyrics_lock_item: Mutex::new(Some(lyrics_lock_item)),
             });
 
             if let Some(window) = app.get_webview_window("main") {
@@ -474,11 +620,12 @@ pub fn run() {
                         } else {
                             state.is_quitting.store(true, Ordering::SeqCst);
                             state.smtc.clear();
+                            state.desktop_lyrics.shutdown();
                             if let Ok(mut guard) = state.sidecar_child.lock() {
                                 if let Some(mut child) = guard.take() {
                                     let _ = child.kill();
                                 }
-                            }
+                            };
                             for (label, win) in window.app_handle().webview_windows() {
                                 if label != "main" {
                                     let _ = win.destroy();
@@ -489,6 +636,7 @@ pub fn run() {
                     tauri::WindowEvent::Destroyed => {
                         let state = window.state::<AppState>();
                         state.smtc.clear();
+                        state.desktop_lyrics.shutdown();
                         if let Ok(mut guard) = state.sidecar_child.lock() {
                             if let Some(mut child) = guard.take() {
                                 let _ = child.kill();
@@ -501,6 +649,16 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_system_theme,
+            set_desktop_lyrics_config,
+            update_desktop_lyrics_line,
+            set_desktop_lyrics_timeline,
+            sync_desktop_lyrics_clock,
+            set_desktop_lyrics_accent,
+            set_desktop_lyrics_cover,
+            set_external_smtc_enabled,
+            set_discord_rpc_config,
+            update_discord_rpc_activity,
+            get_desktop_lyrics_config,
             set_close_to_tray,
             quit_app,
             smtc_update_metadata,
@@ -519,6 +677,8 @@ pub fn run() {
             reset_apple_music_window,
             apple_music_exec,
             get_apple_music_window_open,
+            open_qq_music_login,
+            close_qq_music_login,
             set_window_backdrop,
         ])
         .run(tauri::generate_context!())

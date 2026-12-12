@@ -11,6 +11,7 @@ import {
   isTauri,
   lxApi,
   neteaseApi,
+  qqApi,
   scanLocalMusicDirs,
   setCloseToTray,
   setWindowBackdrop,
@@ -26,13 +27,16 @@ import { QueueDrawer } from './components/QueueDrawer';
 import { ImmersivePlayer } from './components/ImmersivePlayer';
 import { TrackContextMenu } from './components/TrackContextMenu';
 import { PlaylistPickerModal } from './components/PlaylistPickerModal';
+import { LyricCardModal } from './components/LyricCardModal';
 import { TermsModal } from './components/TermsModal';
 import { HomeView } from './components/views/HomeView';
 import { LocalMusicView } from './components/views/LocalMusicView';
 import { NeteaseView } from './components/views/NeteaseView';
+import { QqMusicView } from './components/views/QqMusicView';
 import { AppleMusicView } from './components/views/AppleMusicView';
 import { LxSourceView } from './components/views/LxSourceView';
 import { SearchView } from './components/views/SearchView';
+import { StatsView } from './components/views/StatsView';
 import { SettingsView } from './components/views/SettingsView';
 import { DetailView } from './components/views/DetailView';
 
@@ -44,6 +48,8 @@ export const App: React.FC = () => {
   const toastMessage = usePlayerStore((s) => s.toastMessage);
   const setSidecarOnline = usePlayerStore((s) => s.setSidecarOnline);
   const setNeteaseProfile = usePlayerStore((s) => s.setNeteaseProfile);
+  const setQqProfile = usePlayerStore((s) => s.setQqProfile);
+  const setQqPlaylists = usePlayerStore((s) => s.setQqPlaylists);
   const mergeNeteaseLikes = usePlayerStore((s) => s.mergeNeteaseLikes);
   const setLxState = usePlayerStore((s) => s.setLxState);
   const setLocalTracks = usePlayerStore((s) => s.setLocalTracks);
@@ -112,6 +118,15 @@ export const App: React.FC = () => {
             .listSources()
             .then((res) => setLxState(res.activeId, res.sources))
             .catch(() => {});
+          qqApi
+            .getAccount()
+            .then((acc) => {
+              if (acc.loggedIn && acc.profile) {
+                setQqProfile(acc.profile);
+                setQqPlaylists(acc.playlists || []);
+              }
+            })
+            .catch(() => {});
           return;
         }
         await new Promise((r) => setTimeout(r, 800));
@@ -159,12 +174,16 @@ export const App: React.FC = () => {
         return <LocalMusicView />;
       case 'netease':
         return <NeteaseView />;
+      case 'qq':
+        return <QqMusicView />;
       case 'apple':
         return <AppleMusicView />;
       case 'lx':
         return <LxSourceView />;
       case 'search':
         return <SearchView />;
+      case 'stats':
+        return <StatsView />;
       case 'detail':
         return <DetailView />;
       case 'settings':
@@ -195,6 +214,7 @@ export const App: React.FC = () => {
         <ImmersivePlayer />
         <TrackContextMenu />
         <PlaylistPickerModal />
+        <LyricCardModal />
         <TermsModal />
 
         {toastMessage && <div className="win-toast">{toastMessage}</div>}

@@ -62,6 +62,7 @@ export const ImmersivePlayer: React.FC = () => {
   const setFullPlayerOpen = usePlayerStore((s) => s.setFullPlayerOpen);
   const openDetail = usePlayerStore((s) => s.openDetail);
   const openPlaylistPicker = usePlayerStore((s) => s.openPlaylistPicker);
+  const setLyricCardOpen = usePlayerStore((s) => s.setLyricCardOpen);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const likedTrackIds = usePlayerStore((s) => s.likedTrackIds);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
@@ -813,6 +814,18 @@ export const ImmersivePlayer: React.FC = () => {
                         </span>
                       </button>
                       <div className="am-menu-sep" />
+                      <button
+                        className="am-switcher-item"
+                        onClick={() => {
+                          setShowMoreMenu(false);
+                          setLyricCardOpen(true);
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                          <Options16Regular />
+                          生成歌词卡片
+                        </span>
+                      </button>
                       <button
                         className="am-switcher-item"
                         onClick={() => openSwitcher('source')}

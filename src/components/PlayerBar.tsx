@@ -40,6 +40,9 @@ export const PlayerBar: React.FC = () => {
   const queueDrawerOpen = usePlayerStore((s) => s.queueDrawerOpen);
   const setQueueDrawerOpen = usePlayerStore((s) => s.setQueueDrawerOpen);
   const cyclePlayMode = usePlayerStore((s) => s.cyclePlayMode);
+  const desktopLyrics = usePlayerStore((s) => s.desktopLyrics);
+  const setDesktopLyrics = usePlayerStore((s) => s.setDesktopLyrics);
+  const showToast = usePlayerStore((s) => s.showToast);
 
   const playModeTitle =
     playMode === 'shuffle'
@@ -235,6 +238,82 @@ export const PlayerBar: React.FC = () => {
           value={muted ? 0 : volume}
           onChange={(e) => audioEngine.setVolume(Number(e.target.value))}
         />
+        <Tooltip
+          content={
+            desktopLyrics.enabled
+              ? `${
+                  desktopLyrics.mode === 'taskbar'
+                    ? '任务栏嵌入'
+                    : desktopLyrics.mode === 'dock-top'
+                    ? '顶部停靠栏'
+                    : desktopLyrics.mode === 'dock-bottom'
+                    ? '底部停靠栏'
+                    : desktopLyrics.mode === 'dock-left'
+                    ? '左侧停靠栏'
+                    : desktopLyrics.mode === 'dock-right'
+                    ? '右侧停靠栏'
+                    : desktopLyrics.mode === 'wallpaper'
+                    ? '桌面壁纸模式'
+                    : '桌面悬浮'
+                }`
+              : '状态栏 / 桌面歌词'
+          }
+          relationship="label"
+        >
+          <Button
+            appearance={desktopLyrics.enabled ? 'secondary' : 'subtle'}
+            size="small"
+            style={{
+              minWidth: 28,
+              padding: '0 6px',
+              fontWeight: 700,
+              fontSize: 12,
+              color: desktopLyrics.enabled ? 'var(--win-accent)' : undefined,
+            }}
+            onClick={() => {
+              const nextEnabled = !desktopLyrics.enabled;
+              setDesktopLyrics({ enabled: nextEnabled });
+              if (nextEnabled) {
+                audioEngine.pushDesktopLyricsTimeline();
+              }
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              const order: Array<
+                | 'taskbar'
+                | 'floating'
+                | 'dock-top'
+                | 'dock-bottom'
+                | 'dock-left'
+                | 'dock-right'
+                | 'wallpaper'
+              > = [
+                'taskbar',
+                'floating',
+                'dock-top',
+                'dock-bottom',
+                'dock-left',
+                'dock-right',
+                'wallpaper',
+              ];
+              const nextMode = order[(order.indexOf(desktopLyrics.mode) + 1) % order.length];
+              setDesktopLyrics({ enabled: true, mode: nextMode });
+              audioEngine.pushDesktopLyricsTimeline();
+              const labels = {
+                taskbar: '任务栏嵌入',
+                floating: '桌面悬浮',
+                'dock-top': '顶部停靠栏',
+                'dock-bottom': '底部停靠栏',
+                'dock-left': '左侧停靠栏',
+                'dock-right': '右侧停靠栏',
+                wallpaper: '桌面壁纸模式',
+              };
+              showToast(`已切换为：${labels[nextMode]}`);
+            }}
+          >
+            词
+          </Button>
+        </Tooltip>
         <Tooltip content="播放队列" relationship="label">
           <Button
             appearance={queueDrawerOpen ? 'secondary' : 'subtle'}

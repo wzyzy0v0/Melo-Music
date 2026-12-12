@@ -1,19 +1,31 @@
 import { create } from 'zustand';
 import type { LyricLine } from '@applemusic-like-lyrics/core';
+import type { DesktopLyricsConfig } from '../services/api';
+import {
+  setDiscordRpcConfig,
+  setExternalSmtcEnabled,
+  syncDesktopLyricsConfig,
+} from '../services/api';
 import type {
   AppleMusicStatus,
   BackdropMode,
   DetailTarget,
+  ExternalMediaState,
+  LastFmConfig,
+  ListeningStats,
   LxSourceInfo,
   LyricCandidate,
+  LyricProviderId,
   NavTab,
   NeteaseProfile,
   PinnedPlaylist,
   PlayMode,
   PlaybackMetaBadge,
   PlaylistSummary,
+  QqProfile,
   SmtcStatus,
   Track,
+  VisibleSources,
 } from '../types/music';
 
 const STORAGE_KEY = 'aura_music_persisted_v1';
@@ -56,6 +68,78 @@ interface PersistedPrefs {
   smartCrossfade: boolean;
   crossfadeSeconds: number;
   closeToTray: boolean;
+  desktopLyrics: DesktopLyricsConfig;
+  visibleSources: VisibleSources;
+  sidebarOnlineCollapsed: boolean;
+  lyricProviderOrder: LyricProviderId[];
+  externalSmtcEnabled: boolean;
+  discordRpcEnabled: boolean;
+  discordClientId: string;
+  lastFm: LastFmConfig;
+  listeningStats: ListeningStats;
+}
+
+const DEFAULT_VISIBLE_SOURCES: VisibleSources = {
+  netease: true,
+  qq: true,
+  apple: true,
+  lx: true,
+};
+
+const DEFAULT_LYRIC_PROVIDERS: LyricProviderId[] = ['local', 'netease', 'qq', 'lrclib', 'kugou'];
+
+const DEFAULT_LASTFM: LastFmConfig = {
+  enabled: false,
+  apiKey: '',
+  apiSecret: '',
+  sessionKey: '',
+};
+
+const EMPTY_STATS: ListeningStats = {
+  totalPlays: 0,
+  totalSec: 0,
+  tracks: {},
+  artists: {},
+  sources: {},
+};
+
+const DEFAULT_DESKTOP_LYRICS: DesktopLyricsConfig = {
+  enabled: false,
+  mode: 'taskbar',
+  taskbarAlign: 'left',
+  taskbarOffsetX: 0,
+  taskbarWidth: 400,
+  locked: false,
+  subLineMode: 'auto',
+  fontFamily: 'Microsoft YaHei UI',
+  fontSize: 14,
+  fontWeight: 500,
+  colorMode: 'auto',
+  showAlbumArt: true,
+  karaokeSweep: true,
+  glowEffect: false,
+  textStroke: false,
+  lineTransition: true,
+  autoHideWhenPaused: false,
+  bgOpacity: 0.42,
+  lyricOffsetMs: 0,
+  globalHotkeys: true,
+  floatingX: null,
+  floatingY: null,
+};
+
+function migrateDesktopLyrics(raw?: Partial<DesktopLyricsConfig> & Record<string, any>): DesktopLyricsConfig {
+  const merged = { ...DEFAULT_DESKTOP_LYRICS, ...(raw || {}) };
+  if ((merged.mode as string) === 'dock') merged.mode = 'dock-top';
+  // Upgrade legacy defaults cleanly once when showAlbumArt wasn't persisted yet
+  if (raw && raw.showAlbumArt === undefined) {
+    merged.showAlbumArt = true;
+    merged.glowEffect = false;
+    if (raw.fontSize === 16) merged.fontSize = 14;
+    if (raw.fontWeight === 600) merged.fontWeight = 500;
+    if (raw.bgOpacity === 0) merged.bgOpacity = 0.42;
+  }
+  return merged;
 }
 
 function loadPrefs(): Partial<PersistedPrefs> {
@@ -97,6 +181,17 @@ export interface PlayerStore {
   smartCrossfade: boolean;
   crossfadeSeconds: number;
   closeToTray: boolean;
+  desktopLyrics: DesktopLyricsConfig;
+  visibleSources: VisibleSources;
+  sidebarOnlineCollapsed: boolean;
+  lyricProviderOrder: LyricProviderId[];
+  externalSmtcEnabled: boolean;
+  externalMedia: ExternalMediaState | null;
+  discordRpcEnabled: boolean;
+  discordClientId: string;
+  lastFm: LastFmConfig;
+  listeningStats: ListeningStats;
+  lyricCardOpen: boolean;
 
   // Playback state
   currentTrack: Track | null;
@@ -135,6 +230,8 @@ export interface PlayerStore {
   neteaseRecommendPlaylists: PlaylistSummary[];
   neteaseDailySongs: Track[];
   neteaseQuality: string;
+  qqProfile: QqProfile | null;
+  qqPlaylists: PlaylistSummary[];
   lxSources: LxSourceInfo[];
   activeLxSourceId: string | null;
   lxQuality: string;
@@ -163,6 +260,18 @@ export interface PlayerStore {
   setSmartCrossfade: (v: boolean) => void;
   setCrossfadeSeconds: (sec: number) => void;
   setCloseToTray: (v: boolean) => void;
+  setDesktopLyrics: (patch: Partial<DesktopLyricsConfig>) => void;
+  setSourceVisible: (key: keyof VisibleSources, visible: boolean) => void;
+  setSidebarOnlineCollapsed: (collapsed: boolean) => void;
+  setLyricProviderOrder: (order: LyricProviderId[]) => void;
+  setExternalSmtcEnabled: (v: boolean) => void;
+  setExternalMedia: (state: ExternalMediaState | null) => void;
+  setDiscordRpc: (enabled: boolean, clientId?: string) => void;
+  setLastFm: (patch: Partial<LastFmConfig>) => void;
+  recordTrackPlay: (track: Track) => void;
+  addListeningSeconds: (track: Track, sec: number) => void;
+  clearListeningStats: () => void;
+  setLyricCardOpen: (open: boolean) => void;
 
   setQueueAndTrack: (queue: Track[], index: number) => void;
   insertPlayNext: (track: Track) => void;
@@ -203,6 +312,8 @@ export interface PlayerStore {
   setNeteaseRecommendPlaylists: (playlists: PlaylistSummary[]) => void;
   setNeteaseDailySongs: (songs: Track[]) => void;
   setNeteaseQuality: (q: string) => void;
+  setQqProfile: (profile: QqProfile | null) => void;
+  setQqPlaylists: (playlists: PlaylistSummary[]) => void;
   setLxState: (activeId: string | null, sources: LxSourceInfo[]) => void;
   setLxQuality: (q: string) => void;
   setAutoLxFallback: (v: boolean) => void;
@@ -232,6 +343,23 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   smartCrossfade: initialPrefs.smartCrossfade ?? true,
   crossfadeSeconds: initialPrefs.crossfadeSeconds ?? 4,
   closeToTray: initialPrefs.closeToTray ?? true,
+  desktopLyrics: migrateDesktopLyrics(initialPrefs.desktopLyrics),
+  visibleSources: { ...DEFAULT_VISIBLE_SOURCES, ...(initialPrefs.visibleSources || {}) },
+  sidebarOnlineCollapsed: initialPrefs.sidebarOnlineCollapsed ?? false,
+  lyricProviderOrder:
+    Array.isArray(initialPrefs.lyricProviderOrder) && initialPrefs.lyricProviderOrder.length > 0
+      ? initialPrefs.lyricProviderOrder
+      : DEFAULT_LYRIC_PROVIDERS,
+  externalSmtcEnabled: initialPrefs.externalSmtcEnabled ?? false,
+  externalMedia: null,
+  discordRpcEnabled: initialPrefs.discordRpcEnabled ?? false,
+  discordClientId: initialPrefs.discordClientId ?? '',
+  lastFm: { ...DEFAULT_LASTFM, ...(initialPrefs.lastFm || {}) },
+  listeningStats: {
+    ...EMPTY_STATS,
+    ...(initialPrefs.listeningStats || {}),
+  },
+  lyricCardOpen: false,
 
   currentTrack: null,
   queue: [],
@@ -268,6 +396,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   neteaseRecommendPlaylists: [],
   neteaseDailySongs: [],
   neteaseQuality: initialPrefs.neteaseQuality ?? 'exhigh',
+  qqProfile: null,
+  qqPlaylists: [],
   lxSources: [],
   activeLxSourceId: null,
   lxQuality: initialPrefs.lxQuality ?? 'flac',
@@ -338,6 +468,110 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     savePrefs({ closeToTray });
     set({ closeToTray });
   },
+  setDesktopLyrics: (patch) => {
+    const next = { ...get().desktopLyrics, ...patch };
+    savePrefs({ desktopLyrics: next });
+    set({ desktopLyrics: next });
+    syncDesktopLyricsConfig(next);
+  },
+  setSourceVisible: (key, visible) => {
+    const next = { ...get().visibleSources, [key]: visible };
+    savePrefs({ visibleSources: next });
+    set((s) => ({
+      visibleSources: next,
+      activeTab: !visible && s.activeTab === key ? 'home' : s.activeTab,
+    }));
+  },
+  setSidebarOnlineCollapsed: (sidebarOnlineCollapsed) => {
+    savePrefs({ sidebarOnlineCollapsed });
+    set({ sidebarOnlineCollapsed });
+  },
+  setLyricProviderOrder: (lyricProviderOrder) => {
+    savePrefs({ lyricProviderOrder });
+    set({ lyricProviderOrder });
+  },
+  setExternalSmtcEnabled: (externalSmtcEnabled) => {
+    savePrefs({ externalSmtcEnabled });
+    set({ externalSmtcEnabled });
+    setExternalSmtcEnabled(externalSmtcEnabled);
+  },
+  setExternalMedia: (externalMedia) => set({ externalMedia }),
+  setDiscordRpc: (discordRpcEnabled, clientId) => {
+    const nextCid = clientId !== undefined ? clientId : get().discordClientId;
+    savePrefs({ discordRpcEnabled, discordClientId: nextCid });
+    set({ discordRpcEnabled, discordClientId: nextCid });
+    setDiscordRpcConfig(discordRpcEnabled, nextCid);
+  },
+  setLastFm: (patch) => {
+    const next = { ...get().lastFm, ...patch };
+    savePrefs({ lastFm: next });
+    set({ lastFm: next });
+  },
+  recordTrackPlay: (track) => {
+    const st = get().listeningStats;
+    const prev = st.tracks[track.id];
+    const nextTracks = {
+      ...st.tracks,
+      [track.id]: {
+        id: track.id,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        coverUrl: track.coverUrl,
+        source: track.source,
+        playCount: (prev?.playCount || 0) + 1,
+        totalSec: prev?.totalSec || 0,
+        lastPlayedAt: Date.now(),
+      },
+    };
+    const artistKey = track.artist.split(/\s*[/、]\s*/)[0]?.trim() || '未知歌手';
+    const prevAr = st.artists[artistKey];
+    const nextArtists = {
+      ...st.artists,
+      [artistKey]: {
+        name: artistKey,
+        playCount: (prevAr?.playCount || 0) + 1,
+        totalSec: prevAr?.totalSec || 0,
+      },
+    };
+    const nextSources = {
+      ...st.sources,
+      [track.source]: (st.sources[track.source] || 0) + 1,
+    };
+    const next: ListeningStats = {
+      totalPlays: st.totalPlays + 1,
+      totalSec: st.totalSec,
+      tracks: nextTracks,
+      artists: nextArtists,
+      sources: nextSources,
+    };
+    savePrefs({ listeningStats: next });
+    set({ listeningStats: next });
+  },
+  addListeningSeconds: (track, sec) => {
+    if (sec <= 0) return;
+    const st = get().listeningStats;
+    const prev = st.tracks[track.id];
+    const artistKey = track.artist.split(/\s*[/、]\s*/)[0]?.trim() || '未知歌手';
+    const prevAr = st.artists[artistKey];
+    const next: ListeningStats = {
+      ...st,
+      totalSec: st.totalSec + sec,
+      tracks: prev
+        ? { ...st.tracks, [track.id]: { ...prev, totalSec: prev.totalSec + sec } }
+        : st.tracks,
+      artists: prevAr
+        ? { ...st.artists, [artistKey]: { ...prevAr, totalSec: prevAr.totalSec + sec } }
+        : st.artists,
+    };
+    savePrefs({ listeningStats: next });
+    set({ listeningStats: next });
+  },
+  clearListeningStats: () => {
+    savePrefs({ listeningStats: EMPTY_STATS });
+    set({ listeningStats: EMPTY_STATS });
+  },
+  setLyricCardOpen: (lyricCardOpen) => set({ lyricCardOpen }),
 
   setQueueAndTrack: (queue, index) =>
     set({
@@ -506,6 +740,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     savePrefs({ neteaseQuality });
     set({ neteaseQuality });
   },
+  setQqProfile: (qqProfile) => set({ qqProfile }),
+  setQqPlaylists: (qqPlaylists) => set({ qqPlaylists }),
   setLxState: (activeLxSourceId, lxSources) => set({ activeLxSourceId, lxSources }),
   setLxQuality: (lxQuality) => {
     savePrefs({ lxQuality });

@@ -71,15 +71,30 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $finalExe = Join-Path $outDir ("Melo-Setup-$version-x64.exe")
 Copy-Item (Join-Path $root 'installer\src-tauri\target\release\melo-setup.exe') $finalExe -Force
 
-# Refresh desktop shortcut to latest main binary
+# Refresh desktop shortcut to deployed D:\Program Files\Melo or main binary
+$appDir = 'D:\Program Files\Melo'
+if (!(Test-Path $appDir)) { New-Item -ItemType Directory -Force -Path $appDir | Out-Null }
+Copy-Item $mainExe (Join-Path $appDir 'Melo.exe') -Force
+Copy-Item (Join-Path $root 'src-tauri\icons\icon.ico') (Join-Path $appDir 'Melo.ico') -Force
+Copy-Item (Join-Path $root 'sidecar\*.mjs') (Join-Path $appDir 'sidecar') -Force -ErrorAction SilentlyContinue
+
 $ws = New-Object -ComObject WScript.Shell
 $deskLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Melo.lnk'
 $sc = $ws.CreateShortcut($deskLnk)
-$sc.TargetPath = $mainExe
-$sc.WorkingDirectory = $root
-$sc.IconLocation = (Join-Path $root 'src-tauri\icons\icon.ico') + ',0'
+$sc.TargetPath = (Join-Path $appDir 'Melo.exe')
+$sc.WorkingDirectory = $appDir
+$sc.IconLocation = (Join-Path $appDir 'Melo.ico') + ',0'
 $sc.Description = 'Melo'
 $sc.Save()
+
+# Clean up temporary / bloated build artifacts automatically
+Write-Host "=== Cleaning temporary build artifacts ===" -ForegroundColor Cyan
+Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item $payloadZip -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $root 'src-tauri\target\release\incremental') -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $root 'installer\src-tauri\target\release\incremental') -Recurse -Force -ErrorAction SilentlyContinue
+Get-ChildItem (Join-Path $root 'src-tauri\target\release') -Filter '*.pdb' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+Get-ChildItem (Join-Path $root 'installer\src-tauri\target\release') -Filter '*.pdb' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
 $finalMB = [math]::Round((Get-Item $finalExe).Length / 1MB, 2)
 Write-Host "=== Done! Modern installer ready: $finalExe ($finalMB MB) ===" -ForegroundColor Green

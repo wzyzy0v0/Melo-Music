@@ -261,23 +261,65 @@ class LxSourceRuntime {
     if (!sourceCfg) {
       throw new Error(`音源「${this.meta.name}」不支持平台: ${source}`);
     }
-    const qualitys = sourceCfg.qualitys || ['128k', '320k'];
-    const chosenQuality = qualitys.includes(quality)
-      ? quality
-      : qualitys[qualitys.length - 1] || '320k';
+    const qualitys = Array.isArray(sourceCfg.qualitys) && sourceCfg.qualitys.length > 0
+      ? sourceCfg.qualitys
+      : ['128k', '320k'];
 
-    const url = await this.requestHandler({
-      source,
-      action: 'musicUrl',
-      info: {
-        type: chosenQuality,
-        musicInfo,
-      },
-    });
-    if (typeof url !== 'string' || !url.startsWith('http')) {
-      throw new Error('音源未返回有效音频 URL');
+    // Normalize musicInfo so scripts across tx / kw / kg / wy all find expected fields
+    const rawId = String(musicInfo?.songmid || musicInfo?.hash || musicInfo?.id || '').trim();
+    const msVal = Number(musicInfo?.interval || 0);
+    const fmtInterval =
+      typeof musicInfo?.interval === 'string' && musicInfo.interval.includes(':')
+        ? musicInfo.interval
+        : msVal > 0
+        ? `${String(Math.floor(msVal / 60000)).padStart(2, '0')}:${String(
+            Math.floor((msVal % 60000) / 1000)
+          ).padStart(2, '0')}`
+        : '';
+
+    const normalizedInfo = {
+      ...musicInfo,
+      songmid: rawId,
+      id: rawId,
+      hash: String(musicInfo?.hash || rawId),
+      strMediaMid: String(musicInfo?.strMediaMid || rawId),
+      interval: fmtInterval,
+    };
+
+    // Build graceful quality fallback list (e.g. flac24bit -> flac -> 320k -> 128k)
+    const descending = ['flac24bit', 'flac', '320k', '128k'];
+    const startIdx = descending.indexOf(quality);
+    const orderedCandidates = [];
+    if (qualitys.includes(quality)) orderedCandidates.push(quality);
+    if (startIdx >= 0) {
+      for (const q of descending.slice(startIdx + 1)) {
+        if (qualitys.includes(q) && !orderedCandidates.includes(q)) orderedCandidates.push(q);
+      }
     }
-    return { url, quality: chosenQuality };
+    for (const q of [...qualitys].reverse()) {
+      if (!orderedCandidates.includes(q)) orderedCandidates.push(q);
+    }
+
+    let lastErr = null;
+    for (const q of orderedCandidates) {
+      try {
+        const url = await this.requestHandler({
+          source,
+          action: 'musicUrl',
+          info: {
+            type: q,
+            musicInfo: normalizedInfo,
+          },
+        });
+        if (typeof url === 'string' && url.startsWith('http')) {
+          return { url, quality: q };
+        }
+        lastErr = new Error('音源未返回有效音频 URL');
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr || new Error('当前音源解析失败，请尝试切换其他平台或音源');
   }
 
   summary() {

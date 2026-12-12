@@ -16,17 +16,19 @@
 - **界面与系统融合**
   - 基于 Fluent UI 与 Windows 11 原生 Mica / Mica Alt / Acrylic 材质，支持深浅色切换。
   - 自动读取当前电脑的 Windows 强调色，界面高亮、纯色 Logo、系统托盘与任务栏图标都会跟随系统主题色变化。
-  - 支持侧栏固定歌单、全局 `Ctrl+F` 搜索以及自定义右键菜单。
-- **播放与系统集成**
-  - 播放页集成 AMLL 动态流体背景和弹簧逐字歌词，支持全屏（`F11`）、布局自定义、音质与歌词来源切换。
-  - 支持双轨等功率交叉淡入淡出（Crossfade）、均衡随机播放（Balanced Shuffle）以及关闭后记住上次播放进度。
-  - 支持关闭窗口最小化到系统托盘后台播放，托盘菜单可直接控制播控或退出。
+  - 支持侧栏固定歌单、隐藏单个在线平台入口、全局 `Ctrl+F` 搜索以及自定义右键菜单。
+- **播放与歌词体验**
+  - 播放页集成 AMLL 动态流体背景和弹簧逐字歌词，支持全屏（`F11`）、布局自定义、音质与歌词来源切换、歌词卡片导出以及本地听歌统计。
+  - 内置原生 Direct2D / DirectWrite 桌面与任务栏歌词，支持任务栏嵌入、桌面悬浮（含悬停播控）、四向边缘停靠栏及桌面壁纸共 7 种模式，支持专辑封面显示、逐字扫色、多源故障转移、`.eslrc` 行内逐字与全局热键。
+  - 支持外部播放器 SMTC 同步、Discord Rich Presence 与 Last.fm Scrobble。
+  - 支持双轨等功率交叉淡入淡出（Crossfade）、均衡随机播放（Balanced Shuffle）、记住上次播放进度，以及最小化到系统托盘后台播放。
   - 原生 WinRT SMTC 集成，直接推送原始高清专辑封面并支持硬件媒体键与进度条同步。
 - **音乐来源**
   - **本地曲库**：使用 `lofty` 扫描 FLAC、WAV、ALAC、MP3、M4A、OGG 等格式，提取内嵌高清封面与本地歌词，支持自建跨源歌单。
-  - **网易云音乐**：支持扫码 / Cookie 登录，包含每日推荐、我的歌单、榜单、私人 FM、红心收藏及逐字歌词。
+  - **网易云音乐**：支持扫码 / Cookie 登录，包含每日推荐、我的歌单、榜单、红心收藏及逐字歌词。
+  - **QQ 音乐**：支持网页登录同步个人歌单、收藏歌单、榜单、搜索与歌词。
   - **Apple Music**：通过内嵌 WebView2 直接登录并同步资料库、歌单与搜索。
-  - **LX 自定义音源**：兼容 `globalThis.lx` 协议，支持导入本地 `.js`、远程链接或粘贴脚本。
+  - **LX 自定义音源**：兼容 `globalThis.lx` 协议，支持导入本地 `.js`、远程链接或粘贴脚本，并支持多平台搜索与音质自动降级。
 
 ## 安装
 
@@ -53,12 +55,27 @@ powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1
 
 ## 开源致谢
 
-- [Tauri](https://github.com/tauri-apps/tauri)
-- [Fluent UI](https://github.com/microsoft/fluentui)
-- [Apple Music-like Lyrics](https://github.com/amll-dev/applemusic-like-lyrics)
-- [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced)
-- [lofty-rs](https://github.com/Serial-ATA/lofty-rs)
-- [windows-rs](https://github.com/microsoft/windows-rs)
+Melo 的实现离不开以下优秀的开源项目与社区作品：
+
+### 核心框架与界面
+- [Tauri](https://github.com/tauri-apps/tauri) — 跨平台桌面应用框架与系统托盘能力
+- [Fluent UI](https://github.com/microsoft/fluentui) — WinUI 3 / Fluent 2 组件与图标库
+- [React](https://github.com/facebook/react) / [Vite](https://github.com/vitejs/vite) / [Zustand](https://github.com/pmndrs/zustand) — 前端渲染、构建与状态管理
+- [window-vibrancy](https://github.com/tauri-apps/window-vibrancy) — Windows Mica / Acrylic 窗口材质
+
+### 歌词、音源与媒体生态
+- [Apple Music-like Lyrics (AMLL)](https://github.com/amll-dev/applemusic-like-lyrics) — 播放页流体背景、弹簧逐字歌词与 LRC / YRC / TTML 解析
+- [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) — 网易云音乐接口封装
+- [LX Music (洛雪音乐)](https://github.com/lyswhut/lx-music-desktop) — 自定义音源脚本协议（`globalThis.lx`）规范参考
+- [LRCLIB](https://github.com/tranxuanthang/lrclib) — 开放同步歌词数据库
+- [BetterLyrics](https://github.com/jayfunc/BetterLyrics) — 任务栏与多模式桌面歌词交互形态参考
+- [Folia](https://github.com/chthollyphile/folia-major) — Apple Music 网页凭证获取方案参考
+
+### Rust 与服务端基础库
+- [windows-rs](https://github.com/microsoft/windows-rs) — WinRT SMTC、系统主题色、Win32 分层窗口与 Direct2D / DirectWrite 绑定
+- [lofty-rs](https://github.com/Serial-ATA/lofty-rs) — 本地无损音频标签与封面解析
+- [Tokio](https://github.com/tokio-rs/tokio) / [Reqwest](https://github.com/seanmonstar/reqwest) / [Serde](https://github.com/serde-rs/serde) / [walkdir](https://github.com/BurntSushi/walkdir) / [zip-rs](https://github.com/zip-rs/zip2)
+- [Express](https://github.com/expressjs/express) — 本地 Sidecar 服务
 
 ## License
 

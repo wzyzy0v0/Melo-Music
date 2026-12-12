@@ -6,6 +6,7 @@ import type {
   LyricBundle,
   NeteaseProfile,
   PlaylistSummary,
+  QqProfile,
   SmtcStatus,
   Track,
 } from '../types/music';
@@ -199,6 +200,129 @@ export async function setWindowBackdrop(mode: BackdropMode, dark: boolean) {
   } catch {}
 }
 
+export interface SyncLyricWordPayload {
+  text: string;
+  startMs: number;
+  endMs: number;
+}
+
+export interface SyncLyricLinePayload {
+  startMs: number;
+  endMs: number;
+  text: string;
+  translation: string;
+  roman: string;
+  words: SyncLyricWordPayload[];
+}
+
+export interface DesktopLyricsConfig {
+  enabled: boolean;
+  mode:
+    | 'taskbar'
+    | 'floating'
+    | 'dock-top'
+    | 'dock-bottom'
+    | 'dock-left'
+    | 'dock-right'
+    | 'wallpaper';
+  taskbarAlign: 'left' | 'center' | 'right';
+  taskbarOffsetX: number;
+  taskbarWidth: number;
+  locked: boolean;
+  subLineMode: 'auto' | 'translation' | 'roman' | 'next' | 'none';
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: number;
+  colorMode: 'auto' | 'accent' | 'chameleon' | 'white' | 'dark';
+  showAlbumArt: boolean;
+  karaokeSweep: boolean;
+  glowEffect: boolean;
+  textStroke: boolean;
+  lineTransition: boolean;
+  autoHideWhenPaused: boolean;
+  bgOpacity: number;
+  lyricOffsetMs: number;
+  globalHotkeys: boolean;
+  floatingX?: number | null;
+  floatingY?: number | null;
+}
+
+export async function setDesktopLyricsAccent(r: number, g: number, b: number) {
+  if (!isTauri()) return;
+  try {
+    await invoke('set_desktop_lyrics_accent', { r, g, b });
+  } catch {}
+}
+
+export async function setDesktopLyricsCover(width: number, height: number, bgra: number[]) {
+  if (!isTauri()) return;
+  try {
+    await invoke('set_desktop_lyrics_cover', { width, height, bgra });
+  } catch {}
+}
+
+export async function setExternalSmtcEnabled(enabled: boolean) {
+  if (!isTauri()) return;
+  try {
+    await invoke('set_external_smtc_enabled', { enabled });
+  } catch {}
+}
+
+export async function setDiscordRpcConfig(enabled: boolean, clientId?: string) {
+  if (!isTauri()) return;
+  try {
+    await invoke('set_discord_rpc_config', { enabled, clientId: clientId || null });
+  } catch {}
+}
+
+export async function updateDiscordRpcActivity(payload: {
+  title: string;
+  artist: string;
+  album: string;
+  isPlaying: boolean;
+  remainingSec: number;
+}) {
+  if (!isTauri()) return;
+  try {
+    await invoke('update_discord_rpc_activity', payload);
+  } catch {}
+}
+
+export async function syncDesktopLyricsConfig(config: DesktopLyricsConfig) {
+  if (!isTauri()) return;
+  try {
+    await invoke('set_desktop_lyrics_config', { config });
+  } catch {}
+}
+
+export async function syncDesktopLyricsTimeline(
+  fallbackTitle: string,
+  fallbackSub: string,
+  lines: SyncLyricLinePayload[]
+) {
+  if (!isTauri()) return;
+  try {
+    await invoke('set_desktop_lyrics_timeline', { fallbackTitle, fallbackSub, lines });
+  } catch {}
+}
+
+export async function syncDesktopLyricsClock(positionMs: number, isPlaying: boolean) {
+  if (!isTauri()) return;
+  try {
+    await invoke('sync_desktop_lyrics_clock', {
+      positionMs: Math.max(0, Math.floor(positionMs)),
+      isPlaying,
+    });
+  } catch {}
+}
+
+export async function syncDesktopLyricsLine(text: string, translation: string) {
+  if (!isTauri()) return;
+  try {
+    await invoke('update_desktop_lyrics_line', { text, translation });
+  } catch {}
+}
+
 export async function setCloseToTray(enabled: boolean) {
   if (!isTauri()) return;
   try {
@@ -231,6 +355,16 @@ export async function resetAppleMusicWindow(): Promise<string> {
 export async function appleMusicExec(command: Record<string, unknown>): Promise<void> {
   if (!isTauri()) return;
   await invoke('apple_music_exec', { command });
+}
+
+export async function openQqMusicLogin(): Promise<string> {
+  if (!isTauri()) return 'browser';
+  return invoke<string>('open_qq_music_login');
+}
+
+export async function closeQqMusicLogin(): Promise<void> {
+  if (!isTauri()) return;
+  await invoke('close_qq_music_login');
 }
 
 /* ==================== NetEase Cloud Music API ==================== */
@@ -391,6 +525,90 @@ export const lxApi = {
       '/api/lx/music-url',
       { method: 'POST', body: JSON.stringify(payload) }
     ),
+  search: (keywords: string, platform: 'tx' | 'kw' | 'kg' = 'tx', limit = 30) =>
+    sidecarFetch<{ songs: Track[] }>(
+      `/api/lx/search?keywords=${encodeURIComponent(keywords)}&platform=${platform}&limit=${limit}`
+    ),
+};
+
+/* ==================== QQ Music API ==================== */
+
+export const qqApi = {
+  getAccount: () =>
+    sidecarFetch<{ loggedIn: boolean; profile: QqProfile | null; playlists: PlaylistSummary[] }>(
+      '/api/qq/account'
+    ),
+  loginCookie: (cookie: string) =>
+    sidecarFetch<{ ok: boolean; loggedIn: boolean; profile: QqProfile | null; playlists: PlaylistSummary[] }>(
+      '/api/qq/login/cookie',
+      {
+        method: 'POST',
+        body: JSON.stringify({ cookie }),
+      }
+    ),
+  logout: () => sidecarFetch<{ ok: boolean }>('/api/qq/logout', { method: 'POST' }),
+  search: (keywords: string, limit = 30) =>
+    sidecarFetch<{ songs: Track[] }>(
+      `/api/qq/search?keywords=${encodeURIComponent(keywords)}&limit=${limit}`
+    ),
+  toplists: async (): Promise<PlaylistSummary[]> => {
+    const res = await sidecarFetch<{ playlists: PlaylistSummary[] }>('/api/qq/toplists');
+    return (res.playlists || []).map((p) => ({ ...p, source: 'qq' }));
+  },
+  playlistTracks: (id: string) =>
+    sidecarFetch<{ playlist: PlaylistSummary | null; songs: Track[] }>(
+      `/api/qq/playlist/tracks?id=${encodeURIComponent(id)}`
+    ),
+  songUrl: (mid: string, quality = '320k') =>
+    sidecarFetch<{ url: string | null; quality: string | null; bitrate: number; type: string }>(
+      `/api/qq/song/url?mid=${encodeURIComponent(mid)}&quality=${encodeURIComponent(quality)}`
+    ),
+  lyric: (mid: string) =>
+    sidecarFetch<LyricBundle>(`/api/qq/lyric?mid=${encodeURIComponent(mid)}`),
+};
+
+/* ==================== Extra Lyrics (LRCLIB / Kugou) & Last.fm ==================== */
+
+export const extraLyricsApi = {
+  lrclib: (params: { title: string; artist?: string; album?: string; duration?: number }) => {
+    const qs = new URLSearchParams({ title: params.title });
+    if (params.artist) qs.set('artist', params.artist);
+    if (params.album) qs.set('album', params.album);
+    if (params.duration) qs.set('duration', String(Math.round(params.duration)));
+    return sidecarFetch<{
+      lrc: string;
+      item?: { id: string; title: string; artist: string; album: string; synced: boolean; lrc: string } | null;
+      candidates: Array<{
+        id: string;
+        title: string;
+        artist: string;
+        album: string;
+        synced: boolean;
+        lrc: string;
+      }>;
+    }>(`/api/lyrics/lrclib?${qs.toString()}`);
+  },
+  kugou: (title: string, artist = '') =>
+    sidecarFetch<{
+      lrc: string;
+      item?: { id: string; title: string; artist: string; lrc: string } | null;
+    }>(`/api/lyrics/kugou?title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`),
+};
+
+export const lastFmApi = {
+  scrobble: (payload: {
+    apiKey: string;
+    apiSecret: string;
+    sessionKey: string;
+    artist: string;
+    track: string;
+    album?: string;
+    method?: 'track.scrobble' | 'track.updateNowPlaying';
+  }) =>
+    sidecarFetch<{ ok: boolean; error?: string }>('/api/lastfm/scrobble', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
 
 /* ==================== Apple Music Bridge & API ==================== */

@@ -1,9 +1,13 @@
 import React, { useState } from 'react';
 import {
+  ChevronDown12Regular,
+  ChevronRight12Regular,
   Cloud20Regular,
+  DataBarVertical20Regular,
   Dismiss12Regular,
   Folder20Regular,
   Home20Regular,
+  MusicNote120Regular,
   MusicNote220Regular,
   Navigation20Regular,
   PlugConnected20Regular,
@@ -30,10 +34,14 @@ export const Sidebar: React.FC = () => {
   const togglePinPlaylist = usePlayerStore((s) => s.togglePinPlaylist);
   const showToast = usePlayerStore((s) => s.showToast);
   const neteaseProfile = usePlayerStore((s) => s.neteaseProfile);
+  const qqProfile = usePlayerStore((s) => s.qqProfile);
   const appleStatus = usePlayerStore((s) => s.appleStatus);
   const activeLxSourceId = usePlayerStore((s) => s.activeLxSourceId);
   const lxSources = usePlayerStore((s) => s.lxSources);
   const localTracks = usePlayerStore((s) => s.localTracks);
+  const visibleSources = usePlayerStore((s) => s.visibleSources);
+  const sidebarOnlineCollapsed = usePlayerStore((s) => s.sidebarOnlineCollapsed);
+  const setSidebarOnlineCollapsed = usePlayerStore((s) => s.setSidebarOnlineCollapsed);
 
   const activeLxReady = lxSources.some((s) => s.id === activeLxSourceId && s.status === 'ready');
 
@@ -45,28 +53,41 @@ export const Sidebar: React.FC = () => {
       label: localTracks.length > 0 ? `本地音乐 (${localTracks.length})` : '本地音乐',
       icon: <Folder20Regular />,
     },
+    { id: 'stats', label: '听歌统计', icon: <DataBarVertical20Regular /> },
   ];
 
-  const onlineNav: NavEntry[] = [
+  const allOnlineNav: Array<NavEntry & { sourceKey: keyof typeof visibleSources }> = [
     {
+      sourceKey: 'netease',
       id: 'netease',
       label: neteaseProfile ? `网易云 · ${neteaseProfile.nickname}` : '网易云音乐',
       icon: <Cloud20Regular />,
       status: neteaseProfile ? 'online' : 'offline',
     },
     {
+      sourceKey: 'qq',
+      id: 'qq',
+      label: qqProfile ? `QQ · ${qqProfile.nickname}` : 'QQ 音乐',
+      icon: <MusicNote120Regular />,
+      status: qqProfile ? 'online' : 'offline',
+    },
+    {
+      sourceKey: 'apple',
       id: 'apple',
       label: 'Apple Music',
       icon: <MusicNote220Regular />,
       status: appleStatus?.authorized ? 'online' : 'offline',
     },
     {
+      sourceKey: 'lx',
       id: 'lx',
       label: 'LX 自定义音源',
       icon: <PlugConnected20Regular />,
       status: activeLxReady ? 'online' : 'offline',
     },
   ];
+
+  const onlineNav = allOnlineNav.filter((item) => visibleSources[item.sourceKey]);
 
   const renderItem = (item: NavEntry) => (
     <button
@@ -96,8 +117,21 @@ export const Sidebar: React.FC = () => {
 
           {mainNav.map(renderItem)}
 
-          {!collapsed && <div className="win-nav-section-label">在线音乐与音源</div>}
-          {onlineNav.map(renderItem)}
+          {onlineNav.length > 0 && (
+            <>
+              {!collapsed && (
+                <button
+                  className="win-nav-section-toggle"
+                  onClick={() => setSidebarOnlineCollapsed(!sidebarOnlineCollapsed)}
+                  title={sidebarOnlineCollapsed ? '展开在线音乐与音源' : '隐藏在线音乐与音源'}
+                >
+                  <span>在线音乐与音源</span>
+                  {sidebarOnlineCollapsed ? <ChevronRight12Regular /> : <ChevronDown12Regular />}
+                </button>
+              )}
+              {(!sidebarOnlineCollapsed || collapsed) && onlineNav.map(renderItem)}
+            </>
+          )}
         </div>
 
         {pinnedPlaylists.length > 0 && (

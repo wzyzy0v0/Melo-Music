@@ -1,14 +1,63 @@
-export type MusicSource = 'local' | 'netease' | 'apple' | 'lx';
+export type MusicSource = 'local' | 'netease' | 'qq' | 'apple' | 'lx';
 
 export type NavTab =
   | 'home'
   | 'local'
   | 'netease'
+  | 'qq'
   | 'apple'
   | 'lx'
   | 'search'
+  | 'stats'
   | 'detail'
   | 'settings';
+
+export type LyricProviderId = 'local' | 'netease' | 'qq' | 'lrclib' | 'kugou';
+
+export interface LastFmConfig {
+  enabled: boolean;
+  apiKey: string;
+  apiSecret: string;
+  sessionKey: string;
+}
+
+export interface ListeningStatEntry {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  coverUrl: string;
+  source: MusicSource;
+  playCount: number;
+  totalSec: number;
+  lastPlayedAt: number;
+}
+
+export interface ListeningStats {
+  totalPlays: number;
+  totalSec: number;
+  tracks: Record<string, ListeningStatEntry>;
+  artists: Record<string, { name: string; playCount: number; totalSec: number }>;
+  sources: Record<string, number>;
+}
+
+export interface ExternalMediaState {
+  active: boolean;
+  sourceApp: string;
+  title: string;
+  artist: string;
+  album: string;
+  isPlaying: boolean;
+  positionMs: number;
+  durationMs: number;
+}
+
+export interface VisibleSources {
+  netease: boolean;
+  qq: boolean;
+  apple: boolean;
+  lx: boolean;
+}
 
 export type DetailTarget =
   | { type: 'artist'; id?: string; name: string; source: MusicSource }
@@ -18,14 +67,14 @@ export type DetailTarget =
       id: string;
       name: string;
       coverUrl?: string;
-      source: 'netease' | 'apple' | 'local';
+      source: 'netease' | 'qq' | 'apple' | 'local';
     };
 
 export interface PinnedPlaylist {
   id: string;
   name: string;
   coverUrl?: string;
-  source: 'netease' | 'apple' | 'local';
+  source: 'netease' | 'qq' | 'apple' | 'local';
 }
 
 export interface PlaybackMetaBadge {
@@ -34,7 +83,7 @@ export interface PlaybackMetaBadge {
   badgeTier: 'master' | 'hires' | 'sq' | 'hq' | 'std';
   detailText: string;
   level?: string;
-  activeEngine: 'local' | 'netease' | 'lx' | 'apple';
+  activeEngine: 'local' | 'netease' | 'qq' | 'lx' | 'apple';
   lxSourceId?: string;
   lxPlatform?: string;
 }
@@ -45,9 +94,10 @@ export interface LyricCandidate {
   artist: string;
   album: string;
   sourceLabel: string;
-  type: 'local' | 'netease';
+  type: 'local' | 'netease' | 'qq' | 'lrclib' | 'kugou';
   rawId?: string;
   localPath?: string;
+  lrcText?: string;
 }
 
 export type PlayMode = 'sequence' | 'loop' | 'single' | 'shuffle';
@@ -93,6 +143,13 @@ export interface NeteaseProfile {
   vipType: number;
 }
 
+export interface QqProfile {
+  uin: string;
+  nickname: string;
+  avatarUrl: string;
+  isVip?: boolean;
+}
+
 export interface PlaylistSummary {
   id: string;
   name: string;
@@ -101,7 +158,7 @@ export interface PlaylistSummary {
   playCount?: number;
   trackCount?: number;
   creator?: string;
-  source: 'netease' | 'apple';
+  source: 'netease' | 'qq' | 'apple';
 }
 
 export interface LxSourceInfo {

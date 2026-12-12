@@ -4,6 +4,7 @@ import {
   ChevronRight16Regular,
   Cloud20Regular,
   Folder20Regular,
+  MusicNote120Regular,
   MusicNote220Regular,
   Play20Filled,
   PlugConnected20Regular,
@@ -24,6 +25,8 @@ export const HomeView: React.FC = () => {
   const setNeteaseDailySongs = usePlayerStore((s) => s.setNeteaseDailySongs);
   const neteaseRecommendPlaylists = usePlayerStore((s) => s.neteaseRecommendPlaylists);
   const setNeteaseRecommendPlaylists = usePlayerStore((s) => s.setNeteaseRecommendPlaylists);
+  const qqProfile = usePlayerStore((s) => s.qqProfile);
+  const visibleSources = usePlayerStore((s) => s.visibleSources);
   const appleStatus = usePlayerStore((s) => s.appleStatus);
   const lxSources = usePlayerStore((s) => s.lxSources);
   const activeLxSourceId = usePlayerStore((s) => s.activeLxSourceId);
@@ -142,7 +145,7 @@ export const HomeView: React.FC = () => {
           </div>
         </div>
 
-        {/* 2x2 Source Cards */}
+        {/* Source Cards (auto-adapt to visibleSources) */}
         <div className="home-source-grid">
           <div className="win-card win-card-interactive" onClick={() => setActiveTab('local')}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
@@ -154,39 +157,57 @@ export const HomeView: React.FC = () => {
             </div>
           </div>
 
-          <div className="win-card win-card-interactive" onClick={() => setActiveTab('netease')}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-              <Cloud20Regular style={{ color: '#ff6b6b' }} />
-              <span style={{ fontWeight: 600 }}>网易云音乐</span>
+          {visibleSources.netease && (
+            <div className="win-card win-card-interactive" onClick={() => setActiveTab('netease')}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                <Cloud20Regular style={{ color: '#ff6b6b' }} />
+                <span style={{ fontWeight: 600 }}>网易云音乐</span>
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--win-text-secondary)' }}>
+                {neteaseProfile ? neteaseProfile.nickname : '未登录'}
+              </div>
             </div>
-            <div style={{ fontSize: 12.5, color: 'var(--win-text-secondary)' }}>
-              {neteaseProfile ? neteaseProfile.nickname : '未登录'}
-            </div>
-          </div>
+          )}
 
-          <div className="win-card win-card-interactive" onClick={() => setActiveTab('apple')}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-              <MusicNote220Regular style={{ color: '#ff4d67' }} />
-              <span style={{ fontWeight: 600 }}>Apple Music</span>
+          {visibleSources.qq && (
+            <div className="win-card win-card-interactive" onClick={() => setActiveTab('qq')}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                <MusicNote120Regular style={{ color: '#10b981' }} />
+                <span style={{ fontWeight: 600 }}>QQ 音乐</span>
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--win-text-secondary)' }}>
+                {qqProfile ? qqProfile.nickname : '未登录'}
+              </div>
             </div>
-            <div style={{ fontSize: 12.5, color: 'var(--win-text-secondary)' }}>
-              {appleStatus?.authorized
-                ? '已登录'
-                : appleStatus?.bridgeConnected
-                ? '已连接'
-                : '未登录'}
-            </div>
-          </div>
+          )}
 
-          <div className="win-card win-card-interactive" onClick={() => setActiveTab('lx')}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-              <PlugConnected20Regular style={{ color: '#34d399' }} />
-              <span style={{ fontWeight: 600 }}>LX 音源</span>
+          {visibleSources.apple && (
+            <div className="win-card win-card-interactive" onClick={() => setActiveTab('apple')}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                <MusicNote220Regular style={{ color: '#ff4d67' }} />
+                <span style={{ fontWeight: 600 }}>Apple Music</span>
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--win-text-secondary)' }}>
+                {appleStatus?.authorized
+                  ? '已登录'
+                  : appleStatus?.bridgeConnected
+                  ? '已连接'
+                  : '未登录'}
+              </div>
             </div>
-            <div style={{ fontSize: 12.5, color: 'var(--win-text-secondary)' }}>
-              {activeLx ? activeLx.name : '未导入'}
+          )}
+
+          {visibleSources.lx && (
+            <div className="win-card win-card-interactive" onClick={() => setActiveTab('lx')}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                <PlugConnected20Regular style={{ color: '#34d399' }} />
+                <span style={{ fontWeight: 600 }}>LX 音源</span>
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--win-text-secondary)' }}>
+                {activeLx ? activeLx.name : '未导入'}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
 

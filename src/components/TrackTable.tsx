@@ -206,8 +206,16 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                   ? track.format || '本地'
                   : track.source === 'netease'
                   ? '网易云'
+                  : track.source === 'qq'
+                  ? 'QQ 音乐'
                   : track.source === 'apple'
                   ? 'Apple'
+                  : track.lxPlatform === 'kw'
+                  ? '酷我 · LX'
+                  : track.lxPlatform === 'kg'
+                  ? '酷狗 · LX'
+                  : track.lxPlatform === 'tx'
+                  ? 'QQ · LX'
                   : 'LX'}
               </span>
             </div>

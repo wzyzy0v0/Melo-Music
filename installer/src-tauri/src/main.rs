@@ -8,7 +8,7 @@ use std::process::Command;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
-const APP_VERSION: &str = "0.2.0";
+const APP_VERSION: &str = "0.3.0-beta.1";
 const PAYLOAD_ZIP: &[u8] = include_bytes!("../payload.zip");
 const LOGO_ALPHA_64: &[u8] = include_bytes!("../icons/logo-alpha-64.bin");
 const LOGO_ALPHA_128: &[u8] = include_bytes!("../icons/logo-alpha-128.bin");
@@ -212,6 +212,9 @@ fn stop_running_melo() {
 }
 
 fn default_install_dir() -> String {
+    if Path::new(r"D:\").exists() {
+        return r"D:\Program Files\Melo".to_string();
+    }
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         return PathBuf::from(local).join("Melo").to_string_lossy().to_string();
     }

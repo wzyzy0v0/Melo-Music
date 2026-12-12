@@ -80,7 +80,7 @@ fn find_folder_cover(audio_path: &Path) -> Option<String> {
 }
 
 fn find_sibling_lyric(audio_path: &Path) -> Option<PathBuf> {
-    for ext in ["ttml", "yrc", "lrc"] {
+    for ext in ["ttml", "yrc", "eslrc", "lrc"] {
         let candidate = audio_path.with_extension(ext);
         if candidate.exists() {
             return Some(candidate);
