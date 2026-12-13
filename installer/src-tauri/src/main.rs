@@ -361,25 +361,26 @@ fn ensure_webview2_runtime() -> bool {
 fn default_install_dir() -> String {
     #[cfg(target_os = "windows")]
     {
-        use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-        if let Some(existing) = read_reg_sz(
-            HKEY_CURRENT_USER,
-            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Melo",
-            "InstallLocation",
-        ) {
-            if !existing.is_empty() {
-                return existing;
+        use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+        for root in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+            if let Some(existing) = read_reg_sz(
+                root,
+                r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Melo",
+                "InstallLocation",
+            ) {
+                if !existing.is_empty() {
+                    return existing;
+                }
             }
         }
     }
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        return PathBuf::from(local)
-            .join("Programs")
+    if let Ok(pf) = std::env::var("ProgramFiles") {
+        return PathBuf::from(pf)
             .join("Melo")
             .to_string_lossy()
             .to_string();
     }
-    r"C:\Users\Public\Melo".to_string()
+    r"C:\Program Files\Melo".to_string()
 }
 
 fn is_uninstall_mode() -> bool {
@@ -545,7 +546,7 @@ async fn run_install(app: AppHandle, options: InstallOptions) -> Result<String, 
         }
         if options.start_menu_shortcut {
             ps_lines.push(format!(
-                "$sm = [Environment]::GetFolderPath('Programs'); \
+                "$sm = [Environment]::GetFolderPath('CommonPrograms'); \
                  $s2 = $ws.CreateShortcut((Join-Path $sm 'Melo.lnk')); \
                  $s2.TargetPath = '{exe_str}'; \
                  $s2.WorkingDirectory = '{dir_str}'; \
@@ -556,7 +557,7 @@ async fn run_install(app: AppHandle, options: InstallOptions) -> Result<String, 
         }
         let est_kb = (total_bytes / 1024).max(4096);
         ps_lines.push(format!(
-            "$reg = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo'; \
+            "$reg = 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo'; \
              New-Item -Path $reg -Force | Out-Null; \
              Set-ItemProperty -Path $reg -Name 'DisplayName' -Value 'Melo'; \
              Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value '{APP_VERSION}'; \
@@ -566,7 +567,8 @@ async fn run_install(app: AppHandle, options: InstallOptions) -> Result<String, 
              Set-ItemProperty -Path $reg -Name 'UninstallString' -Value '\"{uninst_str}\" --uninstall'; \
              Set-ItemProperty -Path $reg -Name 'NoModify' -Type DWord -Value 1; \
              Set-ItemProperty -Path $reg -Name 'NoRepair' -Type DWord -Value 1; \
-             Set-ItemProperty -Path $reg -Name 'EstimatedSize' -Type DWord -Value {est_kb}"
+             Set-ItemProperty -Path $reg -Name 'EstimatedSize' -Type DWord -Value {est_kb}; \
+             Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo' -Recurse -Force -ErrorAction SilentlyContinue"
         ));
 
         run_hidden_powershell(&ps_lines.join("; "))?;
@@ -602,6 +604,8 @@ async fn run_uninstall(app: AppHandle, options: UninstallOptions) -> Result<(), 
         emit_progress(&handle, 45, "正在移除快捷方式与卸载注册项…");
         let cleanup_script = "Remove-Item -Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Melo.lnk') -Force -ErrorAction SilentlyContinue; \
              Remove-Item -Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'Melo.lnk') -Force -ErrorAction SilentlyContinue; \
+             Remove-Item -Path (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Melo.lnk') -Force -ErrorAction SilentlyContinue; \
+             Remove-Item -Path 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo' -Recurse -Force -ErrorAction SilentlyContinue; \
              Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo' -Recurse -Force -ErrorAction SilentlyContinue";
         let _ = run_hidden_powershell(cleanup_script);
 

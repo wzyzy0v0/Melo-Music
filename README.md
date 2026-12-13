@@ -16,7 +16,7 @@
 去 [Releases](https://github.com/wzyzy0v0/Melo-Music/releases/latest) 下载 `Melo-Setup-x.x.x-x64.exe` 直接运行即可。
 
 - 安装包自带运行所需的 Node.js 环境，装完就能直接听，不需要自己再配环境。
-- 默认装在 `%LOCALAPPDATA%\Programs\Melo`（不用管理员权限），安装时也可以手动改到 D 盘或其他目录；覆盖升级会自动沿用上次的路径。
+- 支持自定义安装目录，覆盖升级会自动沿用上次的安装位置。
 - 个人开源项目没买代码签名证书，如果 Windows SmartScreen 弹出拦截提示，点「更多信息 → 仍要运行」即可，也可以对照 Release 页面提供的 SHA256 核验文件。
 - 旧版 Windows 10 如果缺少 WebView2，安装器启动时会自动提示并帮你下载安装。
 
