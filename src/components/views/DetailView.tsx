@@ -1,6 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Tab, TabList } from '@fluentui/react-components';
-import { ArrowLeft20Regular, Pin20Filled, Pin20Regular, Play20Filled } from '@fluentui/react-icons';
+import {
+  ArrowLeft20Regular,
+  ArrowRepeatAll20Regular,
+  ArrowShuffle20Regular,
+  ArrowSortDownLines20Regular,
+  MusicNote224Regular,
+  Pin20Filled,
+  Pin20Regular,
+} from '@fluentui/react-icons';
 import { neteaseApi, qqApi } from '../../services/api';
 import { audioEngine } from '../../services/audioEngine';
 import { usePlayerStore } from '../../store/playerStore';
@@ -15,6 +23,7 @@ export const DetailView: React.FC = () => {
   const localPlaylists = usePlayerStore((s) => s.localPlaylists);
   const pinnedPlaylists = usePlayerStore((s) => s.pinnedPlaylists);
   const togglePinPlaylist = usePlayerStore((s) => s.togglePinPlaylist);
+  const setPlayMode = usePlayerStore((s) => s.setPlayMode);
   const showToast = usePlayerStore((s) => s.showToast);
 
   const [loading, setLoading] = useState(false);
@@ -162,6 +171,41 @@ export const DetailView: React.FC = () => {
       (p) => p.id === detailTarget.id && p.source === detailTarget.source
     );
 
+  const totalDurationText = (() => {
+    const totalSec = Math.floor(songs.reduce((acc, s) => acc + (s.durationMs || 0), 0) / 1000);
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const sec = totalSec % 60;
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${pad(h)}:${pad(m)}:${pad(sec)}`;
+  })();
+
+  const thirdStatValue = (() => {
+    const yearMatch = subtitle.match(/(\d{4})\s*年/);
+    if (yearMatch) return yearMatch[1];
+    if (detailTarget.source === 'netease') return '网易云';
+    if (detailTarget.source === 'qq') return 'QQ 音乐';
+    if (detailTarget.source === 'apple') return 'Apple';
+    return '本地';
+  })();
+  const thirdStatLabel = subtitle.includes('年发行') ? '年份' : '来源';
+
+  const pillBtnStyle: React.CSSProperties = {
+    height: 36,
+    padding: '0 14px',
+    borderRadius: 999,
+    border: '1px solid var(--win-stroke-strong)',
+    background: 'var(--win-nav-hover)',
+    color: 'var(--win-text-primary)',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    fontSize: 13,
+    fontWeight: 500,
+    cursor: 'pointer',
+  };
+
   return (
     <div>
       <div style={{ marginBottom: 14 }}>
@@ -170,86 +214,141 @@ export const DetailView: React.FC = () => {
         </Button>
       </div>
 
-      {/* Hero Header */}
-      <div
-        className="win-card"
-        style={{
-          display: 'flex',
-          gap: 22,
-          marginBottom: 20,
-          alignItems: 'center',
-          padding: '20px 22px',
-        }}
-      >
+      {/* Theme-Adaptive Atmospheric Hero Header */}
+      <div className="win-detail-hero">
         {coverUrl && (
-          <img
-            src={coverUrl}
-            alt={title}
-            style={{
-              width: 128,
-              height: 128,
-              borderRadius: isArtist ? '50%' : 12,
-              objectFit: 'cover',
-              flexShrink: 0,
-              boxShadow: '0 8px 24px rgba(0,0,0,0.22)',
-            }}
+          <div
+            className="win-detail-hero-bg"
+            style={{ backgroundImage: `url("${coverUrl}")` }}
           />
         )}
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 12, color: 'var(--win-accent)', fontWeight: 600, marginBottom: 4 }}>
-            {detailTarget.type === 'artist'
-              ? '歌手'
-              : detailTarget.type === 'album'
-              ? '专辑'
-              : '歌单'}
+
+        <div
+          style={{
+            position: 'relative',
+            zIndex: 1,
+            display: 'flex',
+            gap: 26,
+            alignItems: 'center',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div
+            style={{
+              width: 164,
+              height: 164,
+              borderRadius: isArtist ? '50%' : 12,
+              overflow: 'hidden',
+              flexShrink: 0,
+              background: 'var(--win-nav-active)',
+              boxShadow: '0 10px 28px rgba(0,0,0,0.18)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            {coverUrl ? (
+              <img
+                src={coverUrl}
+                alt={title}
+                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+              />
+            ) : (
+              <MusicNote224Regular style={{ fontSize: 48, opacity: 0.5 }} />
+            )}
           </div>
-          <h1 style={{ margin: '0 0 6px', fontSize: 24, fontWeight: 700 }}>{title}</h1>
-          {subtitle && (
-            <div style={{ fontSize: 13, color: 'var(--win-text-secondary)', marginBottom: 8 }}>
-              {subtitle}
-            </div>
-          )}
-          {desc && (
-            <div
+
+          <div style={{ flex: 1, minWidth: 240 }}>
+            <h1
               style={{
-                fontSize: 12.5,
-                color: 'var(--win-text-secondary)',
-                display: '-webkit-box',
-                WebkitLineClamp: 2,
-                WebkitBoxOrient: 'vertical',
-                overflow: 'hidden',
-                marginBottom: 12,
+                margin: '0 0 6px',
+                fontSize: 28,
+                fontWeight: 700,
+                lineHeight: 1.24,
               }}
             >
-              {desc}
+              {title}
+            </h1>
+            {subtitle && (
+              <div className="win-detail-hero-sub" style={{ fontSize: 13.5, marginBottom: 16 }}>
+                {subtitle.split('·')[0].trim()}
+              </div>
+            )}
+
+            {/* 3-Column Metrics Row (Count | Duration | Year/Source) */}
+            <div style={{ display: 'flex', gap: 28, marginBottom: 18, alignItems: 'flex-end' }}>
+              <div>
+                <div style={{ fontSize: 17, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                  {songs.length}
+                </div>
+                <div className="win-detail-hero-label">歌曲</div>
+              </div>
+              <div>
+                <div style={{ fontSize: 17, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                  {totalDurationText}
+                </div>
+                <div className="win-detail-hero-label">时长</div>
+              </div>
+              <div>
+                <div style={{ fontSize: 17, fontWeight: 700 }}>{thirdStatValue}</div>
+                <div className="win-detail-hero-label">{thirdStatLabel}</div>
+              </div>
             </div>
-          )}
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <Button
-              appearance="primary"
-              icon={<Play20Filled />}
-              disabled={songs.length === 0}
-              onClick={() => audioEngine.playTrack(songs[0], songs)}
-            >
-              播放全部
-            </Button>
-            {isPlaylist && (
-              <Button
-                appearance={isPinned ? 'subtle' : 'secondary'}
-                icon={isPinned ? <Pin20Filled /> : <Pin20Regular />}
+
+            {/* Capsule Action Pills */}
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button
+                style={pillBtnStyle}
+                disabled={songs.length === 0}
                 onClick={() => {
-                  const pinned = togglePinPlaylist({
-                    id: detailTarget.id,
-                    name: title || detailTarget.name,
-                    coverUrl: coverUrl || detailTarget.coverUrl,
-                    source: detailTarget.source,
-                  });
-                  showToast(pinned ? '已固定到侧栏' : '已取消侧栏固定');
+                  setPlayMode('loop');
+                  audioEngine.playTrack(songs[0], songs);
                 }}
               >
-                {isPinned ? '已固定到侧栏' : '固定到侧栏'}
-              </Button>
-            )}
+                <ArrowRepeatAll20Regular />
+                <span>列表循环</span>
+              </button>
+              <button
+                style={{ ...pillBtnStyle, width: 38, padding: 0 }}
+                disabled={songs.length === 0}
+                title="顺序播放"
+                onClick={() => {
+                  setPlayMode('sequence');
+                  audioEngine.playTrack(songs[0], songs);
+                }}
+              >
+                <ArrowSortDownLines20Regular />
+              </button>
+              <button
+                style={{ ...pillBtnStyle, width: 38, padding: 0 }}
+                disabled={songs.length === 0}
+                title="智能随机播放"
+                onClick={() => {
+                  setPlayMode('shuffle');
+                  const rand = Math.floor(Math.random() * songs.length);
+                  audioEngine.playTrack(songs[rand], songs);
+                }}
+              >
+                <ArrowShuffle20Regular />
+              </button>
+              {isPlaylist && (
+                <button
+                  style={pillBtnStyle}
+                  onClick={() => {
+                    const pinned = togglePinPlaylist({
+                      id: detailTarget.id,
+                      name: title || detailTarget.name,
+                      coverUrl: coverUrl || detailTarget.coverUrl,
+                      source: detailTarget.source,
+                    });
+                    showToast(pinned ? '已固定到侧栏' : '已取消侧栏固定');
+                  }}
+                >
+                  {isPinned ? <Pin20Filled /> : <Pin20Regular />}
+                  <span>{isPinned ? '已固定' : '固定到侧栏'}</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

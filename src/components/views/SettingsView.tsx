@@ -1,15 +1,33 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Dropdown, Input, Option, Switch } from '@fluentui/react-components';
+import { Button, Checkbox, Dropdown, Input, Option, Switch } from '@fluentui/react-components';
 import {
   ArrowClockwise16Regular,
+  ChevronDown16Regular,
+  ChevronUp16Regular,
+  Cloud20Regular,
+  Color20Regular,
   Delete16Regular,
+  Desktop20Regular,
+  Folder20Regular,
   FolderOpen16Regular,
+  Heart20Regular,
+  Info20Regular,
+  Key20Regular,
+  Keyboard20Regular,
+  MusicNote220Regular,
   Open16Regular,
+  PlugConnected20Regular,
   ShieldCheckmark20Regular,
+  SlideText20Regular,
+  Sparkle20Regular,
+  Speaker220Regular,
+  TextQuote20Regular,
+  Window20Regular,
 } from '@fluentui/react-icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   appleApi,
+  automixAiApi,
   clearCoverCache,
   getCacheInfo,
   getSmtcStatus,
@@ -19,6 +37,7 @@ import {
   setCloseToTray as syncCloseToTray,
   setWindowBackdrop,
   syncSmtcMetadata,
+  type AutomixAiStatus,
 } from '../../services/api';
 import { usePlayerStore } from '../../store/playerStore';
 import { audioEngine } from '../../services/audioEngine';
@@ -26,7 +45,33 @@ import type { BackdropMode } from '../../types/music';
 import { MeloLogo } from '../MeloLogo';
 import { DesktopLyricsView } from './DesktopLyricsView';
 
-const APP_VERSION = '0.3.1';
+const APP_VERSION = '1.0.0';
+
+const OPEN_SOURCE_CREDITS: Array<{ name: string; url: string }> = [
+  { name: 'Tauri 2', url: 'https://github.com/tauri-apps/tauri' },
+  { name: 'Fluent UI', url: 'https://github.com/microsoft/fluentui' },
+  { name: 'React', url: 'https://github.com/facebook/react' },
+  { name: 'Vite', url: 'https://github.com/vitejs/vite' },
+  { name: 'Zustand', url: 'https://github.com/pmndrs/zustand' },
+  { name: 'window-vibrancy', url: 'https://github.com/tauri-apps/window-vibrancy' },
+  { name: 'SaltUI', url: 'https://github.com/Moriafly/SaltUI' },
+  { name: 'AMLL Lyric', url: 'https://github.com/amll-dev/applemusic-like-lyrics' },
+  { name: 'NeteaseCloudMusicApiEnhanced', url: 'https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced' },
+  { name: 'LX Music', url: 'https://github.com/lyswhut/lx-music-desktop' },
+  { name: 'LRCLIB', url: 'https://github.com/tranxuanthang/lrclib' },
+  { name: 'BetterLyrics', url: 'https://github.com/jayfunc/BetterLyrics' },
+  { name: 'Folia', url: 'https://github.com/chthollyphile/folia-major' },
+  { name: 'YumaPlayer', url: 'https://github.com/MuwMx/YumaPlayer' },
+  { name: 'Mixxx', url: 'https://github.com/mixxxdj/mixxx' },
+  { name: 'Demucs', url: 'https://github.com/facebookresearch/demucs' },
+  { name: 'beat_this', url: 'https://github.com/CPJKU/beat_this' },
+  { name: 'uv', url: 'https://github.com/astral-sh/uv' },
+  { name: 'windows-rs', url: 'https://github.com/microsoft/windows-rs' },
+  { name: 'lofty-rs', url: 'https://github.com/Serial-ATA/lofty-rs' },
+  { name: 'Tokio', url: 'https://github.com/tokio-rs/tokio' },
+  { name: 'Reqwest', url: 'https://github.com/seanmonstar/reqwest' },
+  { name: 'Express', url: 'https://github.com/expressjs/express' },
+];
 
 function compareSemver(a: string, b: string): number {
   const [coreA, preA = ''] = a.replace(/^v/i, '').split('-');
@@ -42,6 +87,98 @@ function compareSemver(a: string, b: string): number {
   return preA.localeCompare(preB, undefined, { numeric: true });
 }
 
+interface SettingsCardProps {
+  icon?: React.ReactNode;
+  title: React.ReactNode;
+  description?: React.ReactNode;
+  control?: React.ReactNode;
+}
+
+const SettingsCard: React.FC<SettingsCardProps> = ({ icon, title, description, control }) => (
+  <div className="win-settings-card">
+    <div className="win-settings-card-main">
+      {icon && <span className="win-settings-icon">{icon}</span>}
+      <div className="win-settings-text">
+        <div className="win-settings-title">{title}</div>
+        {description && <div className="win-settings-desc">{description}</div>}
+      </div>
+    </div>
+    {control && <div className="win-settings-control">{control}</div>}
+  </div>
+);
+
+interface SettingsExpanderProps {
+  icon?: React.ReactNode;
+  title: React.ReactNode;
+  description?: React.ReactNode;
+  headerControl?: React.ReactNode;
+  defaultOpen?: boolean;
+  open?: boolean;
+  onToggle?: (next: boolean) => void;
+  children: React.ReactNode;
+}
+
+const SettingsExpander: React.FC<SettingsExpanderProps> = ({
+  icon,
+  title,
+  description,
+  headerControl,
+  defaultOpen = false,
+  open,
+  onToggle,
+  children,
+}) => {
+  const [internalOpen, setInternalOpen] = useState(defaultOpen);
+  const isOpen = open !== undefined ? open : internalOpen;
+  const toggle = () => {
+    const next = !isOpen;
+    if (onToggle) onToggle(next);
+    else setInternalOpen(next);
+  };
+
+  return (
+    <div className="win-settings-expander">
+      <div className="win-settings-expander-header" onClick={toggle}>
+        <div className="win-settings-card-main">
+          {icon && <span className="win-settings-icon">{icon}</span>}
+          <div className="win-settings-text">
+            <div className="win-settings-title">{title}</div>
+            {description && <div className="win-settings-desc">{description}</div>}
+          </div>
+        </div>
+        <div className="win-settings-control" onClick={(e) => e.stopPropagation()}>
+          {headerControl}
+          <button
+            type="button"
+            className="win-settings-chevron"
+            aria-label={isOpen ? '收起' : '展开'}
+            onClick={toggle}
+          >
+            {isOpen ? <ChevronUp16Regular /> : <ChevronDown16Regular />}
+          </button>
+        </div>
+      </div>
+      {isOpen && <div className="win-settings-expander-body">{children}</div>}
+    </div>
+  );
+};
+
+interface SettingsSubRowProps {
+  title: React.ReactNode;
+  description?: React.ReactNode;
+  control?: React.ReactNode;
+}
+
+const SettingsSubRow: React.FC<SettingsSubRowProps> = ({ title, description, control }) => (
+  <div className="win-settings-subrow">
+    <div className="win-settings-text">
+      <div className="win-settings-title">{title}</div>
+      {description && <div className="win-settings-desc">{description}</div>}
+    </div>
+    {control && <div className="win-settings-control">{control}</div>}
+  </div>
+);
+
 export const SettingsView: React.FC = () => {
   const darkMode = usePlayerStore((s) => s.darkMode);
   const setDarkMode = usePlayerStore((s) => s.setDarkMode);
@@ -55,10 +192,25 @@ export const SettingsView: React.FC = () => {
   const setLxQuality = usePlayerStore((s) => s.setLxQuality);
   const autoLxFallback = usePlayerStore((s) => s.autoLxFallback);
   const setAutoLxFallback = usePlayerStore((s) => s.setAutoLxFallback);
-  const smartCrossfade = usePlayerStore((s) => s.smartCrossfade);
-  const setSmartCrossfade = usePlayerStore((s) => s.setSmartCrossfade);
+  const transitionMode = usePlayerStore((s) => s.transitionMode);
+  const setTransitionMode = usePlayerStore((s) => s.setTransitionMode);
+  const flowMixProfile = usePlayerStore((s) => s.flowMixProfile);
+  const setFlowMixProfile = usePlayerStore((s) => s.setFlowMixProfile);
+  const lastMixStatus = usePlayerStore((s) => s.lastMixStatus);
   const crossfadeSeconds = usePlayerStore((s) => s.crossfadeSeconds);
   const setCrossfadeSeconds = usePlayerStore((s) => s.setCrossfadeSeconds);
+  const automixExpressive = usePlayerStore((s) => s.automixExpressive);
+  const setAutomixExpressive = usePlayerStore((s) => s.setAutomixExpressive);
+  const automixVisualRing = usePlayerStore((s) => s.automixVisualRing);
+  const setAutomixVisualRing = usePlayerStore((s) => s.setAutomixVisualRing);
+  const automixVisualBorder = usePlayerStore((s) => s.automixVisualBorder);
+  const setAutomixVisualBorder = usePlayerStore((s) => s.setAutomixVisualBorder);
+  const autoBestLyrics = usePlayerStore((s) => s.autoBestLyrics);
+  const setAutoBestLyrics = usePlayerStore((s) => s.setAutoBestLyrics);
+  const keepNativeWordLyrics = usePlayerStore((s) => s.keepNativeWordLyrics);
+  const setKeepNativeWordLyrics = usePlayerStore((s) => s.setKeepNativeWordLyrics);
+  const likeTargetMode = usePlayerStore((s) => s.likeTargetMode);
+  const setLikeTargetMode = usePlayerStore((s) => s.setLikeTargetMode);
   const closeToTray = usePlayerStore((s) => s.closeToTray);
   const setCloseToTray = usePlayerStore((s) => s.setCloseToTray);
   const desktopLyrics = usePlayerStore((s) => s.desktopLyrics);
@@ -86,7 +238,8 @@ export const SettingsView: React.FC = () => {
   const setGithubRepo = usePlayerStore((s) => s.setGithubRepo);
   const showToast = usePlayerStore((s) => s.showToast);
 
-  const [settingsTab, setSettingsTab] = useState<'general' | 'lyrics'>('general');
+  const [settingsTab, setSettingsTab] = useState<'general' | 'lyrics' | 'about'>('general');
+  const [transitionOpen, setTransitionOpen] = useState(transitionMode !== 'off');
   const [devToken, setDevToken] = useState('');
   const [userToken, setUserToken] = useState('');
   const [storefront, setStorefront] = useState('cn');
@@ -96,6 +249,8 @@ export const SettingsView: React.FC = () => {
     downloadDir: 'Music\\MeloMusic',
   });
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [checkingAi, setCheckingAi] = useState(false);
+  const [aiStatus, setAiStatus] = useState<AutomixAiStatus | null>(null);
   const [updateResult, setUpdateResult] = useState<{
     status: 'latest' | 'available' | 'error';
     text: string;
@@ -106,9 +261,31 @@ export const SettingsView: React.FC = () => {
     getCacheInfo().then(setCacheInfo).catch(() => {});
   };
 
+  const refreshAiStatus = async (manual = false) => {
+    if (manual) setCheckingAi(true);
+    try {
+      const res = await automixAiApi.status();
+      setAiStatus(res);
+      if (manual) {
+        if (res.ready) {
+          showToast('AI 混音组件已就绪，可以直接使用 Ultra 模式');
+        } else if (res.installing) {
+          showToast('AI 混音组件正在后台下载配置中…');
+        } else {
+          showToast('尚未安装 AI 混音组件，可点击「一键下载组件」自动配置');
+        }
+      }
+    } catch {
+      if (manual) showToast('检测失败，请确认后台服务已启动');
+    } finally {
+      if (manual) setCheckingAi(false);
+    }
+  };
+
   useEffect(() => {
     getSmtcStatus().then(setSmtcStatus).catch(() => {});
     refreshCache();
+    refreshAiStatus();
     appleApi
       .getConfig()
       .then((cfg) => {
@@ -118,6 +295,34 @@ export const SettingsView: React.FC = () => {
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!aiStatus?.installing) return;
+    const id = window.setInterval(() => {
+      refreshAiStatus();
+    }, 2000);
+    return () => window.clearInterval(id);
+  }, [aiStatus?.installing]);
+
+  const handleSetupAi = async () => {
+    try {
+      await automixAiApi.setup();
+      refreshAiStatus();
+      showToast('已开始在后台自动下载配置 AI 混音组件');
+    } catch (err: any) {
+      showToast(err?.message || '启动下载失败');
+    }
+  };
+
+  const handleClearStemCache = async () => {
+    try {
+      await automixAiApi.clearCache();
+      refreshAiStatus();
+      showToast('已清理 AI 分轨缓存');
+    } catch {
+      showToast('清理失败');
+    }
+  };
 
   const handleBackdropChange = (mode: BackdropMode) => {
     setBackdrop(mode);
@@ -208,551 +413,897 @@ export const SettingsView: React.FC = () => {
     }
   };
 
+  const backdropLabel =
+    backdrop === 'mica'
+      ? 'Mica'
+      : backdrop === 'mica-alt'
+      ? 'Mica Alt'
+      : backdrop === 'acrylic'
+      ? 'Acrylic'
+      : '纯色';
+
+  const neteaseQualityLabel =
+    neteaseQuality === 'standard'
+      ? '标准 (128k)'
+      : neteaseQuality === 'exhigh'
+      ? '极高 (HQ 320k)'
+      : neteaseQuality === 'lossless'
+      ? '无损 (SQ FLAC)'
+      : neteaseQuality === 'hires'
+      ? 'Hi-Res'
+      : '超清母带';
+
+  const lxQualityLabel =
+    lxQuality === '128k'
+      ? '128k'
+      : lxQuality === '320k'
+      ? '320k (HQ)'
+      : lxQuality === 'flac'
+      ? 'FLAC (SQ)'
+      : 'FLAC 24-bit (Hi-Res)';
+
+  const likeTargetLabel =
+    likeTargetMode === 'auto'
+      ? '跟随歌曲原平台'
+      : likeTargetMode === 'netease'
+      ? '优先同步网易云 + 本地'
+      : likeTargetMode === 'local'
+      ? '仅收藏到本地喜欢'
+      : '每次弹窗选择歌单';
+
   return (
-    <div style={{ maxWidth: 880 }}>
-      <div
-        className="win-page-header"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-          flexWrap: 'wrap',
-        }}
-      >
+    <div className="win-settings-shell">
+      <div className="win-settings-topbar">
         <h1 className="win-page-title" style={{ margin: 0 }}>
           设置
         </h1>
-        <div
-          style={{
-            display: 'inline-flex',
-            gap: 4,
-            padding: 3,
-            borderRadius: 8,
-            background: 'var(--win-surface)',
-            border: '1px solid var(--win-stroke)',
-          }}
-        >
+        <div className="win-pivot-bar" role="tablist">
           <button
+            type="button"
+            role="tab"
+            aria-selected={settingsTab === 'general'}
+            className={`win-pivot-btn ${settingsTab === 'general' ? 'active' : ''}`}
             onClick={() => setSettingsTab('general')}
-            style={{
-              padding: '6px 14px',
-              borderRadius: 6,
-              border: 'none',
-              cursor: 'pointer',
-              fontSize: 13,
-              fontWeight: settingsTab === 'general' ? 600 : 500,
-              background: settingsTab === 'general' ? 'var(--win-accent)' : 'transparent',
-              color: settingsTab === 'general' ? '#fff' : 'var(--win-text-primary)',
-            }}
           >
             常规
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={settingsTab === 'lyrics'}
+            className={`win-pivot-btn ${settingsTab === 'lyrics' ? 'active' : ''}`}
             onClick={() => setSettingsTab('lyrics')}
-            style={{
-              padding: '6px 14px',
-              borderRadius: 6,
-              border: 'none',
-              cursor: 'pointer',
-              fontSize: 13,
-              fontWeight: settingsTab === 'lyrics' ? 600 : 500,
-              background: settingsTab === 'lyrics' ? 'var(--win-accent)' : 'transparent',
-              color: settingsTab === 'lyrics' ? '#fff' : 'var(--win-text-primary)',
-            }}
           >
             桌面歌词
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={settingsTab === 'about'}
+            className={`win-pivot-btn ${settingsTab === 'about' ? 'active' : ''}`}
+            onClick={() => setSettingsTab('about')}
+          >
+            关于
           </button>
         </div>
       </div>
 
       {settingsTab === 'lyrics' ? (
         <DesktopLyricsView embedded />
-      ) : (
-        <>
+      ) : settingsTab === 'about' ? (
+        <div>
+          <section className="win-settings-section">
+            <h2 className="win-settings-section-title">应用信息与更新</h2>
+            <div className="win-settings-stack">
+              <div className="win-settings-card" style={{ padding: '16px 18px' }}>
+                <div className="win-settings-card-main">
+                  <MeloLogo size={44} />
+                  <div className="win-settings-text">
+                    <div style={{ fontSize: 17, fontWeight: 600 }}>Melo</div>
+                    <div className="win-settings-desc">
+                      版本 v{APP_VERSION} · GNU AGPL-3.0 · 开源免费软件（禁止闭源商用）
+                    </div>
+                  </div>
+                </div>
+                <div className="win-settings-control">
+                  <Button
+                    appearance="primary"
+                    size="small"
+                    icon={<ArrowClockwise16Regular />}
+                    disabled={checkingUpdate}
+                    onClick={handleCheckUpdate}
+                  >
+                    {checkingUpdate ? '检查中…' : '检查更新'}
+                  </Button>
+                  <Button
+                    appearance="secondary"
+                    size="small"
+                    icon={<ShieldCheckmark20Regular />}
+                    onClick={() => setTermsModalOpen(true)}
+                  >
+                    免责声明与条款
+                  </Button>
+                </div>
+              </div>
 
-      {/* Appearance */}
-      <section className="win-card" style={{ marginBottom: 14 }}>
-        <h3 style={{ margin: '0 0 14px', fontSize: 15 }}>外观</h3>
-        <div className="win-setting-row">
-          <span>深色模式</span>
-          <Switch checked={darkMode} onChange={(_, d) => handleThemeToggle(d.checked)} />
-        </div>
-        <div className="win-setting-row">
-          <span>窗口材质</span>
-          <Dropdown
-            value={backdrop}
-            selectedOptions={[backdrop]}
-            onOptionSelect={(_, d) => handleBackdropChange((d.optionValue || 'mica') as BackdropMode)}
-            style={{ minWidth: 160 }}
-          >
-            <Option value="mica">Mica</Option>
-            <Option value="mica-alt">Mica Alt</Option>
-            <Option value="acrylic">Acrylic</Option>
-            <Option value="none">纯色</Option>
-          </Dropdown>
-        </div>
-        <div className="win-setting-row" style={{ marginBottom: 0 }}>
-          <span>启动时自动扫描本地音乐</span>
-          <Switch checked={autoScanLocal} onChange={(_, d) => setAutoScanLocal(d.checked)} />
-        </div>
-      </section>
-
-      {/* Online Sources Visibility */}
-      <section className="win-card" style={{ marginBottom: 14 }}>
-        <h3 style={{ margin: '0 0 14px', fontSize: 15 }}>在线登录与音源显示</h3>
-        <div className="win-setting-row">
-          <span>折叠侧栏在线分组</span>
-          <Switch
-            checked={sidebarOnlineCollapsed}
-            onChange={(_, d) => setSidebarOnlineCollapsed(d.checked)}
-          />
-        </div>
-        <div className="win-setting-row">
-          <span>显示网易云音乐</span>
-          <Switch
-            checked={visibleSources.netease}
-            onChange={(_, d) => setSourceVisible('netease', d.checked)}
-          />
-        </div>
-        <div className="win-setting-row">
-          <span>显示 QQ 音乐</span>
-          <Switch
-            checked={visibleSources.qq}
-            onChange={(_, d) => setSourceVisible('qq', d.checked)}
-          />
-        </div>
-        <div className="win-setting-row">
-          <span>显示 Apple Music</span>
-          <Switch
-            checked={visibleSources.apple}
-            onChange={(_, d) => setSourceVisible('apple', d.checked)}
-          />
-        </div>
-        <div className="win-setting-row" style={{ marginBottom: 0 }}>
-          <span>显示 LX 自定义音源</span>
-          <Switch
-            checked={visibleSources.lx}
-            onChange={(_, d) => setSourceVisible('lx', d.checked)}
-          />
-        </div>
-      </section>
-
-      {/* Playback & Lyrics */}
-      <section className="win-card" style={{ marginBottom: 14 }}>
-        <h3 style={{ margin: '0 0 14px', fontSize: 15 }}>播放与音质</h3>
-        <div className="win-setting-row">
-          <span>网易云优先音质</span>
-          <Dropdown
-            value={neteaseQuality}
-            selectedOptions={[neteaseQuality]}
-            onOptionSelect={(_, d) => setNeteaseQuality(d.optionValue || 'exhigh')}
-            style={{ minWidth: 160 }}
-          >
-            <Option value="standard">标准 (128k)</Option>
-            <Option value="exhigh">极高 (HQ 320k)</Option>
-            <Option value="lossless">无损 (SQ FLAC)</Option>
-            <Option value="hires">Hi-Res</Option>
-            <Option value="jymaster">超清母带</Option>
-          </Dropdown>
-        </div>
-        <div className="win-setting-row">
-          <span>LX 音源目标音质</span>
-          <Dropdown
-            value={lxQuality}
-            selectedOptions={[lxQuality]}
-            onOptionSelect={(_, d) => setLxQuality(d.optionValue || 'flac')}
-            style={{ minWidth: 160 }}
-          >
-            <Option value="128k">128k</Option>
-            <Option value="320k">320k (HQ)</Option>
-            <Option value="flac">FLAC (SQ)</Option>
-            <Option value="flac24bit">FLAC 24-bit (Hi-Res)</Option>
-          </Dropdown>
-        </div>
-        <div className="win-setting-row">
-          <span>灰歌 / 试听自动走 LX 换源</span>
-          <Switch checked={autoLxFallback} onChange={(_, d) => setAutoLxFallback(d.checked)} />
-        </div>
-        <div className="win-setting-row">
-          <span>智能过渡（等功率交叉淡入淡出）</span>
-          <Switch checked={smartCrossfade} onChange={(_, d) => setSmartCrossfade(d.checked)} />
-        </div>
-        {smartCrossfade && (
-          <div className="win-setting-row">
-            <span>过渡衔接时长 ({crossfadeSeconds} 秒)</span>
-            <input
-              type="range"
-              className="win-range"
-              style={{
-                maxWidth: 160,
-                background: `linear-gradient(to right, var(--win-accent) 0%, var(--win-accent) ${
-                  ((crossfadeSeconds - 1) / 9) * 100
-                }%, var(--win-stroke-strong) ${
-                  ((crossfadeSeconds - 1) / 9) * 100
-                }%, var(--win-stroke-strong) 100%)`,
-              }}
-              min={1}
-              max={10}
-              step={1}
-              value={crossfadeSeconds}
-              onChange={(e) => setCrossfadeSeconds(Number(e.target.value))}
-            />
-          </div>
-        )}
-        <div className="win-setting-row">
-          <span>默认显示歌词译文</span>
-          <Switch checked={showTranslation} onChange={(_, d) => setShowTranslation(d.checked)} />
-        </div>
-        <div className="win-setting-row" style={{ marginBottom: 0 }}>
-          <span>默认显示歌词音译</span>
-          <Switch checked={showRoman} onChange={(_, d) => setShowRoman(d.checked)} />
-        </div>
-      </section>
-
-      {/* Desktop Lyrics Quick Entry */}
-      <section className="win-card" style={{ marginBottom: 14 }}>
-        <div className="win-setting-row" style={{ marginBottom: 0 }}>
-          <span>状态栏与桌面歌词</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Switch
-              checked={desktopLyrics.enabled}
-              onChange={(_, d) => {
-                setDesktopLyrics({ enabled: d.checked });
-                if (d.checked) {
-                  audioEngine.pushDesktopLyricsTimeline();
+              <SettingsCard
+                icon={<Info20Regular />}
+                title="GitHub 仓库"
+                description={
+                  updateResult ? (
+                    <span
+                      style={{
+                        color:
+                          updateResult.status === 'available'
+                            ? 'var(--win-accent)'
+                            : updateResult.status === 'error'
+                            ? '#ef4444'
+                            : '#10b981',
+                      }}
+                    >
+                      {updateResult.text}
+                    </span>
+                  ) : (
+                    '用于检查新版本 Release'
+                  )
                 }
-              }}
-            />
-            <Button appearance="secondary" size="small" onClick={() => setSettingsTab('lyrics')}>
-              打开配置
-            </Button>
-          </div>
-        </div>
-      </section>
-
-      {/* Storage & Downloads */}
-      <section className="win-card" style={{ marginBottom: 14 }}>
-        <h3 style={{ margin: '0 0 14px', fontSize: 15 }}>存储与下载</h3>
-        <div className="win-setting-row">
-          <div>
-            <div>下载保存路径</div>
-            <div style={{ fontSize: 12, color: 'var(--win-text-secondary)' }}>{cacheInfo.downloadDir}</div>
-          </div>
-          <Button
-            appearance="secondary"
-            size="small"
-            icon={<FolderOpen16Regular />}
-            onClick={() => openDownloadFolder().catch(() => {})}
-          >
-            打开目录
-          </Button>
-        </div>
-        <div className="win-setting-row" style={{ marginBottom: 0 }}>
-          <div>
-            <div>高清封面缓存</div>
-            <div style={{ fontSize: 12, color: 'var(--win-text-secondary)' }}>
-              {cacheInfo.cacheFiles} 个文件 · {(cacheInfo.cacheBytes / (1024 * 1024)).toFixed(2)} MB
-            </div>
-          </div>
-          <Button
-            appearance="secondary"
-            size="small"
-            icon={<Delete16Regular />}
-            onClick={handleClearCache}
-          >
-            清理缓存
-          </Button>
-        </div>
-      </section>
-
-      {/* System Integration & Shortcuts */}
-      <section className="win-card" style={{ marginBottom: 14 }}>
-        <h3 style={{ margin: '0 0 14px', fontSize: 15 }}>系统集成与快捷键</h3>
-        <div className="win-setting-row">
-          <span>关闭窗口时最小化到托盘</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Switch
-              checked={closeToTray}
-              onChange={(_, d) => {
-                setCloseToTray(d.checked);
-                syncCloseToTray(d.checked);
-              }}
-            />
-            <Button appearance="subtle" size="small" onClick={() => quitApp()}>
-              退出应用
-            </Button>
-          </div>
-        </div>
-        <div className="win-setting-row">
-          <div>
-            <div>Windows 高清 SMTC</div>
-            <div style={{ fontSize: 12, color: 'var(--win-accent)' }}>
-              {smtcStatus?.enabled ? '已启用' : '未启用'} · 原图：
-              {smtcStatus?.lastCoverBytes
-                ? `${(smtcStatus.lastCoverBytes / 1024).toFixed(1)} KB`
-                : '待播放'}
-            </div>
-          </div>
-          <Button appearance="secondary" size="small" onClick={handleTestHdSmtc}>
-            推送测试
-          </Button>
-        </div>
-
-        <div className="win-setting-row">
-          <div>
-            <div>外部播放器歌词同步</div>
-            {externalMedia?.active && (
-              <div style={{ fontSize: 12, color: 'var(--win-accent)' }}>
-                {externalMedia.title} - {externalMedia.artist}
-              </div>
-            )}
-          </div>
-          <Switch
-            checked={externalSmtcEnabled}
-            onChange={(_, d) => setExternalSmtcEnabled(d.checked)}
-          />
-        </div>
-
-        <div className="win-setting-row">
-          <span>Discord Rich Presence</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {discordRpcEnabled && (
-              <Input
-                size="small"
-                style={{ width: 170 }}
-                placeholder="App Client ID（可选）"
-                value={discordClientId}
-                onChange={(_, d) => setDiscordRpc(true, d.value)}
+                control={
+                  <>
+                    <Input
+                      style={{ width: 240 }}
+                      size="small"
+                      placeholder="owner/repo"
+                      value={githubRepo}
+                      onChange={(_, d) => setGithubRepo(d.value)}
+                    />
+                    {updateResult?.url && (
+                      <Button
+                        appearance="primary"
+                        size="small"
+                        onClick={() => handleOpenExternal(updateResult.url!)}
+                      >
+                        前往下载
+                      </Button>
+                    )}
+                    <Button
+                      appearance="subtle"
+                      size="small"
+                      icon={<Open16Regular />}
+                      onClick={() => handleOpenExternal(`https://github.com/${githubRepo.trim()}`)}
+                    >
+                      打开仓库
+                    </Button>
+                  </>
+                }
               />
-            )}
-            <Switch
-              checked={discordRpcEnabled}
-              onChange={(_, d) => setDiscordRpc(d.checked)}
-            />
-          </div>
-        </div>
+            </div>
+          </section>
 
-        <div className="win-setting-row">
-          <span>Last.fm Scrobble</span>
-          <Switch
-            checked={lastFm.enabled}
-            onChange={(_, d) => setLastFm({ enabled: d.checked })}
-          />
-        </div>
-
-        {lastFm.enabled && (
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
-            <Input
-              size="small"
-              style={{ flex: 1, minWidth: 160 }}
-              placeholder="API Key"
-              value={lastFm.apiKey}
-              onChange={(_, d) => setLastFm({ apiKey: d.value })}
-            />
-            <Input
-              size="small"
-              style={{ flex: 1, minWidth: 160 }}
-              placeholder="API Secret"
-              type="password"
-              value={lastFm.apiSecret}
-              onChange={(_, d) => setLastFm({ apiSecret: d.value })}
-            />
-            <Input
-              size="small"
-              style={{ flex: 1, minWidth: 160 }}
-              placeholder="Session Key"
-              type="password"
-              value={lastFm.sessionKey}
-              onChange={(_, d) => setLastFm({ sessionKey: d.value })}
-            />
-          </div>
-        )}
-
-        <div className="win-shortcut-grid">
-          <div className="win-shortcut-item"><span>播放 / 暂停</span><kbd>Space</kbd></div>
-          <div className="win-shortcut-item"><span>全局搜索</span><kbd>Ctrl + F</kbd></div>
-          <div className="win-shortcut-item"><span>播放页全屏</span><kbd>F11</kbd></div>
-          <div className="win-shortcut-item"><span>退出全屏</span><kbd>Esc</kbd></div>
-          <div className="win-shortcut-item"><span>歌词显隐</span><kbd>Ctrl + Alt + H</kbd></div>
-          <div className="win-shortcut-item"><span>锁定穿透</span><kbd>Ctrl + Alt + C</kbd></div>
-          <div className="win-shortcut-item"><span>切换模式</span><kbd>Ctrl + Alt + M</kbd></div>
-          <div className="win-shortcut-item"><span>全局播控</span><kbd>Ctrl + Alt + P</kbd></div>
-          <div className="win-shortcut-item"><span>全局上一首</span><kbd>Ctrl + Alt + ←</kbd></div>
-          <div className="win-shortcut-item"><span>全局下一首</span><kbd>Ctrl + Alt + →</kbd></div>
-        </div>
-      </section>
-
-      {/* Apple Music Token */}
-      <section className="win-card" style={{ marginBottom: 14 }}>
-        <h3 style={{ margin: '0 0 10px', fontSize: 15 }}>Apple Music Token（可选）</h3>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <Input
-            placeholder="Developer Token (JWT)"
-            value={devToken}
-            onChange={(_, d) => setDevToken(d.value)}
-          />
-          <Input
-            placeholder="Music-User-Token"
-            value={userToken}
-            onChange={(_, d) => setUserToken(d.value)}
-          />
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-            <Input
-              style={{ width: 120 }}
-              placeholder="地区 (cn/us)"
-              value={storefront}
-              onChange={(_, d) => setStorefront(d.value)}
-            />
-            <Button appearance="primary" size="small" onClick={handleSaveAppleConfig}>
-              保存
-            </Button>
-          </div>
-        </div>
-      </section>
-
-      {/* About, Updates & Legal Disclaimer */}
-      <section className="win-card">
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 16,
-            flexWrap: 'wrap',
-            marginBottom: 14,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-            <MeloLogo size={44} />
-            <div>
-              <div style={{ fontSize: 17, fontWeight: 700 }}>Melo</div>
-              <div style={{ fontSize: 12.5, color: 'var(--win-text-secondary)' }}>
-                版本 v{APP_VERSION} · MIT License
+          <section className="win-settings-section">
+            <h2 className="win-settings-section-title">法律免责声明与合规说明</h2>
+            <div className="win-settings-expander">
+              <div style={{ padding: '14px 18px', fontSize: 12.5, lineHeight: 1.75, color: 'var(--win-text-secondary)' }}>
+                <div>1. <strong>AGPL-3.0 与非商用定位</strong>：Melo 遵循 GNU AGPL-3.0 协议开源，严格限定用于个人学习交流与本地曲库管理，禁止任何闭源商业盈利或盗版分发。</div>
+                <div>2. <strong>不托管、不提供版权内容</strong>：本软件自身不包含、不存储、不分发任何受版权保护的音频文件、歌词数据或第三方音源脚本。</div>
+                <div>3. <strong>不破解、不绕过付费权限</strong>：软件不提供任何破解 VIP、绕过 DRM 加密或规避平台版权限制的功能，请支持正版音乐服务。</div>
+                <div>4. <strong>隐私与本地存储</strong>：登录 Cookie、歌单、听歌记录均仅保存在本机，不含任何云端收集或遥测。</div>
+                <div>5. <strong>权利通知与免责</strong>：用户自行导入第三方脚本产生的一切法律责任由使用者本人承担；如有侵权疑虑请通过 GitHub Issue 联系，核实后第一时间处理。</div>
               </div>
             </div>
-          </div>
+          </section>
 
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <Button
-              appearance="primary"
-              size="small"
-              icon={<ArrowClockwise16Regular />}
-              disabled={checkingUpdate}
-              onClick={handleCheckUpdate}
-            >
-              {checkingUpdate ? '检查中…' : '检查更新'}
-            </Button>
-            <Button
-              appearance="secondary"
-              size="small"
-              icon={<ShieldCheckmark20Regular />}
-              onClick={() => setTermsModalOpen(true)}
-            >
-              免责声明与条款
-            </Button>
-          </div>
+          <section className="win-settings-section">
+            <h2 className="win-settings-section-title">开源项目致谢</h2>
+            <div className="win-settings-expander">
+              <div style={{ padding: '14px 18px', display: 'flex', flexWrap: 'wrap', gap: '8px 16px', fontSize: 12.5 }}>
+                {OPEN_SOURCE_CREDITS.map((item) => (
+                  <a
+                    key={item.name}
+                    href={item.url}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      handleOpenExternal(item.url);
+                    }}
+                    style={{
+                      color: 'var(--win-accent)',
+                      textDecoration: 'none',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {item.name}
+                  </a>
+                ))}
+              </div>
+            </div>
+          </section>
         </div>
+      ) : (
+        <div>
+          {/* Section 1: Appearance & Personalization */}
+          <section className="win-settings-section">
+            <h2 className="win-settings-section-title">外观与个性化</h2>
+            <div className="win-settings-stack">
+              <SettingsCard
+                icon={<Color20Regular />}
+                title="深色模式"
+                control={
+                  <Switch checked={darkMode} onChange={(_, d) => handleThemeToggle(d.checked)} />
+                }
+              />
 
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10 }}>
-          <Input
-            style={{ flex: 1, maxWidth: 320 }}
-            size="small"
-            placeholder="GitHub 仓库（owner/repo）"
-            value={githubRepo}
-            onChange={(_, d) => setGithubRepo(d.value)}
-          />
-          <Button
-            appearance="subtle"
-            size="small"
-            icon={<Open16Regular />}
-            onClick={() => handleOpenExternal(`https://github.com/${githubRepo.trim()}`)}
-          >
-            打开 GitHub
-          </Button>
-        </div>
+              <SettingsCard
+                icon={<Window20Regular />}
+                title="窗口材质"
+                control={
+                  <Dropdown
+                    value={backdropLabel}
+                    selectedOptions={[backdrop]}
+                    onOptionSelect={(_, d) => handleBackdropChange((d.optionValue || 'mica') as BackdropMode)}
+                    style={{ minWidth: 168 }}
+                  >
+                    <Option value="mica">Mica</Option>
+                    <Option value="mica-alt">Mica Alt</Option>
+                    <Option value="acrylic">Acrylic</Option>
+                    <Option value="none">纯色</Option>
+                  </Dropdown>
+                }
+              />
 
-        {updateResult && (
-          <div
-            style={{
-              fontSize: 12.5,
-              marginBottom: 12,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 10,
-              color:
-                updateResult.status === 'available'
-                  ? 'var(--win-accent)'
-                  : updateResult.status === 'error'
-                  ? '#ef4444'
-                  : '#10b981',
-            }}
-          >
-            <span>{updateResult.text}</span>
-            {updateResult.url && (
-              <Button
-                size="small"
-                appearance="primary"
-                onClick={() => handleOpenExternal(updateResult.url!)}
+              <SettingsCard
+                icon={<Folder20Regular />}
+                title="启动时自动扫描本地音乐"
+                control={
+                  <Switch checked={autoScanLocal} onChange={(_, d) => setAutoScanLocal(d.checked)} />
+                }
+              />
+
+              <SettingsExpander
+                icon={<Cloud20Regular />}
+                title="在线登录与音源显示"
+                defaultOpen={false}
               >
-                前往下载
-              </Button>
-            )}
-          </div>
-        )}
+                <SettingsSubRow
+                  title="默认折叠侧栏在线分组"
+                  control={
+                    <Switch
+                      checked={sidebarOnlineCollapsed}
+                      onChange={(_, d) => setSidebarOnlineCollapsed(d.checked)}
+                    />
+                  }
+                />
+                <SettingsSubRow
+                  title="显示网易云音乐"
+                  control={
+                    <Switch
+                      checked={visibleSources.netease}
+                      onChange={(_, d) => setSourceVisible('netease', d.checked)}
+                    />
+                  }
+                />
+                <SettingsSubRow
+                  title="显示 QQ 音乐"
+                  control={
+                    <Switch
+                      checked={visibleSources.qq}
+                      onChange={(_, d) => setSourceVisible('qq', d.checked)}
+                    />
+                  }
+                />
+                <SettingsSubRow
+                  title="显示 Apple Music"
+                  control={
+                    <Switch
+                      checked={visibleSources.apple}
+                      onChange={(_, d) => setSourceVisible('apple', d.checked)}
+                    />
+                  }
+                />
+                <SettingsSubRow
+                  title="显示 LX 自定义音源"
+                  control={
+                    <Switch
+                      checked={visibleSources.lx}
+                      onChange={(_, d) => setSourceVisible('lx', d.checked)}
+                    />
+                  }
+                />
+              </SettingsExpander>
+            </div>
+          </section>
 
-        <div
-          style={{
-            paddingTop: 12,
-            borderTop: '1px solid var(--win-stroke)',
-            fontSize: 12,
-            color: 'var(--win-text-secondary)',
-            lineHeight: 1.7,
-          }}
-        >
-          <div style={{ marginBottom: 6, fontWeight: 600, color: 'var(--win-text-primary)' }}>
-            开源致谢
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 12px' }}>
-            {[
-              { name: 'Tauri 2', url: 'https://github.com/tauri-apps/tauri' },
-              { name: 'Fluent UI', url: 'https://github.com/microsoft/fluentui' },
-              { name: 'React', url: 'https://github.com/facebook/react' },
-              { name: 'Vite', url: 'https://github.com/vitejs/vite' },
-              { name: 'Zustand', url: 'https://github.com/pmndrs/zustand' },
-              { name: 'window-vibrancy', url: 'https://github.com/tauri-apps/window-vibrancy' },
-              { name: 'AMLL', url: 'https://github.com/amll-dev/applemusic-like-lyrics' },
-              { name: 'NeteaseCloudMusicApiEnhanced', url: 'https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced' },
-              { name: 'LX Music', url: 'https://github.com/lyswhut/lx-music-desktop' },
-              { name: 'LRCLIB', url: 'https://github.com/tranxuanthang/lrclib' },
-              { name: 'BetterLyrics', url: 'https://github.com/jayfunc/BetterLyrics' },
-              { name: 'Folia', url: 'https://github.com/chthollyphile/folia-major' },
-              { name: 'windows-rs', url: 'https://github.com/microsoft/windows-rs' },
-              { name: 'lofty-rs', url: 'https://github.com/Serial-ATA/lofty-rs' },
-              { name: 'Tokio', url: 'https://github.com/tokio-rs/tokio' },
-              { name: 'Reqwest', url: 'https://github.com/seanmonstar/reqwest' },
-              { name: 'Express', url: 'https://github.com/expressjs/express' },
-            ].map((item) => (
-              <a
-                key={item.name}
-                href={item.url}
-                onClick={(e) => {
-                  e.preventDefault();
-                  handleOpenExternal(item.url);
+          {/* Section 2: Playback & Transition */}
+          <section className="win-settings-section">
+            <h2 className="win-settings-section-title">播放与切歌过渡</h2>
+            <div className="win-settings-stack">
+              <SettingsExpander
+                icon={<Sparkle20Regular />}
+                title="切歌过渡"
+                description={
+                  transitionMode === 'off'
+                    ? '已关闭，曲目播完后直接切换下一首'
+                    : transitionMode === 'crossfade'
+                    ? `Crossfade · 固定 ${crossfadeSeconds} 秒等功率淡入淡出`
+                    : `FlowMix ${
+                        flowMixProfile === 'ultra'
+                          ? 'Ultra'
+                          : flowMixProfile === 'pro'
+                          ? 'Pro'
+                          : 'Lite'
+                      } · ${
+                        flowMixProfile === 'ultra'
+                          ? 'AI 拆分人声与伴奏分别混音，衔接最自然'
+                          : flowMixProfile === 'pro'
+                          ? '自动识别节奏与静音，对齐鼓点平滑切歌'
+                          : '极低占用，自动平滑衔接尾奏'
+                      }`
+                }
+                open={transitionMode !== 'off' && transitionOpen}
+                onToggle={(next) => {
+                  if (transitionMode === 'off') {
+                    setTransitionMode('smart');
+                    setTransitionOpen(true);
+                  } else {
+                    setTransitionOpen(next);
+                  }
                 }}
-                style={{
-                  color: 'var(--win-accent)',
-                  textDecoration: 'none',
-                  cursor: 'pointer',
-                }}
+                headerControl={
+                  <Switch
+                    checked={transitionMode !== 'off'}
+                    onChange={(_, d) => {
+                      setTransitionMode(d.checked ? 'smart' : 'off');
+                      setTransitionOpen(d.checked);
+                    }}
+                  />
+                }
               >
-                {item.name}
-              </a>
-            ))}
-          </div>
+                <SettingsSubRow
+                  title="过渡模式"
+                  description={
+                    transitionMode === 'smart'
+                      ? 'FlowMix：按尾奏结构智能切入并做低频错峰，两首歌衔接干净不打架'
+                      : 'Crossfade：按设定秒数匀速交叉淡入淡出'
+                  }
+                  control={
+                    <div className="win-segmented">
+                      <button
+                        type="button"
+                        className={`win-segmented-btn ${transitionMode === 'crossfade' ? 'active' : ''}`}
+                        onClick={() => setTransitionMode('crossfade')}
+                      >
+                        Crossfade
+                      </button>
+                      <button
+                        type="button"
+                        className={`win-segmented-btn ${transitionMode === 'smart' ? 'active' : ''}`}
+                        onClick={() => setTransitionMode('smart')}
+                      >
+                        FlowMix
+                      </button>
+                    </div>
+                  }
+                />
+
+                {transitionMode === 'smart' && (
+                  <>
+                    <SettingsSubRow
+                      title={
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span>FlowMix 档位</span>
+                          {lastMixStatus && (
+                            <span className="win-status-pill accent" title={lastMixStatus}>
+                              {lastMixStatus}
+                            </span>
+                          )}
+                        </div>
+                      }
+                      description={
+                        flowMixProfile === 'ultra'
+                          ? 'Ultra（极致）：AI 拆分人声与伴奏分别混音并自动对拍，未安装组件时自动使用 Pro'
+                          : flowMixProfile === 'pro'
+                          ? 'Pro（深度）：自动识别节奏与静音，对齐鼓点、跳过前奏空白并平衡音量'
+                          : 'Lite（轻量）：极低占用，自动平滑衔接尾奏，不让两首歌低音打架'
+                      }
+                      control={
+                        <div className="win-segmented">
+                          <button
+                            type="button"
+                            className={`win-segmented-btn ${flowMixProfile === 'lite' ? 'active' : ''}`}
+                            onClick={() => setFlowMixProfile('lite')}
+                          >
+                            Lite
+                          </button>
+                          <button
+                            type="button"
+                            className={`win-segmented-btn ${flowMixProfile === 'pro' ? 'active' : ''}`}
+                            onClick={() => {
+                              setFlowMixProfile('pro');
+                              audioEngine.reanalyzeCurrentTrackForFlowMix();
+                            }}
+                          >
+                            Pro
+                          </button>
+                          <button
+                            type="button"
+                            className={`win-segmented-btn ${flowMixProfile === 'ultra' ? 'active' : ''}`}
+                            onClick={() => {
+                              setFlowMixProfile('ultra');
+                              refreshAiStatus();
+                              audioEngine.reanalyzeCurrentTrackForFlowMix();
+                            }}
+                          >
+                            Ultra
+                          </button>
+                        </div>
+                      }
+                    />
+
+                    {flowMixProfile === 'ultra' && (
+                      <SettingsSubRow
+                        title="AI 混音组件"
+                        description={
+                          aiStatus?.installing ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4, maxWidth: 360 }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                                <span>{aiStatus.stage || '正在下载配置组件…'}</span>
+                                <strong style={{ color: 'var(--win-accent)' }}>{aiStatus.progress ?? 0}%</strong>
+                              </div>
+                              <div
+                                style={{
+                                  height: 5,
+                                  borderRadius: 99,
+                                  background: 'var(--win-stroke-strong)',
+                                  overflow: 'hidden',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: `${Math.max(2, Math.min(100, aiStatus.progress ?? 0))}%`,
+                                    height: '100%',
+                                    borderRadius: 99,
+                                    background: 'var(--win-accent)',
+                                    transition: 'width 320ms ease',
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          ) : aiStatus?.ready ? (
+                            `已就绪 · 已缓存 ${aiStatus.cacheCount} 首 (${(aiStatus.cacheBytes / (1024 * 1024)).toFixed(1)} MB)`
+                          ) : aiStatus?.error ? (
+                            `配置失败：${aiStatus.error}`
+                          ) : (
+                            '未安装（未就绪前自动使用 Pro）'
+                          )
+                        }
+                        control={
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                            {aiStatus?.ready ? (
+                              <span className="win-status-pill">已就绪</span>
+                            ) : (
+                              <Button
+                                appearance="primary"
+                                size="small"
+                                disabled={Boolean(aiStatus?.installing)}
+                                onClick={handleSetupAi}
+                              >
+                                {aiStatus?.installing
+                                  ? `下载中 ${aiStatus.progress ?? 0}%`
+                                  : '一键下载组件'}
+                              </Button>
+                            )}
+                            <Button
+                              appearance="subtle"
+                              size="small"
+                              disabled={checkingAi}
+                              icon={<ArrowClockwise16Regular />}
+                              onClick={() => refreshAiStatus(true)}
+                            >
+                              {checkingAi ? '检测中…' : '重新检测'}
+                            </Button>
+                            {(aiStatus?.cacheCount || 0) > 0 && (
+                              <Button
+                                appearance="secondary"
+                                size="small"
+                                icon={<Delete16Regular />}
+                                onClick={handleClearStemCache}
+                              >
+                                清缓存
+                              </Button>
+                            )}
+                          </div>
+                        }
+                      />
+                    )}
+                  </>
+                )}
+
+                <SettingsSubRow
+                  title={`衔接时长（${crossfadeSeconds} 秒）`}
+                  control={
+                    <input
+                      type="range"
+                      className="win-range"
+                      style={{
+                        width: 180,
+                        background: `linear-gradient(to right, var(--win-accent) 0%, var(--win-accent) ${
+                          ((crossfadeSeconds - 1) / 11) * 100
+                        }%, var(--win-stroke-strong) ${
+                          ((crossfadeSeconds - 1) / 11) * 100
+                        }%, var(--win-stroke-strong) 100%)`,
+                      }}
+                      min={1}
+                      max={12}
+                      step={1}
+                      value={crossfadeSeconds}
+                      onChange={(e) => setCrossfadeSeconds(Number(e.target.value))}
+                    />
+                  }
+                />
+
+                {transitionMode === 'smart' && (
+                  <SettingsSubRow
+                    title="表现模式"
+                    control={
+                      <Switch
+                        checked={automixExpressive}
+                        onChange={(_, d) => setAutomixExpressive(d.checked)}
+                      />
+                    }
+                  />
+                )}
+
+                <SettingsSubRow
+                  title="过渡动画"
+                  description="短于 5 秒不显示"
+                  control={
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 14 }}>
+                      <Checkbox
+                        checked={automixVisualRing}
+                        label="屏幕圆环"
+                        onChange={(_, d) => setAutomixVisualRing(Boolean(d.checked))}
+                      />
+                      <Checkbox
+                        checked={automixVisualBorder}
+                        label="卡片描边"
+                        onChange={(_, d) => setAutomixVisualBorder(Boolean(d.checked))}
+                      />
+                    </div>
+                  }
+                />
+              </SettingsExpander>
+
+              <SettingsExpander
+                icon={<Speaker220Regular />}
+                title="音质与换源"
+                description={`网易云优先 ${neteaseQualityLabel} · LX 目标 ${lxQualityLabel}`}
+                defaultOpen={false}
+              >
+                <SettingsSubRow
+                  title="网易云优先音质"
+                  control={
+                    <Dropdown
+                      value={neteaseQualityLabel}
+                      selectedOptions={[neteaseQuality]}
+                      onOptionSelect={(_, d) => setNeteaseQuality(d.optionValue || 'exhigh')}
+                      style={{ minWidth: 185 }}
+                    >
+                      <Option value="standard">标准 (128k)</Option>
+                      <Option value="exhigh">极高 (HQ 320k)</Option>
+                      <Option value="lossless">无损 (SQ FLAC)</Option>
+                      <Option value="hires">Hi-Res</Option>
+                      <Option value="jymaster">超清母带</Option>
+                    </Dropdown>
+                  }
+                />
+                <SettingsSubRow
+                  title="LX 音源目标音质"
+                  control={
+                    <Dropdown
+                      value={lxQualityLabel}
+                      selectedOptions={[lxQuality]}
+                      onOptionSelect={(_, d) => setLxQuality(d.optionValue || 'flac')}
+                      style={{ minWidth: 185 }}
+                    >
+                      <Option value="128k">128k</Option>
+                      <Option value="320k">320k (HQ)</Option>
+                      <Option value="flac">FLAC (SQ)</Option>
+                      <Option value="flac24bit">FLAC 24-bit (Hi-Res)</Option>
+                    </Dropdown>
+                  }
+                />
+                <SettingsSubRow
+                  title="灰歌 / 试听自动走 LX 换源"
+                  control={
+                    <Switch checked={autoLxFallback} onChange={(_, d) => setAutoLxFallback(d.checked)} />
+                  }
+                />
+              </SettingsExpander>
+
+              <SettingsCard
+                icon={<Heart20Regular />}
+                title="红心收藏目标平台"
+                control={
+                  <Dropdown
+                    value={likeTargetLabel}
+                    selectedOptions={[likeTargetMode]}
+                    onOptionSelect={(_, d) =>
+                      setLikeTargetMode((d.optionValue || 'auto') as 'auto' | 'netease' | 'local' | 'ask')
+                    }
+                    style={{ minWidth: 200 }}
+                  >
+                    <Option value="auto">跟随歌曲原平台</Option>
+                    <Option value="netease">优先同步网易云 + 本地</Option>
+                    <Option value="local">仅收藏到本地喜欢</Option>
+                    <Option value="ask">每次弹窗选择歌单</Option>
+                  </Dropdown>
+                }
+              />
+            </div>
+          </section>
+
+          {/* Section 3: Lyrics */}
+          <section className="win-settings-section">
+            <h2 className="win-settings-section-title">歌词</h2>
+            <div className="win-settings-stack">
+              <SettingsCard
+                icon={<SlideText20Regular />}
+                title="状态栏与桌面歌词"
+                control={
+                  <>
+                    <Switch
+                      checked={desktopLyrics.enabled}
+                      onChange={(_, d) => {
+                        setDesktopLyrics({ enabled: d.checked });
+                        if (d.checked) {
+                          audioEngine.pushDesktopLyricsTimeline();
+                        }
+                      }}
+                    />
+                    <Button appearance="secondary" size="small" onClick={() => setSettingsTab('lyrics')}>
+                      打开配置
+                    </Button>
+                  </>
+                }
+              />
+
+              <SettingsExpander
+                icon={<TextQuote20Regular />}
+                title="歌词匹配与显示"
+                defaultOpen={false}
+              >
+                <SettingsSubRow
+                  title="自动使用最佳歌词"
+                  description="优先采用网易云、QQ、酷狗与 LRCLIB 中的逐字歌词"
+                  control={
+                    <Switch checked={autoBestLyrics} onChange={(_, d) => setAutoBestLyrics(d.checked)} />
+                  }
+                />
+                <SettingsSubRow
+                  title="保留平台自带的逐字歌词"
+                  control={
+                    <Switch
+                      checked={keepNativeWordLyrics}
+                      onChange={(_, d) => setKeepNativeWordLyrics(d.checked)}
+                    />
+                  }
+                />
+                <SettingsSubRow
+                  title="默认显示歌词译文"
+                  control={
+                    <Switch checked={showTranslation} onChange={(_, d) => setShowTranslation(d.checked)} />
+                  }
+                />
+                <SettingsSubRow
+                  title="默认显示歌词音译（罗马音）"
+                  control={<Switch checked={showRoman} onChange={(_, d) => setShowRoman(d.checked)} />}
+                />
+              </SettingsExpander>
+            </div>
+          </section>
+
+          {/* Section 4: Storage & Downloads */}
+          <section className="win-settings-section">
+            <h2 className="win-settings-section-title">存储与下载</h2>
+            <div className="win-settings-stack">
+              <SettingsCard
+                icon={<Folder20Regular />}
+                title="下载保存路径"
+                description={cacheInfo.downloadDir}
+                control={
+                  <Button
+                    appearance="secondary"
+                    size="small"
+                    icon={<FolderOpen16Regular />}
+                    onClick={() => openDownloadFolder().catch(() => {})}
+                  >
+                    打开目录
+                  </Button>
+                }
+              />
+              <SettingsCard
+                icon={<MusicNote220Regular />}
+                title="高清封面缓存"
+                description={`${cacheInfo.cacheFiles} 个文件 · ${(cacheInfo.cacheBytes / (1024 * 1024)).toFixed(2)} MB`}
+                control={
+                  <Button
+                    appearance="secondary"
+                    size="small"
+                    icon={<Delete16Regular />}
+                    onClick={handleClearCache}
+                  >
+                    清理缓存
+                  </Button>
+                }
+              />
+            </div>
+          </section>
+
+          {/* Section 5: System Integration & Advanced */}
+          <section className="win-settings-section">
+            <h2 className="win-settings-section-title">系统集成与高级</h2>
+            <div className="win-settings-stack">
+              <SettingsCard
+                icon={<Desktop20Regular />}
+                title="关闭窗口时最小化到托盘"
+                control={
+                  <>
+                    <Switch
+                      checked={closeToTray}
+                      onChange={(_, d) => {
+                        setCloseToTray(d.checked);
+                        syncCloseToTray(d.checked);
+                      }}
+                    />
+                    <Button appearance="subtle" size="small" onClick={() => quitApp()}>
+                      退出应用
+                    </Button>
+                  </>
+                }
+              />
+
+              <SettingsExpander
+                icon={<PlugConnected20Regular />}
+                title="系统媒体与外部联动"
+                description={`SMTC ${smtcStatus?.enabled ? '已启用' : '待播放'}`}
+                defaultOpen={false}
+              >
+                <SettingsSubRow
+                  title="Windows 高清 SMTC"
+                  description={
+                    smtcStatus?.lastCoverBytes
+                      ? `已启用 · 最近原图 ${(smtcStatus.lastCoverBytes / 1024).toFixed(1)} KB`
+                      : undefined
+                  }
+                  control={
+                    <Button appearance="secondary" size="small" onClick={handleTestHdSmtc}>
+                      推送测试
+                    </Button>
+                  }
+                />
+                <SettingsSubRow
+                  title="外部播放器歌词同步"
+                  description={
+                    externalMedia?.active
+                      ? `正在同步：${externalMedia.title} - ${externalMedia.artist}`
+                      : undefined
+                  }
+                  control={
+                    <Switch
+                      checked={externalSmtcEnabled}
+                      onChange={(_, d) => setExternalSmtcEnabled(d.checked)}
+                    />
+                  }
+                />
+                <SettingsSubRow
+                  title="Discord Rich Presence"
+                  control={
+                    <>
+                      {discordRpcEnabled && (
+                        <Input
+                          size="small"
+                          style={{ width: 180 }}
+                          placeholder="App Client ID（可选）"
+                          value={discordClientId}
+                          onChange={(_, d) => setDiscordRpc(true, d.value)}
+                        />
+                      )}
+                      <Switch
+                        checked={discordRpcEnabled}
+                        onChange={(_, d) => setDiscordRpc(d.checked)}
+                      />
+                    </>
+                  }
+                />
+                <SettingsSubRow
+                  title="Last.fm Scrobble"
+                  control={
+                    <Switch
+                      checked={lastFm.enabled}
+                      onChange={(_, d) => setLastFm({ enabled: d.checked })}
+                    />
+                  }
+                />
+                {lastFm.enabled && (
+                  <div style={{ padding: '10px 18px 14px 52px', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <Input
+                      size="small"
+                      style={{ flex: 1, minWidth: 160 }}
+                      placeholder="API Key"
+                      value={lastFm.apiKey}
+                      onChange={(_, d) => setLastFm({ apiKey: d.value })}
+                    />
+                    <Input
+                      size="small"
+                      style={{ flex: 1, minWidth: 160 }}
+                      placeholder="API Secret"
+                      type="password"
+                      value={lastFm.apiSecret}
+                      onChange={(_, d) => setLastFm({ apiSecret: d.value })}
+                    />
+                    <Input
+                      size="small"
+                      style={{ flex: 1, minWidth: 160 }}
+                      placeholder="Session Key"
+                      type="password"
+                      value={lastFm.sessionKey}
+                      onChange={(_, d) => setLastFm({ sessionKey: d.value })}
+                    />
+                  </div>
+                )}
+              </SettingsExpander>
+
+              <SettingsExpander
+                icon={<Keyboard20Regular />}
+                title="快捷键"
+                defaultOpen={false}
+              >
+                <div style={{ padding: '12px 18px 14px 52px' }}>
+                  <div className="win-shortcut-grid">
+                    <div className="win-shortcut-item"><span>播放 / 暂停</span><kbd>Space</kbd></div>
+                    <div className="win-shortcut-item"><span>全局搜索</span><kbd>Ctrl + F</kbd></div>
+                    <div className="win-shortcut-item"><span>播放页全屏</span><kbd>F11</kbd></div>
+                    <div className="win-shortcut-item"><span>退出全屏</span><kbd>Esc</kbd></div>
+                    <div className="win-shortcut-item"><span>歌词显隐</span><kbd>Ctrl + Alt + H</kbd></div>
+                    <div className="win-shortcut-item"><span>锁定穿透</span><kbd>Ctrl + Alt + C</kbd></div>
+                    <div className="win-shortcut-item"><span>切换模式</span><kbd>Ctrl + Alt + M</kbd></div>
+                    <div className="win-shortcut-item"><span>全局播控</span><kbd>Ctrl + Alt + P</kbd></div>
+                    <div className="win-shortcut-item"><span>全局上一首</span><kbd>Ctrl + Alt + ←</kbd></div>
+                    <div className="win-shortcut-item"><span>全局下一首</span><kbd>Ctrl + Alt + →</kbd></div>
+                  </div>
+                </div>
+              </SettingsExpander>
+
+              <SettingsExpander
+                icon={<Key20Regular />}
+                title="Apple Music Token（高级）"
+                defaultOpen={false}
+              >
+                <div style={{ padding: '12px 18px 14px 52px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <Input
+                    placeholder="Developer Token (JWT)"
+                    value={devToken}
+                    onChange={(_, d) => setDevToken(d.value)}
+                  />
+                  <Input
+                    placeholder="Music-User-Token"
+                    value={userToken}
+                    onChange={(_, d) => setUserToken(d.value)}
+                  />
+                  <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                    <Input
+                      style={{ width: 130 }}
+                      placeholder="地区 (cn/us)"
+                      value={storefront}
+                      onChange={(_, d) => setStorefront(d.value)}
+                    />
+                    <Button appearance="primary" size="small" onClick={handleSaveAppleConfig}>
+                      保存配置
+                    </Button>
+                  </div>
+                </div>
+              </SettingsExpander>
+            </div>
+          </section>
         </div>
-      </section>
-        </>
       )}
     </div>
   );

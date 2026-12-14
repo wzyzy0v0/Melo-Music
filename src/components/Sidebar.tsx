@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ArrowDownload20Regular,
   ChevronDown12Regular,
   ChevronRight12Regular,
   Cloud20Regular,
@@ -7,6 +8,7 @@ import {
   Dismiss12Regular,
   Folder20Regular,
   Home20Regular,
+  Library20Regular,
   MusicNote120Regular,
   MusicNote220Regular,
   Navigation20Regular,
@@ -39,6 +41,9 @@ export const Sidebar: React.FC = () => {
   const activeLxSourceId = usePlayerStore((s) => s.activeLxSourceId);
   const lxSources = usePlayerStore((s) => s.lxSources);
   const localTracks = usePlayerStore((s) => s.localTracks);
+  const localPlaylists = usePlayerStore((s) => s.localPlaylists);
+  const downloadTasks = usePlayerStore((s) => s.downloadTasks);
+  const activeDownloadsCount = downloadTasks.filter((t) => t.status === 'downloading').length;
   const visibleSources = usePlayerStore((s) => s.visibleSources);
   const sidebarOnlineCollapsed = usePlayerStore((s) => s.sidebarOnlineCollapsed);
   const setSidebarOnlineCollapsed = usePlayerStore((s) => s.setSidebarOnlineCollapsed);
@@ -52,6 +57,16 @@ export const Sidebar: React.FC = () => {
       id: 'local',
       label: localTracks.length > 0 ? `本地音乐 (${localTracks.length})` : '本地音乐',
       icon: <Folder20Regular />,
+    },
+    {
+      id: 'downloads',
+      label: activeDownloadsCount > 0 ? `下载管理 (${activeDownloadsCount})` : '下载管理',
+      icon: <ArrowDownload20Regular />,
+    },
+    {
+      id: 'playlists',
+      label: localPlaylists.length > 0 ? `跨源歌单 (${localPlaylists.length})` : '跨源歌单',
+      icon: <Library20Regular />,
     },
     { id: 'stats', label: '听歌统计', icon: <DataBarVertical20Regular /> },
   ];

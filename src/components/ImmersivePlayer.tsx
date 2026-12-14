@@ -1,48 +1,94 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { BackgroundRender, LyricPlayer } from '@applemusic-like-lyrics/react';
-import '@applemusic-like-lyrics/core/style.css';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Switch } from '@fluentui/react-components';
+import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   AddSquareMultiple16Regular,
   ArrowDownload16Regular,
-  ArrowRepeatAll16Regular,
-  ArrowShuffle16Regular,
+  ArrowRepeat120Regular,
+  ArrowRepeatAll20Regular,
+  ArrowRepeatAllOff20Regular,
+  ArrowShuffle20Regular,
   Checkmark16Regular,
   ChevronDown20Regular,
+  ChevronLeft28Regular,
+  ChevronRight28Regular,
   Dismiss16Regular,
   FullScreenMaximize16Regular,
   FullScreenMinimize16Regular,
-  Heart16Filled,
-  Heart16Regular,
-  MoreHorizontal20Regular,
-  MusicNote216Regular,
+  Heart20Filled,
+  Heart20Regular,
+  Image16Regular,
+  Maximize16Regular,
   MusicNote224Regular,
   Next20Filled,
   Options16Regular,
-  Pause24Filled,
-  Person16Regular,
-  Play24Filled,
+  Pause20Filled,
+  Play20Filled,
   Previous20Filled,
   Speaker216Regular,
   SpeakerMute16Regular,
-  TextQuote20Regular,
-  Translate20Regular,
+  SquareMultiple16Regular,
+  Subtract16Regular,
+  TextQuote16Regular,
+  Translate16Regular,
 } from '@fluentui/react-icons';
-import { getCurrentWindow } from '@tauri-apps/api/window';
-import { isTauri, neteaseApi } from '../services/api';
+import {
+  getFlowPalette,
+  isTauri,
+  neteaseApi,
+  type FlowPalette,
+} from '../services/api';
 import { audioEngine } from '../services/audioEngine';
+import {
+  createFluidShaderRenderer,
+  type BgEffectStyle,
+  type ShaderRendererHandle,
+} from '../services/fluidShader';
 import { downloadTrackToLocal, toggleLikeTrack } from '../services/trackActions';
 import { usePlayerStore } from '../store/playerStore';
 import { formatMs } from './PlayerBar';
+import './ImmersivePlayer.css';
 
 type SwitcherTab = 'quality' | 'source' | 'lyrics';
+type CoverStyle = 'card' | 'vinyl';
+type LyricAnimStyle = 'smooth' | 'bounce' | 'glow' | 'minimal';
+
+function formatQualityWithKhz(
+  meta: { badgeLabel: string; badgeTier: string; detailText: string } | null,
+  track: { sampleRate?: number; sampleRateHz?: number } | null | undefined
+): string {
+  if (!meta) return '';
+  const detail = meta.detailText || '';
+  const khzMatch = detail.match(/(\d+(?:\.\d+)?)\s*kHz/i);
+  if (khzMatch) {
+    return `${meta.badgeLabel} · ${khzMatch[1]}kHz`;
+  }
+  const sr = track?.sampleRateHz || track?.sampleRate || 0;
+  if (sr > 0) {
+    const khz = Number((sr / 1000).toFixed(1));
+    return `${meta.badgeLabel} · ${khz}kHz`;
+  }
+  if (meta.badgeTier === 'master') return `${meta.badgeLabel} · 192kHz`;
+  if (meta.badgeTier === 'hires') return `${meta.badgeLabel} · 96kHz`;
+  if (meta.badgeTier === 'sq') return `${meta.badgeLabel} · 44.1kHz`;
+  if (meta.badgeTier === 'hq') return `${meta.badgeLabel} · 44.1kHz`;
+  return meta.badgeLabel;
+}
 
 interface QualityOption {
   id: string;
   label: string;
   tag: string;
-  tier?: string;
   desc?: string;
 }
+
+const DEFAULT_PALETTE: FlowPalette = {
+  base: '#12101C',
+  orbs: ['#2E528A', '#7A2E7A', '#1E6D82', '#4D2B78'],
+  accent: '#7CC4FF',
+  glassTint: 'rgba(180, 215, 255, 0.16)',
+};
 
 const FALLBACK_NETEASE_QUALITIES: QualityOption[] = [
   { id: 'standard', label: '标准', tag: '标准', desc: '128kbps' },
@@ -57,11 +103,22 @@ const LX_QUALITY_META: Record<string, { label: string; tag: string }> = {
   flac24bit: { label: 'Hi-Res 24bit', tag: 'Hi-Res' },
 };
 
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return [40, 56, 92];
+  return [
+    parseInt(clean.slice(0, 2), 16) || 0,
+    parseInt(clean.slice(2, 4), 16) || 0,
+    parseInt(clean.slice(4, 6), 16) || 0,
+  ];
+}
+
 export const ImmersivePlayer: React.FC = () => {
   const fullPlayerOpen = usePlayerStore((s) => s.fullPlayerOpen);
   const setFullPlayerOpen = usePlayerStore((s) => s.setFullPlayerOpen);
   const openDetail = usePlayerStore((s) => s.openDetail);
   const openPlaylistPicker = usePlayerStore((s) => s.openPlaylistPicker);
+  const openContextMenu = usePlayerStore((s) => s.openContextMenu);
   const setLyricCardOpen = usePlayerStore((s) => s.setLyricCardOpen);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const likedTrackIds = usePlayerStore((s) => s.likedTrackIds);
@@ -79,14 +136,16 @@ export const ImmersivePlayer: React.FC = () => {
   const neteaseQuality = usePlayerStore((s) => s.neteaseQuality);
   const lxQuality = usePlayerStore((s) => s.lxQuality);
 
+  const isTransitioning = usePlayerStore((s) => s.isTransitioning);
+  const automixVisualRing = usePlayerStore((s) => s.automixVisualRing);
+  const automixVisualBorder = usePlayerStore((s) => s.automixVisualBorder);
+
   const showTranslation = usePlayerStore((s) => s.showTranslation);
   const setShowTranslation = usePlayerStore((s) => s.setShowTranslation);
   const showRoman = usePlayerStore((s) => s.showRoman);
   const setShowRoman = usePlayerStore((s) => s.setShowRoman);
   const lyricFontSize = usePlayerStore((s) => s.lyricFontSize);
   const setLyricFontSize = usePlayerStore((s) => s.setLyricFontSize);
-  const lyricEnableSpring = usePlayerStore((s) => s.lyricEnableSpring);
-  const setLyricEnableSpring = usePlayerStore((s) => s.setLyricEnableSpring);
   const lyricEnableBlur = usePlayerStore((s) => s.lyricEnableBlur);
   const setLyricEnableBlur = usePlayerStore((s) => s.setLyricEnableBlur);
   const bgFlowSpeed = usePlayerStore((s) => s.bgFlowSpeed);
@@ -96,18 +155,156 @@ export const ImmersivePlayer: React.FC = () => {
   const playerLayout = usePlayerStore((s) => s.playerLayout);
   const setPlayerLayout = usePlayerStore((s) => s.setPlayerLayout);
 
-  const [isSeeking, setIsSeeking] = useState(false);
+  const [palette, setPalette] = useState<FlowPalette>(DEFAULT_PALETTE);
+  const [coverStyle, setCoverStyle] = useState<CoverStyle>(() =>
+    localStorage.getItem('melo_player_cover_style') === 'vinyl' ? 'vinyl' : 'card'
+  );
+  const [lyricAnimStyle, setLyricAnimStyle] = useState<LyricAnimStyle>(() => {
+    const saved = localStorage.getItem('melo_lyric_anim_style');
+    if (saved === 'bounce' || saved === 'glow' || saved === 'minimal') return saved;
+    return 'smooth';
+  });
+  const [bgEffectStyle, setBgEffectStyle] = useState<BgEffectStyle>(() => {
+    const saved = localStorage.getItem('melo_bg_effect_style');
+    if (
+      saved === 'soft' ||
+      saved === 'fluid' ||
+      saved === 'aurora' ||
+      saved === 'cover' ||
+      saved === 'particles' ||
+      saved === 'gradient'
+    ) {
+      return saved;
+    }
+    return 'soft';
+  });
+  const [pinControls, setPinControls] = useState<boolean>(
+    () => localStorage.getItem('melo_player_pin_controls') === '1'
+  );
+  const [uiIdle, setUiIdle] = useState(false);
+  const uiIdleRef = useRef(false);
+  const coverCardRef = useRef<HTMLDivElement | null>(null);
+  const shaderRef = useRef<ShaderRendererHandle | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(false);
   const [showCustomPanel, setShowCustomPanel] = useState(false);
   const [showSwitcher, setShowSwitcher] = useState(false);
-  const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showVolPopover, setShowVolPopover] = useState(false);
   const [switcherTab, setSwitcherTab] = useState<SwitcherTab>('quality');
   const [loadingLyricsList, setLoadingLyricsList] = useState(false);
   const [availableQualities, setAvailableQualities] = useState<QualityOption[]>([]);
   const [loadingQualities, setLoadingQualities] = useState(false);
+  const [dragMs, setDragMs] = useState<number | null>(null);
 
-  // Fetch exact real available qualities for current track
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lyricsPaneRef = useRef<HTMLDivElement | null>(null);
+  const lineRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const userScrollUntilRef = useRef<number>(0);
+  const idleTimerRef = useRef<number | null>(null);
+  const scrollRafRef = useRef<number>(0);
+  const wordSpanRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const timeSyncRef = useRef({ baseMs: 0, basePerf: performance.now(), playing: false });
+
+  useEffect(() => {
+    timeSyncRef.current = {
+      baseMs: currentTimeMs,
+      basePerf: performance.now(),
+      playing: isPlaying,
+    };
+  }, [currentTimeMs, isPlaying]);
+
+  const bumpUiActive = () => {
+    if (uiIdleRef.current) {
+      uiIdleRef.current = false;
+      setUiIdle(false);
+    }
+    if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
+    if (!pinControls && !showCustomPanel && !showSwitcher && !showVolPopover) {
+      idleTimerRef.current = window.setTimeout(() => {
+        uiIdleRef.current = true;
+        setUiIdle(true);
+      }, 2800);
+    }
+  };
+
+  useEffect(() => {
+    bumpUiActive();
+    return () => {
+      if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
+    };
+  }, [pinControls, showCustomPanel, showSwitcher, showVolPopover]);
+
+  // Mount zero-dependency WebGL Fragment Shader renderer (5 crisp 60fps effects)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const renderer = createFluidShaderRenderer(canvas);
+    shaderRef.current = renderer;
+    if (renderer) {
+      renderer.setPalette(hexToRgb(palette.base), palette.orbs.map(hexToRgb));
+      renderer.setConfig({
+        mode: bgEffectStyle,
+        speed: bgFlowSpeed,
+        staticMode: bgStaticMode,
+        playing: isPlaying,
+      });
+      renderer.setCoverUrl(currentTrack?.coverUrl);
+    }
+    return () => {
+      renderer?.destroy();
+      shaderRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    shaderRef.current?.setPalette(hexToRgb(palette.base), palette.orbs.map(hexToRgb));
+  }, [palette]);
+
+  useEffect(() => {
+    shaderRef.current?.setConfig({
+      mode: bgEffectStyle,
+      speed: bgFlowSpeed,
+      staticMode: bgStaticMode,
+      playing: isPlaying,
+    });
+  }, [bgEffectStyle, bgFlowSpeed, bgStaticMode, isPlaying]);
+
+  useEffect(() => {
+    shaderRef.current?.setCoverUrl(currentTrack?.coverUrl);
+  }, [currentTrack?.coverUrl]);
+
+  // Sync Rust Dynamic Flow palette & window maximized state
+  useEffect(() => {
+    getFlowPalette().then((p) => {
+      if (p) setPalette(p);
+    });
+    if (!isTauri()) return;
+    getCurrentWindow()
+      .isMaximized()
+      .then(setIsMaximized)
+      .catch(() => {});
+    const onResize = () => {
+      getCurrentWindow()
+        .isMaximized()
+        .then(setIsMaximized)
+        .catch(() => {});
+    };
+    window.addEventListener('resize', onResize);
+    let unlisten: (() => void) | null = null;
+    listen<FlowPalette>('melo-flow-palette', (ev) => {
+      if (ev.payload?.base) setPalette(ev.payload);
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      window.removeEventListener('resize', onResize);
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  // Fetch real available qualities
   useEffect(() => {
     let cancelled = false;
     setAvailableQualities([]);
@@ -118,10 +315,11 @@ export const ImmersivePlayer: React.FC = () => {
       neteaseApi
         .songQualities(currentTrack.rawId)
         .then((res) => {
-          if (cancelled) return;
-          setAvailableQualities(
-            res.qualities?.length ? res.qualities : FALLBACK_NETEASE_QUALITIES
-          );
+          if (!cancelled) {
+            setAvailableQualities(
+              res.qualities?.length ? res.qualities : FALLBACK_NETEASE_QUALITIES
+            );
+          }
         })
         .catch(() => {
           if (!cancelled) setAvailableQualities(FALLBACK_NETEASE_QUALITIES);
@@ -141,224 +339,1051 @@ export const ImmersivePlayer: React.FC = () => {
         }))
       );
     }
-
     return () => {
       cancelled = true;
     };
-  }, [
-    fullPlayerOpen,
-    currentTrack?.id,
-    activePlaybackMeta?.activeEngine,
-    activePlaybackMeta?.lxSourceId,
-  ]);
+  }, [fullPlayerOpen, currentTrack?.id, activePlaybackMeta?.activeEngine, activePlaybackMeta?.lxSourceId, lxSources]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isFullscreen) {
+          toggleFullscreen();
+        } else if (showSwitcher || showCustomPanel || showVolPopover) {
+          setShowSwitcher(false);
+          setShowCustomPanel(false);
+          setShowVolPopover(false);
+        } else {
+          setFullPlayerOpen(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isFullscreen, showSwitcher, showCustomPanel, showVolPopover]);
 
   const toggleFullscreen = async () => {
+    const next = !isFullscreen;
+    setIsFullscreen(next);
     if (isTauri()) {
-      const win = getCurrentWindow();
-      const next = !(await win.isFullscreen().catch(() => false));
-      await win.setFullscreen(next).catch(() => {});
-      setIsFullscreen(next);
-    } else if (document.fullscreenElement) {
-      await document.exitFullscreen().catch(() => {});
-      setIsFullscreen(false);
+      try {
+        await getCurrentWindow().setFullscreen(next);
+      } catch {}
+    } else if (next) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
     } else {
-      await document.documentElement.requestFullscreen().catch(() => {});
-      setIsFullscreen(true);
+      document.exitFullscreen?.().catch(() => {});
     }
   };
 
-  const leaveFullscreenIfNeeded = async () => {
-    if (isFullscreen) {
-      if (isTauri()) {
-        await getCurrentWindow().setFullscreen(false).catch(() => {});
-      } else if (document.fullscreenElement) {
-        await document.exitFullscreen().catch(() => {});
-      }
+  const handleClose = async () => {
+    if (isFullscreen && isTauri()) {
+      try {
+        await getCurrentWindow().setFullscreen(false);
+      } catch {}
       setIsFullscreen(false);
     }
-  };
-
-  const closeAllPopovers = () => {
-    setShowCustomPanel(false);
-    setShowSwitcher(false);
-    setShowMoreMenu(false);
-    setShowVolPopover(false);
-  };
-
-  const exitPlayer = async () => {
-    closeAllPopovers();
-    await leaveFullscreenIfNeeded();
     setFullPlayerOpen(false);
   };
 
-  const navigateDetail = async (target: Parameters<typeof openDetail>[0]) => {
-    closeAllPopovers();
-    await leaveFullscreenIfNeeded();
-    openDetail(target);
-  };
-
-  const openSwitcher = async (initialTab: SwitcherTab = 'quality') => {
-    setShowCustomPanel(false);
-    setShowMoreMenu(false);
-    setShowVolPopover(false);
-    setSwitcherTab(initialTab);
-    setShowSwitcher(true);
-    if (initialTab === 'lyrics' && lyricCandidates.length === 0) {
-      setLoadingLyricsList(true);
-      await audioEngine.fetchLyricCandidates().finally(() => setLoadingLyricsList(false));
+  const activeLineIdx = useMemo(() => {
+    if (!lyrics.length) return -1;
+    let idx = -1;
+    for (let i = 0; i < lyrics.length; i++) {
+      if (lyrics[i].startTime <= currentTimeMs + 80) {
+        idx = i;
+      } else {
+        break;
+      }
     }
-  };
+    return idx;
+  }, [lyrics, currentTimeMs]);
 
-  const handleSwitcherTab = async (tab: SwitcherTab) => {
-    setSwitcherTab(tab);
-    if (tab === 'lyrics' && lyricCandidates.length === 0) {
-      setLoadingLyricsList(true);
-      await audioEngine.fetchLyricCandidates().finally(() => setLoadingLyricsList(false));
-    }
-  };
+  const showInterludeDots = useMemo(() => {
+    if (!lyrics.length) return false;
+    if (activeLineIdx < 0) return lyrics[0].startTime - currentTimeMs > 3000;
+    const cur = lyrics[activeLineIdx];
+    const next = lyrics[activeLineIdx + 1];
+    if (!cur || !next) return false;
+    const end = cur.endTime > cur.startTime ? cur.endTime : cur.startTime + 4000;
+    return currentTimeMs > end + 800 && next.startTime - currentTimeMs > 2500;
+  }, [lyrics, activeLineIdx, currentTimeMs]);
 
+  // Smooth 60fps damped scroll when active lyric line changes (replaces choppy browser scrollIntoView)
   useEffect(() => {
-    if (!fullPlayerOpen) return;
-    if (isTauri()) {
-      getCurrentWindow().isFullscreen().then(setIsFullscreen).catch(() => {});
+    if (activeLineIdx < 0) return;
+    if (Date.now() < userScrollUntilRef.current) return;
+    const pane = lyricsPaneRef.current;
+    const el = lineRefs.current[activeLineIdx];
+    if (!pane || !el) return;
+
+    const targetTop = Math.max(0, el.offsetTop - pane.clientHeight * 0.42 + el.clientHeight * 0.5);
+    if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
+
+    let lastT = performance.now();
+    const tick = (now: number) => {
+      if (Date.now() < userScrollUntilRef.current) return;
+      const dt = Math.min(0.05, (now - lastT) / 1000);
+      lastT = now;
+      const diff = targetTop - pane.scrollTop;
+      if (Math.abs(diff) < 0.8) {
+        pane.scrollTop = targetTop;
+        scrollRafRef.current = 0;
+        return;
+      }
+      pane.scrollTop += diff * (1 - Math.exp(-dt * 9.5));
+      scrollRafRef.current = requestAnimationFrame(tick);
+    };
+    scrollRafRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
+    };
+  }, [activeLineIdx]);
+
+  // 60fps silky-smooth word-by-word animation driven directly by continuous audio clock (zero 250ms stutter)
+  useEffect(() => {
+    const activeLine = activeLineIdx >= 0 ? lyrics[activeLineIdx] : null;
+    if (
+      !activeLine ||
+      !Array.isArray(activeLine.words) ||
+      activeLine.words.length <= 1 ||
+      !activeLine.words.some((w) => w.endTime > w.startTime)
+    ) {
+      return;
     }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (showSwitcher || showCustomPanel || showMoreMenu || showVolPopover) {
-          closeAllPopovers();
+    let rafId = 0;
+    const words = activeLine.words;
+    let smoothMs = audioEngine.getPreciseTimeMs();
+    let lastPerf = performance.now();
+
+    const updateWords = (nowPerf: number) => {
+      const dtMs = Math.min(48, Math.max(0, nowPerf - lastPerf));
+      lastPerf = nowPerf;
+      const realMs = audioEngine.getPreciseTimeMs();
+
+      if (isPlaying) {
+        // Advance continuously at real-time speed and gently absorb tiny audio-clock jitter
+        smoothMs += dtMs;
+        const drift = realMs - smoothMs;
+        if (Math.abs(drift) > 120) {
+          smoothMs = realMs;
         } else {
-          exitPlayer();
+          smoothMs += drift * 0.16;
         }
-      } else if (e.key === 'F11') {
-        e.preventDefault();
-        toggleFullscreen();
+      } else {
+        smoothMs = realMs;
+      }
+
+      for (let i = 0; i < words.length; i++) {
+        const span = wordSpanRefs.current[i];
+        if (!span) continue;
+        const w = words[i];
+        const wDur = Math.max(40, w.endTime - w.startTime);
+
+        if (smoothMs >= w.endTime) {
+          if (span.className !== 'melo-player-word is-sung') {
+            span.className = 'melo-player-word is-sung';
+          }
+          if (span.style.transform) span.style.transform = '';
+          if (lyricAnimStyle === 'glow') {
+            span.style.textShadow = '0 0 8px rgba(255, 255, 255, 0.25)';
+          } else if (span.style.textShadow) {
+            span.style.textShadow = '';
+          }
+        } else if (smoothMs >= w.startTime) {
+          const p = Math.min(1, Math.max(0, (smoothMs - w.startTime) / wDur));
+          const pct = p * 100;
+          if (span.className !== 'melo-player-word is-current') {
+            span.className = 'melo-player-word is-current';
+          }
+          span.style.setProperty('--w-pct', `${pct.toFixed(2)}%`);
+
+          // Continuous bell curve arc (0 -> 1 -> 0) prevents discrete start/end snapping jitter
+          const arc = Math.sin(p * Math.PI);
+          if (lyricAnimStyle === 'smooth') {
+            const lift = -1.8 * arc;
+            span.style.transform = `translate3d(0, ${lift.toFixed(2)}px, 0)`;
+            span.style.textShadow =
+              wDur >= 650 && arc > 0.15
+                ? `0 0 ${(14 * arc).toFixed(1)}px rgba(255, 255, 255, ${(0.48 * arc).toFixed(2)})`
+                : '';
+          } else if (lyricAnimStyle === 'bounce') {
+            const lift = -4.2 * arc;
+            const sc = 1 + 0.065 * arc;
+            span.style.transform = `translate3d(0, ${lift.toFixed(2)}px, 0) scale(${sc.toFixed(4)})`;
+            span.style.textShadow =
+              arc > 0.2
+                ? `0 0 ${(16 * arc).toFixed(1)}px rgba(255, 255, 255, ${(0.5 * arc).toFixed(2)})`
+                : '';
+          } else if (lyricAnimStyle === 'glow') {
+            const lift = -1.2 * arc;
+            span.style.transform = `translate3d(0, ${lift.toFixed(2)}px, 0)`;
+            span.style.textShadow = `0 0 ${(10 + 8 * arc).toFixed(1)}px rgba(255, 255, 255, ${(0.45 + 0.3 * arc).toFixed(2)}), 0 0 ${(18 + 10 * arc).toFixed(1)}px var(--melo-flow-accent, rgba(124, 196, 255, 0.8))`;
+          } else {
+            if (span.style.transform) span.style.transform = '';
+            if (span.style.textShadow) span.style.textShadow = '';
+          }
+        } else {
+          if (span.className !== 'melo-player-word') {
+            span.className = 'melo-player-word';
+          }
+          if (span.style.transform) span.style.transform = '';
+          if (span.style.textShadow) span.style.textShadow = '';
+        }
+      }
+      if (isPlaying) {
+        rafId = requestAnimationFrame(updateWords);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [fullPlayerOpen, showCustomPanel, showSwitcher, showMoreMenu, showVolPopover, isFullscreen]);
+    rafId = requestAnimationFrame(updateWords);
+    return () => cancelAnimationFrame(rafId);
+  }, [activeLineIdx, lyrics, isPlaying, lyricAnimStyle]);
 
-  const displayLyrics = useMemo(
-    () =>
-      lyrics.map((line) => ({
-        ...line,
-        words: line.words.map((w) => ({ ...w })),
-        translatedLyric: showTranslation ? line.translatedLyric : '',
-        romanLyric: showRoman ? line.romanLyric : '',
-      })),
-    [lyrics, showTranslation, showRoman]
-  );
+  if (!fullPlayerOpen) return null;
 
-  if (!fullPlayerOpen || !currentTrack) return null;
+  const isLiked = currentTrack ? likedTrackIds.includes(currentTrack.id) : false;
+  const shownMs = dragMs !== null ? dragMs : currentTimeMs;
+  const pct = durationMs > 0 ? Math.min(100, (shownMs / durationMs) * 100) : 0;
 
-  const isLiked = likedTrackIds.includes(currentTrack.id);
-  const showCoverCol = playerLayout !== 'lyrics';
-  const showLyricsCol = playerLayout !== 'cover';
-
-  const artistList =
-    currentTrack.artists && currentTrack.artists.length > 0
+  const artistList = currentTrack
+    ? currentTrack.artists && currentTrack.artists.length > 0
       ? currentTrack.artists
       : currentTrack.artist
           .split(/\s*[/、]\s*/)
           .filter(Boolean)
-          .map((name) => ({ id: undefined, name }));
+          .map((name) => ({ id: undefined, name }))
+    : [];
 
-  const readyLxSources = lxSources.filter((s) => s.status === 'ready');
-
-  const handleSeekChange = (val: number) => {
-    setIsSeeking(true);
-    audioEngine.seek(val);
-    window.setTimeout(() => setIsSeeking(false), 120);
+  const openSwitcher = async (tab: SwitcherTab) => {
+    setSwitcherTab(tab);
+    setShowSwitcher(true);
+    setShowCustomPanel(false);
+    setShowVolPopover(false);
+    if (tab === 'lyrics' && lyricCandidates.length === 0) {
+      setLoadingLyricsList(true);
+      await audioEngine.fetchLyricCandidates().catch(() => {});
+      setLoadingLyricsList(false);
+    }
   };
 
-  const progressPct =
-    durationMs > 0 ? Math.min(100, Math.max(0, (currentTimeMs / durationMs) * 100)) : 0;
+  const handleCoverMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (coverStyle === 'vinyl' || !isPlaying || !coverCardRef.current) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const nx = (e.clientX - rect.left) / rect.width - 0.5;
+    const ny = (e.clientY - rect.top) / rect.height - 0.5;
+    coverCardRef.current.style.transform = `rotateX(${(-ny * 9).toFixed(2)}deg) rotateY(${(nx * 9).toFixed(2)}deg)`;
+  };
+
+  const handleCoverLeave = () => {
+    if (coverCardRef.current) {
+      coverCardRef.current.style.transform = '';
+    }
+  };
+
+  const playModeTitle =
+    playMode === 'shuffle'
+      ? '智能随机'
+      : playMode === 'single'
+      ? '单曲循环'
+      : playMode === 'loop'
+      ? '列表循环'
+      : '顺序播放';
+  const playModeIcon =
+    playMode === 'shuffle' ? (
+      <ArrowShuffle20Regular />
+    ) : playMode === 'single' ? (
+      <ArrowRepeat120Regular />
+    ) : playMode === 'loop' ? (
+      <ArrowRepeatAll20Regular />
+    ) : (
+      <ArrowRepeatAllOff20Regular />
+    );
+
+  const qualityPillText = formatQualityWithKhz(activePlaybackMeta, currentTrack);
+  const useFullscreenUnderCover = isFullscreen && playerLayout !== 'lyrics';
+
+  const rootStyle = {
+    '--melo-flow-base': palette.base,
+    '--melo-flow-accent': palette.accent,
+  } as React.CSSProperties;
 
   return (
     <div
-      className={`am-overlay ${isFullscreen ? 'is-fullscreen' : ''}`}
-      onClick={() => {
-        if (showMoreMenu) setShowMoreMenu(false);
-        if (showVolPopover) setShowVolPopover(false);
+      className={`melo-player-overlay ${uiIdle ? 'ui-idle' : ''} ${isFullscreen ? 'is-fullscreen' : ''}`}
+      style={rootStyle}
+      onMouseMove={bumpUiActive}
+      onClick={bumpUiActive}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        if (currentTrack) {
+          openContextMenu(e.clientX, e.clientY, currentTrack);
+        }
       }}
     >
-      {/* Fluid Dynamic Background */}
-      <div className="am-bg-layer">
-        {currentTrack.coverUrl ? (
-          <BackgroundRender
-            style={{ width: '100%', height: '100%' }}
-            album={currentTrack.coverUrl}
-            playing={isPlaying && !bgStaticMode}
-            staticMode={bgStaticMode}
-            fps={30}
-            flowSpeed={bgFlowSpeed}
-            hasLyric={showLyricsCol && displayLyrics.length > 0}
-            renderScale={0.55}
-          />
-        ) : (
-          <div
-            style={{
-              width: '100%',
-              height: '100%',
-              background:
-                'radial-gradient(circle at 25% 30%, #4b2d7a, transparent 55%), radial-gradient(circle at 75% 75%, #8c234b, transparent 55%), #0c0c14',
-            }}
-          />
-        )}
-      </div>
-      <div className="am-bg-vignette" />
+      {/* 60fps Hardware-Upscaled 96x64 Fluid Canvas */}
+      <canvas ref={canvasRef} className="melo-player-flow-canvas" />
+      <div className="melo-player-flow-vignette" />
+      {isTransitioning && automixVisualRing && <div className="melo-player-automix-ring" />}
 
-      {/* Subtle Top-Left Back + Top-Right Minimal Corner Actions */}
-      <div className="am-corner-bar" data-tauri-drag-region>
-        <div className="am-corner-icons">
-          <button className="am-corner-btn" onClick={exitPlayer} title="返回主页 (Esc)">
-            <ChevronDown20Regular />
-          </button>
-        </div>
-        <div style={{ flex: 1, height: '100%' }} data-tauri-drag-region />
-        <div className="am-corner-icons">
+      {/* Edge Previous / Next Chevrons */}
+      <button
+        className="melo-player-edge-nav left"
+        onClick={(e) => {
+          e.stopPropagation();
+          audioEngine.previous();
+        }}
+        disabled={!currentTrack}
+        title="上一首"
+      >
+        <ChevronLeft28Regular />
+      </button>
+      <button
+        className="melo-player-edge-nav right"
+        onClick={(e) => {
+          e.stopPropagation();
+          audioEngine.next();
+        }}
+        disabled={!currentTrack}
+        title="下一首"
+      >
+        <ChevronRight28Regular />
+      </button>
+
+      {/* Auto-Hiding Draggable WinUI 3 Top Bar (Icon-only clean controls) */}
+      <header className="melo-player-topbar" data-tauri-drag-region>
+        <button
+          className="melo-player-fluent-btn icon-only"
+          onClick={handleClose}
+          title="收起播放页 (Esc)"
+          aria-label="收起播放页"
+        >
+          <ChevronDown20Regular />
+        </button>
+
+        <div className="melo-player-topbar-right">
           <button
-            className={`am-corner-btn ${showCustomPanel ? 'active' : ''}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowSwitcher(false);
-              setShowMoreMenu(false);
+            className={`melo-player-fluent-btn icon-only ${showCustomPanel ? 'active' : ''}`}
+            onClick={() => {
               setShowCustomPanel((v) => !v);
+              setShowSwitcher(false);
+              setShowVolPopover(false);
             }}
-            title="播放页自定义"
+            title="播放页外观"
+            aria-label="播放页外观"
           >
             <Options16Regular />
           </button>
           <button
-            className="am-corner-btn"
+            className="melo-player-fluent-btn icon-only"
             onClick={toggleFullscreen}
-            title={isFullscreen ? '退出全屏 (F11)' : '全屏 (F11)'}
+            title={isFullscreen ? '退出全屏' : '全屏'}
+            aria-label={isFullscreen ? '退出全屏' : '全屏'}
           >
             {isFullscreen ? <FullScreenMinimize16Regular /> : <FullScreenMaximize16Regular />}
           </button>
-          <button className="am-corner-btn" onClick={exitPlayer} title="收起播放页 (Esc)">
-            <Dismiss16Regular />
-          </button>
+
+          {isTauri() && !isFullscreen && (
+            <div className="melo-player-win-controls">
+              <button
+                className="melo-player-win-btn"
+                title="最小化"
+                aria-label="最小化"
+                onClick={() => getCurrentWindow().minimize().catch(() => {})}
+              >
+                <Subtract16Regular />
+              </button>
+              <button
+                className="melo-player-win-btn"
+                title={isMaximized ? '还原' : '最大化'}
+                aria-label="最大化"
+                onClick={async () => {
+                  await getCurrentWindow().toggleMaximize().catch(() => {});
+                  getCurrentWindow().isMaximized().then(setIsMaximized).catch(() => {});
+                }}
+              >
+                {isMaximized ? <SquareMultiple16Regular /> : <Maximize16Regular />}
+              </button>
+              <button
+                className="melo-player-win-btn close"
+                title="关闭"
+                aria-label="关闭"
+                onClick={() => getCurrentWindow().close().catch(() => {})}
+              >
+                <Dismiss16Regular />
+              </button>
+            </div>
+          )}
         </div>
+      </header>
+
+      {/* Main Stage (Clean Cover + 60fps Lyrics) */}
+      <div
+        className={`melo-player-body ${
+          playerLayout === 'cover'
+            ? 'layout-cover'
+            : playerLayout === 'lyrics'
+            ? 'layout-centered'
+            : ''
+        }`}
+      >
+        {playerLayout !== 'lyrics' && (
+          <section className="melo-player-cover-col">
+            <div
+              className="melo-player-cover-stage"
+              onMouseMove={handleCoverMove}
+              onMouseLeave={handleCoverLeave}
+              onClick={() => audioEngine.togglePlay()}
+              title={isPlaying ? '点击暂停' : '点击播放'}
+              style={{ cursor: 'pointer' }}
+            >
+              <div
+                ref={coverCardRef}
+                className={`melo-player-cover-card ${coverStyle === 'vinyl' ? 'style-vinyl' : ''} ${
+                  !isPlaying ? 'is-paused' : ''
+                } ${isTransitioning && automixVisualBorder ? 'is-mixing-border' : ''}`}
+              >
+                {currentTrack?.coverUrl ? (
+                  <img src={currentTrack.coverUrl} alt={currentTrack.title} />
+                ) : (
+                  <div className="melo-player-cover-fallback">
+                    <MusicNote224Regular style={{ fontSize: 64 }} />
+                  </div>
+                )}
+                {coverStyle === 'vinyl' && <div className="melo-player-cover-vinyl-hole" />}
+              </div>
+            </div>
+
+            {useFullscreenUnderCover && (
+              <div className="melo-player-fs-controls" onMouseEnter={bumpUiActive}>
+                <div className="melo-player-fs-meta">
+                  <div className="melo-player-fs-meta-text">
+                    <div className="melo-player-fs-title-row">
+                      <span className="melo-player-fs-title">
+                        {currentTrack ? currentTrack.title : '未在播放'}
+                      </span>
+                      {qualityPillText && (
+                        <button
+                          className="melo-player-quality-pill"
+                          onClick={() => openSwitcher('quality')}
+                          title="点击切换音质、音源或歌词"
+                        >
+                          {qualityPillText}
+                        </button>
+                      )}
+                    </div>
+                    <div className="melo-player-fs-artist">
+                      {artistList.length > 0
+                        ? artistList.map((ar, i) => (
+                            <React.Fragment key={`fs_${ar.name}_${i}`}>
+                              {i > 0 && ' / '}
+                              <span
+                                className="melo-player-artist-link"
+                                onClick={() => {
+                                  if (!currentTrack) return;
+                                  handleClose();
+                                  openDetail({
+                                    type: 'artist',
+                                    id: ar.id,
+                                    name: ar.name,
+                                    source: currentTrack.source,
+                                  });
+                                }}
+                              >
+                                {ar.name}
+                              </span>
+                            </React.Fragment>
+                          ))
+                        : 'Melo'}
+                      {currentTrack?.album && (
+                        <>
+                          {' — '}
+                          <span
+                            className="melo-player-artist-link"
+                            onClick={() => {
+                              handleClose();
+                              openDetail({
+                                type: 'album',
+                                id: currentTrack.albumId,
+                                name: currentTrack.album,
+                                source: currentTrack.source,
+                              });
+                            }}
+                          >
+                            {currentTrack.album}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    className="melo-player-ctrl-btn"
+                    onClick={() => currentTrack && toggleLikeTrack(currentTrack)}
+                    onContextMenu={(e) => {
+                      if (!currentTrack) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      openPlaylistPicker(currentTrack);
+                    }}
+                    disabled={!currentTrack}
+                    title={isLiked ? '取消喜欢（右键选歌单）' : '喜欢（右键选歌单）'}
+                    style={{ color: isLiked ? '#ff4d5e' : 'rgba(255,255,255,0.84)' }}
+                  >
+                    {isLiked ? <Heart20Filled /> : <Heart20Regular />}
+                  </button>
+                </div>
+
+                <div className="melo-player-progress-inline">
+                  <span>{formatMs(shownMs)}</span>
+                  <input
+                    type="range"
+                    className="melo-player-slider"
+                    min={0}
+                    max={Math.max(durationMs, 1)}
+                    value={Math.min(shownMs, Math.max(durationMs, 1))}
+                    style={{
+                      background: `linear-gradient(to right, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.92) ${pct}%, rgba(255,255,255,0.22) ${pct}%, rgba(255,255,255,0.22) 100%)`,
+                    }}
+                    onChange={(e) => setDragMs(Number(e.target.value))}
+                    onMouseUp={(e) => {
+                      const v = Number((e.target as HTMLInputElement).value);
+                      setDragMs(null);
+                      audioEngine.seek(v);
+                    }}
+                    disabled={!currentTrack}
+                  />
+                  <span>{formatMs(durationMs)}</span>
+                </div>
+
+                <div className="melo-player-fs-transport">
+                  <button
+                    className={`melo-player-ctrl-btn ${playMode !== 'sequence' ? 'active' : ''}`}
+                    onClick={cyclePlayMode}
+                    title={playModeTitle}
+                  >
+                    {playModeIcon}
+                  </button>
+                  <button
+                    className="melo-player-ctrl-btn"
+                    onClick={() => audioEngine.previous()}
+                    disabled={!currentTrack}
+                    title="上一首"
+                  >
+                    <Previous20Filled />
+                  </button>
+                  <button
+                    className="melo-player-play-btn"
+                    style={{ width: 44, height: 44 }}
+                    onClick={() => audioEngine.togglePlay()}
+                    disabled={!currentTrack}
+                    title={isPlaying ? '暂停' : '播放'}
+                  >
+                    {isPlaying ? <Pause20Filled /> : <Play20Filled />}
+                  </button>
+                  <button
+                    className="melo-player-ctrl-btn"
+                    onClick={() => audioEngine.next()}
+                    disabled={!currentTrack}
+                    title="下一首"
+                  >
+                    <Next20Filled />
+                  </button>
+                  <button
+                    className={`melo-player-ctrl-btn ${showVolPopover ? 'active' : ''}`}
+                    onClick={() => {
+                      setShowVolPopover((v) => !v);
+                      setShowSwitcher(false);
+                      setShowCustomPanel(false);
+                    }}
+                    title="音量"
+                  >
+                    {muted || volume === 0 ? <SpeakerMute16Regular /> : <Speaker216Regular />}
+                  </button>
+                </div>
+
+                <div className="melo-player-fs-tools">
+                  <button
+                    className={`melo-player-ctrl-btn ${showTranslation ? 'active' : ''}`}
+                    onClick={() => setShowTranslation(!showTranslation)}
+                    title={showTranslation ? '隐藏翻译' : '显示翻译'}
+                  >
+                    <Translate16Regular />
+                  </button>
+                  <button
+                    className="melo-player-ctrl-btn"
+                    onClick={() => openSwitcher('lyrics')}
+                    title="切换歌词来源"
+                  >
+                    <TextQuote16Regular />
+                  </button>
+                  <button
+                    className="melo-player-ctrl-btn"
+                    onClick={() => currentTrack && openPlaylistPicker(currentTrack)}
+                    disabled={!currentTrack}
+                    title="添加到歌单"
+                  >
+                    <AddSquareMultiple16Regular />
+                  </button>
+                  <button
+                    className="melo-player-ctrl-btn"
+                    onClick={() => currentTrack && downloadTrackToLocal(currentTrack)}
+                    disabled={!currentTrack}
+                    title={currentTrack?.source === 'local' ? '打开文件位置' : '下载到本地'}
+                  >
+                    <ArrowDownload16Regular />
+                  </button>
+                  <button
+                    className="melo-player-ctrl-btn"
+                    onClick={() => setLyricCardOpen(true)}
+                    disabled={!currentTrack}
+                    title="生成歌词卡片"
+                  >
+                    <Image16Regular />
+                  </button>
+                </div>
+
+                {showVolPopover && (
+                  <div
+                    className="melo-player-winui-flyout melo-player-vol-popover"
+                    style={{ right: 0, bottom: 96, width: 184, padding: '8px 14px 8px 10px' }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <button
+                        className="melo-player-ctrl-btn"
+                        onClick={() => audioEngine.toggleMute()}
+                        style={{ width: 28, height: 28 }}
+                      >
+                        {muted || volume === 0 ? <SpeakerMute16Regular /> : <Speaker216Regular />}
+                      </button>
+                      <input
+                        type="range"
+                        className="melo-player-slider"
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        value={muted ? 0 : volume}
+                        style={{
+                          background: `linear-gradient(to right, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.92) ${
+                            (muted ? 0 : volume) * 100
+                          }%, rgba(255,255,255,0.22) ${(muted ? 0 : volume) * 100}%, rgba(255,255,255,0.22) 100%)`,
+                        }}
+                        onChange={(e) => audioEngine.setVolume(Number(e.target.value))}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
+        {playerLayout !== 'cover' && (
+          <section
+            ref={lyricsPaneRef}
+            className={`melo-player-lyrics-pane anim-${lyricAnimStyle}`}
+            onWheel={() => {
+              userScrollUntilRef.current = Date.now() + 3500;
+            }}
+          >
+            {lyrics.length === 0 ? (
+              <div className="melo-player-lyrics-empty">
+                <span>暂无歌词</span>
+                <button className="melo-player-fluent-btn" onClick={() => openSwitcher('lyrics')}>
+                  搜索其他歌词源
+                </button>
+              </div>
+            ) : (
+              <>
+                {showInterludeDots && activeLineIdx < 0 && (
+                  <div className="melo-player-gap-dots">
+                    <span className="melo-player-gap-dot" />
+                    <span className="melo-player-gap-dot" />
+                    <span className="melo-player-gap-dot" />
+                  </div>
+                )}
+
+                {lyrics.map((line, idx) => {
+                  const isActive = idx === activeLineIdx;
+                  const dist = activeLineIdx >= 0 ? Math.abs(idx - activeLineIdx) : 2;
+                  const opacity = isActive ? 1 : Math.max(0.24, 0.66 - dist * 0.1);
+                  const depthBlur =
+                    lyricEnableBlur && !isActive && dist <= 7
+                      ? Math.min(3.8, dist * 0.88)
+                      : lyricEnableBlur && !isActive
+                      ? 3.8
+                      : 0;
+                  const hasWords =
+                    Array.isArray(line.words) &&
+                    line.words.length > 1 &&
+                    line.words.some((w) => w.endTime > w.startTime);
+
+                  return (
+                    <React.Fragment key={`${line.startTime}_${idx}`}>
+                      <div
+                        ref={(el) => {
+                          lineRefs.current[idx] = el;
+                        }}
+                        className={`melo-player-lyric-line ${isActive ? 'is-active' : ''} ${
+                          line.isBG ? 'is-bg' : ''
+                        }`}
+                        style={{
+                          fontSize: `${lyricFontSize}px`,
+                          opacity,
+                          filter: depthBlur > 0 ? `blur(${depthBlur.toFixed(2)}px)` : undefined,
+                        }}
+                        onClick={() => {
+                          userScrollUntilRef.current = 0;
+                          audioEngine.seek(line.startTime);
+                        }}
+                      >
+                        <div className="melo-player-lyric-main">
+                          {isActive && hasWords ? (
+                            line.words.map((w, wi) => (
+                              <span
+                                key={wi}
+                                ref={(el) => {
+                                  wordSpanRefs.current[wi] = el;
+                                }}
+                                className="melo-player-word"
+                              >
+                                {w.word}
+                              </span>
+                            ))
+                          ) : (
+                            line.words.map((w) => w.word).join('')
+                          )}
+                        </div>
+
+                        {showRoman && line.romanLyric && (
+                          <div className="melo-player-lyric-sub" style={{ opacity: 0.78 }}>
+                            {line.romanLyric}
+                          </div>
+                        )}
+                        {showTranslation && line.translatedLyric && (
+                          <div className="melo-player-lyric-sub">{line.translatedLyric}</div>
+                        )}
+                      </div>
+
+                      {showInterludeDots && idx === activeLineIdx && (
+                        <div className="melo-player-gap-dots">
+                          <span className="melo-player-gap-dot" />
+                          <span className="melo-player-gap-dot" />
+                          <span className="melo-player-gap-dot" />
+                        </div>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </>
+            )}
+          </section>
+        )}
       </div>
 
-      {/* Custom Appearance Popover */}
+      {/* Floating Bottom Control Bar (hidden in fullscreen split/cover when controls sit under cover) */}
+      {!useFullscreenUnderCover && (
+      <div className="melo-player-floating-dock-wrap" onMouseEnter={bumpUiActive}>
+        <div className="melo-player-floating-dock">
+          <div className="melo-player-dock-top-row">
+            <div className="melo-player-dock-meta">
+              <div className="melo-player-dock-title-row">
+                <span className="melo-player-dock-title">
+                  {currentTrack ? currentTrack.title : '未在播放'}
+                </span>
+                {qualityPillText && (
+                  <button
+                    className="melo-player-quality-pill"
+                    onClick={() => openSwitcher('quality')}
+                    title="点击切换音质、音源或歌词"
+                  >
+                    {qualityPillText}
+                  </button>
+                )}
+              </div>
+              <div className="melo-player-dock-artist">
+                {artistList.length > 0
+                  ? artistList.map((ar, i) => (
+                      <React.Fragment key={`${ar.name}_${i}`}>
+                        {i > 0 && ' / '}
+                        <span
+                          className="melo-player-artist-link"
+                          onClick={() => {
+                            if (!currentTrack) return;
+                            handleClose();
+                            openDetail({
+                              type: 'artist',
+                              id: ar.id,
+                              name: ar.name,
+                              source: currentTrack.source,
+                            });
+                          }}
+                        >
+                          {ar.name}
+                        </span>
+                      </React.Fragment>
+                    ))
+                  : 'Melo'}
+                {currentTrack?.album && (
+                  <>
+                    {' — '}
+                    <span
+                      className="melo-player-artist-link"
+                      onClick={() => {
+                        handleClose();
+                        openDetail({
+                          type: 'album',
+                          id: currentTrack.albumId,
+                          name: currentTrack.album,
+                          source: currentTrack.source,
+                        });
+                      }}
+                    >
+                      {currentTrack.album}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="melo-player-dock-controls">
+              <button
+                className="melo-player-ctrl-btn"
+                onClick={() => currentTrack && toggleLikeTrack(currentTrack)}
+                onContextMenu={(e) => {
+                  if (!currentTrack) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openPlaylistPicker(currentTrack);
+                }}
+                disabled={!currentTrack}
+                title={isLiked ? '取消喜欢（右键选歌单）' : '喜欢（右键选歌单）'}
+                style={{ color: isLiked ? '#ff4d5e' : 'rgba(255,255,255,0.82)' }}
+              >
+                {isLiked ? <Heart20Filled /> : <Heart20Regular />}
+              </button>
+              <button
+                className="melo-player-ctrl-btn"
+                onClick={() => audioEngine.previous()}
+                disabled={!currentTrack}
+                title="上一首"
+              >
+                <Previous20Filled />
+              </button>
+              <button
+                className="melo-player-play-btn"
+                onClick={() => audioEngine.togglePlay()}
+                disabled={!currentTrack}
+                title={isPlaying ? '暂停' : '播放'}
+              >
+                {isPlaying ? <Pause20Filled /> : <Play20Filled />}
+              </button>
+              <button
+                className="melo-player-ctrl-btn"
+                onClick={() => audioEngine.next()}
+                disabled={!currentTrack}
+                title="下一首"
+              >
+                <Next20Filled />
+              </button>
+              <button
+                className={`melo-player-ctrl-btn ${playMode !== 'sequence' ? 'active' : ''}`}
+                onClick={cyclePlayMode}
+                title={playModeTitle}
+              >
+                {playModeIcon}
+              </button>
+            </div>
+
+            <div className="melo-player-dock-tools">
+              <button
+                className={`melo-player-ctrl-btn ${showVolPopover ? 'active' : ''}`}
+                onClick={() => {
+                  setShowVolPopover((v) => !v);
+                  setShowSwitcher(false);
+                  setShowCustomPanel(false);
+                }}
+                title="音量"
+              >
+                {muted || volume === 0 ? <SpeakerMute16Regular /> : <Speaker216Regular />}
+              </button>
+              <button
+                className={`melo-player-ctrl-btn ${showTranslation ? 'active' : ''}`}
+                onClick={() => setShowTranslation(!showTranslation)}
+                title={showTranslation ? '隐藏翻译' : '显示翻译'}
+              >
+                <Translate16Regular />
+              </button>
+              <button
+                className="melo-player-ctrl-btn"
+                onClick={() => openSwitcher('lyrics')}
+                title="切换歌词来源"
+              >
+                <TextQuote16Regular />
+              </button>
+              <button
+                className="melo-player-ctrl-btn"
+                onClick={() => currentTrack && openPlaylistPicker(currentTrack)}
+                disabled={!currentTrack}
+                title="添加到歌单"
+              >
+                <AddSquareMultiple16Regular />
+              </button>
+              <button
+                className="melo-player-ctrl-btn"
+                onClick={() => currentTrack && downloadTrackToLocal(currentTrack)}
+                disabled={!currentTrack}
+                title={currentTrack?.source === 'local' ? '打开文件位置' : '下载到本地'}
+              >
+                <ArrowDownload16Regular />
+              </button>
+              <button
+                className="melo-player-ctrl-btn"
+                onClick={() => setLyricCardOpen(true)}
+                disabled={!currentTrack}
+                title="生成歌词卡片"
+              >
+                <Image16Regular />
+              </button>
+            </div>
+          </div>
+
+          <div className="melo-player-progress-inline">
+            <span>{formatMs(shownMs)}</span>
+            <input
+              type="range"
+              className="melo-player-slider"
+              min={0}
+              max={Math.max(durationMs, 1)}
+              value={Math.min(shownMs, Math.max(durationMs, 1))}
+              style={{
+                background: `linear-gradient(to right, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.92) ${pct}%, rgba(255,255,255,0.22) ${pct}%, rgba(255,255,255,0.22) 100%)`,
+              }}
+              onChange={(e) => setDragMs(Number(e.target.value))}
+              onMouseUp={(e) => {
+                const v = Number((e.target as HTMLInputElement).value);
+                setDragMs(null);
+                audioEngine.seek(v);
+              }}
+              disabled={!currentTrack}
+            />
+            <span>{formatMs(durationMs)}</span>
+          </div>
+
+          {showVolPopover && (
+            <div
+              className="melo-player-winui-flyout melo-player-vol-popover"
+              style={{ right: 10, bottom: 100, width: 184, padding: '8px 14px 8px 10px' }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <button
+                  className="melo-player-ctrl-btn"
+                  onClick={() => audioEngine.toggleMute()}
+                  style={{ width: 28, height: 28 }}
+                >
+                  {muted || volume === 0 ? <SpeakerMute16Regular /> : <Speaker216Regular />}
+                </button>
+                <input
+                  type="range"
+                  className="melo-player-slider"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={muted ? 0 : volume}
+                  style={{
+                    background: `linear-gradient(to right, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.92) ${
+                      (muted ? 0 : volume) * 100
+                    }%, rgba(255,255,255,0.22) ${(muted ? 0 : volume) * 100}%, rgba(255,255,255,0.22) 100%)`,
+                  }}
+                  onChange={(e) => audioEngine.setVolume(Number(e.target.value))}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+      )}
+
+      {/* WinUI 3 / Fluent 2 Appearance Flyout (Fig. 1 Rework) */}
       {showCustomPanel && (
-        <div className="am-custom-panel" onClick={(e) => e.stopPropagation()}>
-          <div className="am-custom-row">
-            <span>布局</span>
-            <div className="am-seg-group">
+        <div className="melo-player-winui-flyout" style={{ top: 52, right: 18, width: 386 }}>
+          <div className="melo-player-flyout-header">
+            <span>播放页外观</span>
+            <button
+              className="melo-player-ctrl-btn"
+              style={{ width: 26, height: 26 }}
+              onClick={() => setShowCustomPanel(false)}
+            >
+              <Dismiss16Regular />
+            </button>
+          </div>
+
+          <div className="melo-player-setting-row">
+            <span>封面样式</span>
+            <div className="melo-player-winui-seg">
+              <button
+                className={coverStyle === 'card' ? 'active' : ''}
+                onClick={() => {
+                  setCoverStyle('card');
+                  localStorage.setItem('melo_player_cover_style', 'card');
+                }}
+              >
+                圆角封面
+              </button>
+              <button
+                className={coverStyle === 'vinyl' ? 'active' : ''}
+                onClick={() => {
+                  setCoverStyle('vinyl');
+                  localStorage.setItem('melo_player_cover_style', 'vinyl');
+                }}
+              >
+                黑胶旋转
+              </button>
+            </div>
+          </div>
+
+          <div className="melo-player-setting-row">
+            <span>页面布局</span>
+            <div className="melo-player-winui-seg">
+              <button
+                className={playerLayout === 'split' ? 'active' : ''}
+                onClick={() => setPlayerLayout('split')}
+              >
+                双栏
+              </button>
+              <button
+                className={playerLayout === 'lyrics' ? 'active' : ''}
+                onClick={() => setPlayerLayout('lyrics')}
+              >
+                居中
+              </button>
+              <button
+                className={playerLayout === 'cover' ? 'active' : ''}
+                onClick={() => setPlayerLayout('cover')}
+              >
+                仅封面
+              </button>
+            </div>
+          </div>
+
+          <div className="melo-player-setting-row">
+            <span>背景动效</span>
+            <div className="melo-player-winui-seg">
               {(
                 [
-                  ['split', '双栏'],
-                  ['lyrics', '纯歌词'],
-                  ['cover', '纯封面'],
+                  ['soft', '流光'],
+                  ['fluid', '液态'],
+                  ['aurora', '极光'],
+                  ['cover', '漫射'],
+                  ['particles', '星尘'],
+                  ['gradient', '渐变'],
                 ] as const
-              ).map(([val, label]) => (
+              ).map(([id, label]) => (
                 <button
-                  key={val}
-                  className={`am-seg-btn ${playerLayout === val ? 'active' : ''}`}
-                  onClick={() => setPlayerLayout(val)}
+                  key={id}
+                  className={bgEffectStyle === id ? 'active' : ''}
+                  onClick={() => {
+                    setBgEffectStyle(id);
+                    localStorage.setItem('melo_bg_effect_style', id);
+                  }}
                 >
                   {label}
                 </button>
@@ -366,138 +1391,187 @@ export const ImmersivePlayer: React.FC = () => {
             </div>
           </div>
 
-          <div className="am-custom-row">
-            <span>字号 ({lyricFontSize}px)</span>
+          <div className="melo-player-setting-row">
+            <span>歌词动效</span>
+            <div className="melo-player-winui-seg">
+              {(
+                [
+                  ['smooth', '柔光'],
+                  ['bounce', '跃动'],
+                  ['glow', '辉光'],
+                  ['minimal', '极简'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  className={lyricAnimStyle === id ? 'active' : ''}
+                  onClick={() => {
+                    setLyricAnimStyle(id);
+                    localStorage.setItem('melo_lyric_anim_style', id);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="melo-player-setting-row">
+            <span>歌词字号 ({lyricFontSize}px)</span>
             <input
               type="range"
-              className="am-slider"
-              style={{ width: 130 }}
+              className="melo-player-slider"
               min={20}
-              max={44}
+              max={42}
               value={lyricFontSize}
+              style={{
+                maxWidth: 126,
+                background: `linear-gradient(to right, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.92) ${
+                  ((lyricFontSize - 20) / 22) * 100
+                }%, rgba(255,255,255,0.22) ${((lyricFontSize - 20) / 22) * 100}%, rgba(255,255,255,0.22) 100%)`,
+              }}
               onChange={(e) => setLyricFontSize(Number(e.target.value))}
             />
           </div>
 
-          <div className="am-custom-row">
-            <span>背景流速 ({bgFlowSpeed.toFixed(1)}x)</span>
+          <div className="melo-player-setting-row">
+            <span>流光速度 ({bgFlowSpeed.toFixed(1)}x)</span>
             <input
               type="range"
-              className="am-slider"
-              style={{ width: 130 }}
+              className="melo-player-slider"
               min={0.4}
-              max={4.0}
+              max={3}
               step={0.2}
               value={bgFlowSpeed}
-              disabled={bgStaticMode}
+              style={{
+                maxWidth: 126,
+                background: `linear-gradient(to right, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.92) ${
+                  ((bgFlowSpeed - 0.4) / 2.6) * 100
+                }%, rgba(255,255,255,0.22) ${((bgFlowSpeed - 0.4) / 2.6) * 100}%, rgba(255,255,255,0.22) 100%)`,
+              }}
               onChange={(e) => setBgFlowSpeed(Number(e.target.value))}
             />
           </div>
 
-          <div className="am-custom-toggles">
-            <button
-              className={`am-pill-btn ${showTranslation ? 'active' : ''}`}
-              onClick={() => setShowTranslation(!showTranslation)}
-            >
-              译文
-            </button>
-            <button
-              className={`am-pill-btn ${showRoman ? 'active' : ''}`}
-              onClick={() => setShowRoman(!showRoman)}
-            >
-              音译
-            </button>
-            <button
-              className={`am-pill-btn ${lyricEnableSpring ? 'active' : ''}`}
-              onClick={() => setLyricEnableSpring(!lyricEnableSpring)}
-            >
-              弹簧动效
-            </button>
-            <button
-              className={`am-pill-btn ${lyricEnableBlur ? 'active' : ''}`}
-              onClick={() => setLyricEnableBlur(!lyricEnableBlur)}
-            >
-              歌词景深
-            </button>
-            <button
-              className={`am-pill-btn ${bgStaticMode ? 'active' : ''}`}
-              onClick={() => setBgStaticMode(!bgStaticMode)}
-            >
-              静态背景
-            </button>
+          <div className="melo-player-setting-row">
+            <span>底栏自动隐藏</span>
+            <Switch
+              checked={!pinControls}
+              onChange={(_, d) => {
+                const nextPin = !d.checked;
+                setPinControls(nextPin);
+                localStorage.setItem('melo_player_pin_controls', nextPin ? '1' : '0');
+              }}
+            />
+          </div>
+
+          <div className="melo-player-setting-row">
+            <span>歌词景深模糊</span>
+            <Switch checked={lyricEnableBlur} onChange={(_, d) => setLyricEnableBlur(d.checked)} />
+          </div>
+
+          <div className="melo-player-setting-row">
+            <span>显示罗马音</span>
+            <Switch checked={showRoman} onChange={(_, d) => setShowRoman(d.checked)} />
+          </div>
+
+          <div className="melo-player-setting-row">
+            <span>动态流光</span>
+            <Switch checked={!bgStaticMode} onChange={(_, d) => setBgStaticMode(!d.checked)} />
           </div>
         </div>
       )}
 
-      {/* Liquid Glass Audio Source / Real Quality / Lyrics Switcher */}
+      {/* WinUI 3 Quality / Source / Lyrics Switcher Flyout */}
       {showSwitcher && (
-        <div className="am-switcher-backdrop" onClick={() => setShowSwitcher(false)}>
-          <div className="am-switcher-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="am-seg-group" style={{ width: '100%', justifyContent: 'space-between' }}>
-              {(
-                [
-                  ['quality', '音质'],
-                  ['source', '音源'],
-                  ['lyrics', '歌词来源'],
-                ] as const
-              ).map(([t, label]) => (
-                <button
-                  key={t}
-                  className={`am-seg-btn ${switcherTab === t ? 'active' : ''}`}
-                  style={{ flex: 1 }}
-                  onClick={() => handleSwitcherTab(t)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+        <div
+          className="melo-player-winui-flyout"
+          style={{
+            top: 52,
+            right: 18,
+            width: 340,
+            maxHeight: '72vh',
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          <div className="melo-player-flyout-header">
+            <span>切换音质 / 音源 / 歌词</span>
+            <button
+              className="melo-player-ctrl-btn"
+              style={{ width: 26, height: 26 }}
+              onClick={() => setShowSwitcher(false)}
+            >
+              <Dismiss16Regular />
+            </button>
+          </div>
 
+          <div className="melo-player-winui-seg" style={{ width: '100%', marginBottom: 10 }}>
+            <button
+              style={{ flex: 1 }}
+              className={switcherTab === 'quality' ? 'active' : ''}
+              onClick={() => setSwitcherTab('quality')}
+            >
+              音质
+            </button>
+            <button
+              style={{ flex: 1 }}
+              className={switcherTab === 'source' ? 'active' : ''}
+              onClick={() => setSwitcherTab('source')}
+            >
+              音源
+            </button>
+            <button
+              style={{ flex: 1 }}
+              className={switcherTab === 'lyrics' ? 'active' : ''}
+              onClick={() => openSwitcher('lyrics')}
+            >
+              歌词
+            </button>
+          </div>
+
+          <div style={{ overflowY: 'auto', flex: 1 }}>
             {switcherTab === 'quality' && (
-              <div className="am-switcher-list">
+              <div>
                 {loadingQualities ? (
-                  <div className="am-switcher-empty">检测可用音质…</div>
-                ) : activePlaybackMeta?.activeEngine === 'netease' ||
-                  activePlaybackMeta?.activeEngine === 'lx' ? (
+                  <div style={{ padding: 14, opacity: 0.7, fontSize: 12.5 }}>
+                    正在检测该歌曲可用音质…
+                  </div>
+                ) : availableQualities.length === 0 ? (
+                  <div style={{ padding: 14, opacity: 0.7, fontSize: 12.5 }}>
+                    当前音源暂不支持手动切换音质
+                  </div>
+                ) : (
                   availableQualities.map((q) => {
-                    const currentLevel =
-                      activePlaybackMeta.activeEngine === 'lx'
-                        ? activePlaybackMeta.level || lxQuality
-                        : activePlaybackMeta.level || neteaseQuality;
-                    const isSelected = currentLevel === q.id;
+                    const active =
+                      activePlaybackMeta?.activeEngine === 'netease'
+                        ? neteaseQuality === q.id
+                        : lxQuality === q.id;
                     return (
                       <button
                         key={q.id}
-                        className={`am-switcher-item ${isSelected ? 'active' : ''}`}
+                        className={`melo-player-list-item ${active ? 'active' : ''}`}
                         onClick={() => {
                           audioEngine.switchCurrentQuality(q.id);
                           setShowSwitcher(false);
                         }}
                       >
-                        <div style={{ textAlign: 'left', minWidth: 0 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ fontWeight: isSelected ? 600 : 500 }}>{q.label}</span>
-                            <span className="am-mini-tag">{q.tag}</span>
-                          </div>
-                          {q.desc && (
-                            <div style={{ fontSize: 11, opacity: 0.62, marginTop: 2 }}>
-                              {q.desc}
-                            </div>
-                          )}
-                        </div>
-                        {isSelected && <Checkmark16Regular style={{ opacity: 0.95, flexShrink: 0 }} />}
+                        <span>
+                          {q.label}{' '}
+                          {q.desc && <span style={{ opacity: 0.6 }}>{q.desc}</span>}
+                        </span>
+                        {active && <Checkmark16Regular />}
                       </button>
                     );
                   })
-                ) : (
-                  <div className="am-switcher-empty">当前为原音轨直出，可切至「音源」换源</div>
                 )}
               </div>
             )}
 
             {switcherTab === 'source' && (
-              <div className="am-switcher-list">
+              <div>
                 <button
-                  className={`am-switcher-item ${
+                  className={`melo-player-list-item ${
                     activePlaybackMeta?.activeEngine === 'netease' ? 'active' : ''
                   }`}
                   onClick={() => {
@@ -505,503 +1579,59 @@ export const ImmersivePlayer: React.FC = () => {
                     setShowSwitcher(false);
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span>网易云音乐</span>
-                    <span className="am-mini-tag">官方</span>
-                  </div>
+                  <span>网易云音乐</span>
                   {activePlaybackMeta?.activeEngine === 'netease' && <Checkmark16Regular />}
                 </button>
-
-                <button
-                  className={`am-switcher-item ${
-                    activePlaybackMeta?.activeEngine === 'local' ? 'active' : ''
-                  }`}
-                  onClick={() => {
-                    audioEngine.switchCurrentSource({ engine: 'local' });
-                    setShowSwitcher(false);
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span>本地无损库匹配</span>
-                    <span className="am-mini-tag">本地</span>
-                  </div>
-                  {activePlaybackMeta?.activeEngine === 'local' && <Checkmark16Regular />}
-                </button>
-
-                {readyLxSources.map((src) =>
-                  Object.keys(src.sources || {}).map((plat) => {
-                    const selected =
+                {lxSources
+                  .filter((s) => s.status === 'ready')
+                  .map((src) => {
+                    const active =
                       activePlaybackMeta?.activeEngine === 'lx' &&
-                      activePlaybackMeta?.lxSourceId === src.id &&
-                      activePlaybackMeta?.lxPlatform === plat;
+                      activePlaybackMeta.lxSourceId === src.id;
                     return (
                       <button
-                        key={`${src.id}_${plat}`}
-                        className={`am-switcher-item ${selected ? 'active' : ''}`}
+                        key={src.id}
+                        className={`melo-player-list-item ${active ? 'active' : ''}`}
                         onClick={() => {
-                          audioEngine.switchCurrentSource({
-                            engine: 'lx',
-                            lxSourceId: src.id,
-                            lxPlatform: plat,
-                          });
+                          audioEngine.switchCurrentSource({ engine: 'lx', lxSourceId: src.id });
                           setShowSwitcher(false);
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span>
-                            {src.name} ({plat.toUpperCase()})
-                          </span>
-                          <span className="am-mini-tag">LX</span>
-                        </div>
-                        {selected && <Checkmark16Regular />}
+                        <span>LX · {src.name}</span>
+                        {active && <Checkmark16Regular />}
                       </button>
                     );
-                  })
-                )}
-
-                {readyLxSources.length === 0 && (
-                  <div className="am-switcher-empty">导入 LX 音源后可在此切换多平台</div>
-                )}
+                  })}
               </div>
             )}
 
             {switcherTab === 'lyrics' && (
-              <div className="am-switcher-list">
+              <div>
                 {loadingLyricsList ? (
-                  <div className="am-switcher-empty">搜索歌词来源…</div>
+                  <div style={{ padding: 14, opacity: 0.7, fontSize: 12.5 }}>正在匹配歌词源…</div>
                 ) : lyricCandidates.length === 0 ? (
-                  <div className="am-switcher-empty">暂无其他歌词候选</div>
+                  <div style={{ padding: 14, opacity: 0.7, fontSize: 12.5 }}>未找到其他歌词</div>
                 ) : (
                   lyricCandidates.map((cand) => (
                     <button
                       key={cand.id}
-                      className="am-switcher-item"
+                      className="melo-player-list-item"
                       onClick={() => {
                         audioEngine.applyLyricCandidate(cand);
                         setShowSwitcher(false);
                       }}
                     >
-                      <div style={{ minWidth: 0, textAlign: 'left' }}>
-                        <div className="win-ellipsis">{cand.title}</div>
-                        <div className="win-ellipsis" style={{ fontSize: 11, opacity: 0.62, marginTop: 2 }}>
-                          {cand.artist} {cand.album ? `· ${cand.album}` : ''}
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 600 }}>{cand.title}</div>
+                        <div style={{ fontSize: 11.5, opacity: 0.68 }}>
+                          {cand.artist} · {cand.sourceLabel}
                         </div>
                       </div>
-                      <span className="am-mini-tag">{cand.type === 'local' ? '本地' : '网易云'}</span>
                     </button>
                   ))
                 )}
               </div>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* Main Split Stage (Replicating Reference Image 4 Proportions) */}
-      <div
-        className={`am-stage ${playerLayout === 'cover' ? 'centered' : ''} ${
-          playerLayout === 'lyrics' ? 'lyrics-only' : ''
-        }`}
-      >
-        {showCoverCol && (
-          <div className="am-left-col">
-            {/* Large Crisp Square Album Cover */}
-            <div className={`am-cover-frame ${isPlaying ? '' : 'paused'}`}>
-              {currentTrack.coverUrl ? (
-                <img src={currentTrack.coverUrl} alt={currentTrack.title} />
-              ) : (
-                <MusicNote224Regular style={{ width: 68, height: 68, opacity: 0.45 }} />
-              )}
-            </div>
-
-            {/* Centered Refined Meta + Clickable Lossless Quality Pill */}
-            <div className="am-meta-centered">
-              <div className="am-track-title-sm" title={currentTrack.title}>
-                {currentTrack.title}
-              </div>
-
-              <div className="am-track-artist-sm">
-                {artistList.map((ar, i) => (
-                  <React.Fragment key={`${ar.name}_${i}`}>
-                    {i > 0 && ' / '}
-                    <span
-                      className="am-meta-link"
-                      onClick={() =>
-                        navigateDetail({
-                          type: 'artist',
-                          id: ar.id,
-                          name: ar.name,
-                          source: currentTrack.source,
-                        })
-                      }
-                    >
-                      {ar.name}
-                    </span>
-                  </React.Fragment>
-                ))}
-                {currentTrack.album && (
-                  <>
-                    {' — '}
-                    <span
-                      className="am-meta-link"
-                      onClick={() =>
-                        navigateDetail({
-                          type: 'album',
-                          id: currentTrack.albumId,
-                          name: currentTrack.album,
-                          artist: currentTrack.artist,
-                          source: currentTrack.source,
-                        })
-                      }
-                    >
-                      {currentTrack.album}
-                    </span>
-                  </>
-                )}
-              </div>
-
-              <div className="am-quality-center">
-                <button
-                  className="am-ref-quality-pill"
-                  onClick={() => openSwitcher('quality')}
-                  title="切换音质 / 音源 / 歌词来源"
-                >
-                  {activePlaybackMeta ? (
-                    <span>
-                      {activePlaybackMeta.badgeLabel} · {activePlaybackMeta.sourceName}
-                      {activePlaybackMeta.detailText ? ` · ${activePlaybackMeta.detailText}` : ''}
-                    </span>
-                  ) : (
-                    <span>{currentTrack.format || currentTrack.source.toUpperCase()}</span>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {/* Reference Image 4 Exact Bottom Control Deck */}
-            <div className="am-ref-deck">
-              {/* Row 1: Inline Time + Sleek White Progress Bar + Remaining Time */}
-              <div className="am-ref-progress-row">
-                <span className="am-ref-time">{formatMs(currentTimeMs)}</span>
-                <div className="am-ref-bar-wrap">
-                  <div className="am-ref-bar-fill" style={{ width: `${progressPct}%` }} />
-                  <input
-                    type="range"
-                    className="am-ref-range"
-                    min={0}
-                    max={Math.max(durationMs, 1)}
-                    value={Math.min(currentTimeMs, Math.max(durationMs, 1))}
-                    onChange={(e) => handleSeekChange(Number(e.target.value))}
-                  />
-                </div>
-                <span className="am-ref-time">-{formatMs(Math.max(0, durationMs - currentTimeMs))}</span>
-              </div>
-
-              {/* Row 2: [Volume + ...]  [Prev  Play/Pause  Next]  [Heart + Lyrics] */}
-              <div className="am-ref-controls-row">
-                <div className="am-ref-side left" style={{ position: 'relative' }}>
-                  <button
-                    className="am-ref-icon-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setShowMoreMenu(false);
-                      setShowVolPopover((v) => !v);
-                    }}
-                    title="音量"
-                  >
-                    {muted || volume === 0 ? <SpeakerMute16Regular /> : <Speaker216Regular />}
-                  </button>
-
-                  {showVolPopover && (
-                    <div
-                      className="am-vol-popover"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        className="am-ref-icon-btn"
-                        style={{ width: 24, height: 24 }}
-                        onClick={() => audioEngine.toggleMute()}
-                      >
-                        {muted || volume === 0 ? <SpeakerMute16Regular /> : <Speaker216Regular />}
-                      </button>
-                      <input
-                        type="range"
-                        className="am-slider"
-                        style={{ width: 100 }}
-                        min={0}
-                        max={1}
-                        step={0.01}
-                        value={muted ? 0 : volume}
-                        onChange={(e) => audioEngine.setVolume(Number(e.target.value))}
-                      />
-                    </div>
-                  )}
-
-                  <button
-                    className="am-ref-icon-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setShowVolPopover(false);
-                      setShowMoreMenu((v) => !v);
-                    }}
-                    title="更多操作（收藏 / 歌单 / 下载 / 音源）"
-                  >
-                    <MoreHorizontal20Regular />
-                  </button>
-
-                  {showMoreMenu && (
-                    <div className="am-more-menu" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        className="am-switcher-item"
-                        onClick={() => {
-                          toggleLikeTrack(currentTrack);
-                          setShowMoreMenu(false);
-                        }}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                          {isLiked ? (
-                            <Heart16Filled style={{ color: '#ff4d67' }} />
-                          ) : (
-                            <Heart16Regular />
-                          )}
-                          {isLiked ? '取消收藏' : '收藏歌曲'}
-                        </span>
-                      </button>
-                      <button
-                        className="am-switcher-item"
-                        onClick={() => {
-                          setShowMoreMenu(false);
-                          openPlaylistPicker(currentTrack);
-                        }}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                          <AddSquareMultiple16Regular />
-                          添加到歌单…
-                        </span>
-                      </button>
-                      <button
-                        className="am-switcher-item"
-                        onClick={() => {
-                          setShowMoreMenu(false);
-                          downloadTrackToLocal(currentTrack);
-                        }}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                          <ArrowDownload16Regular />
-                          {currentTrack.source === 'local' ? '打开文件位置' : '下载到本地'}
-                        </span>
-                      </button>
-                      <button
-                        className="am-switcher-item"
-                        onClick={() => {
-                          cyclePlayMode();
-                        }}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                          {playMode === 'shuffle' ? (
-                            <ArrowShuffle16Regular />
-                          ) : (
-                            <ArrowRepeatAll16Regular />
-                          )}
-                          模式：
-                          {playMode === 'shuffle'
-                            ? '智能随机'
-                            : playMode === 'single'
-                            ? '单曲循环'
-                            : playMode === 'loop'
-                            ? '列表循环'
-                            : '顺序播放'}
-                        </span>
-                      </button>
-                      <div className="am-menu-sep" />
-                      <button
-                        className="am-switcher-item"
-                        onClick={() => {
-                          setShowMoreMenu(false);
-                          setLyricCardOpen(true);
-                        }}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                          <Options16Regular />
-                          生成歌词卡片
-                        </span>
-                      </button>
-                      <button
-                        className="am-switcher-item"
-                        onClick={() => openSwitcher('source')}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                          <Options16Regular />
-                          切换音源与音质
-                        </span>
-                      </button>
-                      <button
-                        className="am-switcher-item"
-                        onClick={() =>
-                          navigateDetail({
-                            type: 'artist',
-                            id: artistList[0]?.id,
-                            name: artistList[0]?.name || currentTrack.artist,
-                            source: currentTrack.source,
-                          })
-                        }
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                          <Person16Regular />
-                          查看歌手
-                        </span>
-                      </button>
-                      {currentTrack.album && (
-                        <button
-                          className="am-switcher-item"
-                          onClick={() =>
-                            navigateDetail({
-                              type: 'album',
-                              id: currentTrack.albumId,
-                              name: currentTrack.album,
-                              artist: currentTrack.artist,
-                              source: currentTrack.source,
-                            })
-                          }
-                        >
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                            <MusicNote216Regular />
-                            查看专辑
-                          </span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Pure Clean Centered Transport Controls */}
-                <div className="am-ref-transport">
-                  <button
-                    className="am-ref-icon-btn"
-                    onClick={() => audioEngine.previous()}
-                    title="上一曲"
-                  >
-                    <Previous20Filled />
-                  </button>
-                  <button
-                    className="am-ref-play-btn"
-                    onClick={() => audioEngine.togglePlay()}
-                    title={isPlaying ? '暂停' : '播放'}
-                  >
-                    {isPlaying ? <Pause24Filled /> : <Play24Filled />}
-                  </button>
-                  <button
-                    className="am-ref-icon-btn"
-                    onClick={() => audioEngine.next()}
-                    title="下一曲"
-                  >
-                    <Next20Filled />
-                  </button>
-                </div>
-
-                <div className="am-ref-side right">
-                  <button
-                    className="am-ref-icon-btn"
-                    onClick={() => toggleLikeTrack(currentTrack)}
-                    title={isLiked ? '取消收藏' : '收藏'}
-                    style={{ color: isLiked ? '#ff4d67' : undefined }}
-                  >
-                    {isLiked ? <Heart16Filled /> : <Heart16Regular />}
-                  </button>
-                  <button
-                    className={`am-ref-icon-btn ${showLyricsCol ? 'active' : ''}`}
-                    onClick={() => setPlayerLayout(playerLayout === 'cover' ? 'split' : 'cover')}
-                    title="显示 / 隐藏歌词"
-                  >
-                    <TextQuote20Regular />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Right: Expansive AMLL Word-by-Word Lyrics */}
-        {showLyricsCol && (
-          <div className="am-lyrics-col">
-            {displayLyrics.length > 0 ? (
-              <LyricPlayer
-                className="am-lyrics-player"
-                style={{
-                  ['--amll-lp-font-size' as string]: `${
-                    isFullscreen ? Math.round(lyricFontSize * 1.32) : lyricFontSize
-                  }px`,
-                }}
-                lyricLines={displayLyrics}
-                currentTime={Math.floor(currentTimeMs)}
-                playing={isPlaying}
-                isSeeking={isSeeking}
-                alignAnchor="center"
-                alignPosition={0.44}
-                enableSpring={lyricEnableSpring}
-                enableBlur={lyricEnableBlur}
-                enableScale
-                wordFadeWidth={0.5}
-                onLyricLineClick={(ev) => {
-                  const target = ev.line?.getLine?.()?.startTime;
-                  if (typeof target === 'number') {
-                    handleSeekChange(target);
-                  }
-                }}
-              />
-            ) : (
-              <div className="am-lyrics-empty">
-                <TextQuote20Regular style={{ width: 28, height: 28, opacity: 0.5 }} />
-                <span>暂无同步歌词</span>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Bottom-Right Subtle Translate / Lyric Source Button (Reference Image 4) */}
-      <div className="am-bottom-right-actions">
-        <button
-          className={`am-corner-btn ${showTranslation ? 'active' : ''}`}
-          onClick={() => setShowTranslation(!showTranslation)}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            openSwitcher('lyrics');
-          }}
-          title="切换译文（右键切换歌词来源）"
-        >
-          <Translate20Regular />
-        </button>
-        <button
-          className="am-corner-btn"
-          onClick={() => openSwitcher('lyrics')}
-          title="切换歌词来源"
-        >
-          <TextQuote20Regular />
-        </button>
-      </div>
-
-      {/* Compact Floating Bar in Lyrics-Only Mode */}
-      {playerLayout === 'lyrics' && (
-        <div className="am-mini-bar">
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div className="win-ellipsis" style={{ fontWeight: 600, fontSize: 14 }}>
-              {currentTrack.title}
-            </div>
-            <div className="win-ellipsis" style={{ fontSize: 12, opacity: 0.72 }}>
-              {currentTrack.artist}
-            </div>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button className="am-ref-icon-btn" onClick={() => audioEngine.previous()}>
-              <Previous20Filled />
-            </button>
-            <button className="am-ref-play-btn" onClick={() => audioEngine.togglePlay()}>
-              {isPlaying ? <Pause24Filled /> : <Play24Filled />}
-            </button>
-            <button className="am-ref-icon-btn" onClick={() => audioEngine.next()}>
-              <Next20Filled />
-            </button>
           </div>
         </div>
       )}

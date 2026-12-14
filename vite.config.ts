@@ -13,10 +13,8 @@ export default defineConfig({
         manualChunks: {
           'vendor-react': ['react', 'react-dom', 'zustand'],
           'vendor-fluent': ['@fluentui/react-components', '@fluentui/react-icons'],
-          'vendor-amll': [
-            '@applemusic-like-lyrics/core',
+          'vendor-lyric': [
             '@applemusic-like-lyrics/lyric',
-            '@applemusic-like-lyrics/react',
           ],
         },
       },

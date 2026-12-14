@@ -44,6 +44,8 @@ const NETEASE_MODULES = [
   'likelist',
   'like',
   'playlist_tracks',
+  'playmode_intelligence_list',
+  'simi_song',
 ];
 
 const ncmPkgDir = path.join(sidecarDir, 'node_modules', '@neteasecloudmusicapienhanced', 'api');

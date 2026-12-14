@@ -116,7 +116,8 @@ impl SidecarManager {
         };
 
         let mut cmd = Command::new(&node_bin);
-        cmd.arg(&script)
+        cmd.arg("--max-old-space-size=96")
+            .arg(&script)
             .env("AURA_SIDECAR_PORT", SIDECAR_PORT.to_string())
             .stdin(Stdio::null());
 

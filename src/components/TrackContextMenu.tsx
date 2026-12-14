@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AddSquareMultiple16Regular,
   ArrowDownload16Regular,
@@ -25,6 +25,18 @@ export const TrackContextMenu: React.FC = () => {
   const openPlaylistPicker = usePlayerStore((s) => s.openPlaylistPicker);
   const openDetail = usePlayerStore((s) => s.openDetail);
   const showToast = usePlayerStore((s) => s.showToast);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
+
+  useLayoutEffect(() => {
+    if (!ctx) return;
+    const el = menuRef.current;
+    const w = el ? el.offsetWidth : 220;
+    const h = el ? el.offsetHeight : 420;
+    const left = Math.max(10, Math.min(ctx.x, window.innerWidth - w - 10));
+    const top = Math.max(10, Math.min(ctx.y, window.innerHeight - h - 10));
+    setPos({ left, top });
+  }, [ctx]);
 
   useEffect(() => {
     if (!ctx) return;
@@ -47,12 +59,6 @@ export const TrackContextMenu: React.FC = () => {
   const { track, queue } = ctx;
   const isLiked = likedTrackIds.includes(track.id);
 
-  // Clamp coordinates so menu never overflows viewport
-  const menuW = 216;
-  const menuH = 340;
-  const left = Math.min(ctx.x, Math.max(8, window.innerWidth - menuW - 10));
-  const top = Math.min(ctx.y, Math.max(8, window.innerHeight - menuH - 10));
-
   const primaryArtist =
     track.artists?.[0] || {
       id: undefined,
@@ -66,8 +72,14 @@ export const TrackContextMenu: React.FC = () => {
 
   return (
     <div
+      ref={menuRef}
       className="win-context-menu"
-      style={{ left, top }}
+      style={{
+        left: pos.left,
+        top: pos.top,
+        maxHeight: 'calc(100vh - 20px)',
+        overflowY: 'auto',
+      }}
       onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
     >

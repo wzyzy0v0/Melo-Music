@@ -5,8 +5,10 @@ mod external_smtc;
 mod local_library;
 mod lyrics_fx;
 mod qq_music;
+mod flow_palette;
 mod sidecar;
 mod smtc;
+mod taskbar_thumb;
 mod theme;
 
 use apple_music::AppleBridgeStore;
@@ -40,7 +42,122 @@ struct AppState {
     tray_lyrics_lock_item: Mutex<Option<MenuItem<tauri::Wry>>>,
 }
 
+#[cfg(target_os = "windows")]
+fn set_webview_memory_low(window: &tauri::WebviewWindow, low: bool) {
+    let _ = window.with_webview(move |webview| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        use windows_core_wv2::Interface as _;
+        if let Ok(core) = webview.controller().CoreWebView2() {
+            if let Ok(v19) = core.cast::<ICoreWebView2_19>() {
+                let level = if low {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                } else {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                };
+                let _ = v19.SetMemoryUsageTargetLevel(level);
+            }
+        }
+    });
+}
+
+#[cfg(target_os = "windows")]
+fn trim_process_tree_working_set() {
+    use std::collections::HashSet;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_SET_QUOTA,
+    };
+
+    unsafe {
+        let _ = EmptyWorkingSet(GetCurrentProcess());
+        let my_pid = GetCurrentProcessId();
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return;
+        };
+        let mut all_procs: Vec<(u32, u32)> = Vec::new();
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                all_procs.push((entry.th32ProcessID, entry.th32ParentProcessID));
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+
+        // Collect all descendant PIDs (msedgewebview2.exe browser/gpu/renderer/utility + sidecar)
+        let mut targets = HashSet::new();
+        targets.insert(my_pid);
+        let mut grew = true;
+        while grew {
+            grew = false;
+            for &(pid, ppid) in &all_procs {
+                if targets.contains(&ppid) && !targets.contains(&pid) {
+                    targets.insert(pid);
+                    grew = true;
+                }
+            }
+        }
+        targets.remove(&my_pid);
+
+        for pid in targets {
+            if let Ok(h) = OpenProcess(
+                PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION,
+                false,
+                pid,
+            ) {
+                let _ = EmptyWorkingSet(h);
+                let _ = CloseHandle(h);
+            }
+        }
+    }
+}
+
+fn enter_background_low_memory(app: &AppHandle) {
+    let _ = app.emit("window-background-changed", serde_json::json!({ "hidden": true }));
+    if let Some(window) = app.get_webview_window("main") {
+        #[cfg(target_os = "windows")]
+        set_webview_memory_low(&window, true);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let app_clone = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+            let still_hidden = app_clone
+                .get_webview_window("main")
+                .map(|w| !w.is_visible().unwrap_or(true) || w.is_minimized().unwrap_or(false))
+                .unwrap_or(false);
+            if still_hidden {
+                trim_process_tree_working_set();
+            }
+        });
+    }
+}
+
+fn leave_background_low_memory(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        #[cfg(target_os = "windows")]
+        set_webview_memory_low(&window, false);
+    }
+    let _ = app.emit("window-background-changed", serde_json::json!({ "hidden": false }));
+}
+
 fn show_main_window(app: &AppHandle) {
+    leave_background_low_memory(app);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -55,6 +172,7 @@ fn cleanup_and_exit(app: &AppHandle) {
     state.desktop_lyrics.shutdown();
     state.discord_rpc.clear();
     state.sidecar.shutdown();
+    taskbar_thumb::cleanup();
     for (_, win) in app.webview_windows() {
         let _ = win.destroy();
     }
@@ -134,8 +252,46 @@ fn set_desktop_lyrics_accent(state: State<'_, AppState>, r: u8, g: u8, b: u8) {
 }
 
 #[tauri::command]
-fn set_desktop_lyrics_cover(state: State<'_, AppState>, width: u32, height: u32, bgra: Vec<u8>) {
+fn set_desktop_lyrics_cover(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    width: u32,
+    height: u32,
+    bgra: Vec<u8>,
+) {
+    let palette = flow_palette::update_from_cover(width, height, &bgra);
+    let _ = app.emit("melo-flow-palette", &palette);
+    taskbar_thumb::update_cover(width, height, bgra.clone());
     state.desktop_lyrics.set_cover_bitmap(width, height, bgra);
+}
+
+#[tauri::command]
+fn get_flow_palette() -> flow_palette::FlowPalette {
+    flow_palette::get_palette()
+}
+
+#[tauri::command]
+fn update_taskbar_thumbnail_state(
+    app: AppHandle,
+    title: String,
+    artist: String,
+    is_playing: bool,
+    is_liked: bool,
+    has_track: bool,
+) {
+    if let Some(window) = app.get_webview_window("main") {
+        let win_title = if has_track && !title.trim().is_empty() {
+            if artist.trim().is_empty() {
+                title
+            } else {
+                format!("{} - {}", title, artist)
+            }
+        } else {
+            "Melo".to_string()
+        };
+        let _ = window.set_title(&win_title);
+    }
+    taskbar_thumb::update_state(is_playing, is_liked, has_track);
 }
 
 #[tauri::command]
@@ -440,8 +596,57 @@ fn get_sidecar_status(state: State<'_, AppState>) -> SidecarStatus {
     state.sidecar.status()
 }
 
+#[cfg(target_os = "windows")]
+fn ensure_single_instance() -> Option<isize> {
+    use std::ffi::c_void;
+    use windows::core::w;
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, WPARAM};
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, IsWindow, PostMessageW, RegisterWindowMessageW, HWND_BROADCAST,
+    };
+
+    unsafe {
+        let Ok(handle) = CreateMutexW(None, false, w!("Local\\MeloMusicSingleInstanceMutex")) else {
+            return Some(0);
+        };
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let msg = RegisterWindowMessageW(w!("MeloMusicActivateExistingWindow"));
+            let marker = std::env::temp_dir().join("melo_main_hwnd.txt");
+            let mut woke_direct = false;
+            if let Ok(text) = std::fs::read_to_string(&marker) {
+                let mut parts = text.trim().split(':');
+                if let (Some(h_str), Some(p_str)) = (parts.next(), parts.next()) {
+                    if let (Ok(h_raw), Ok(pid)) = (h_str.parse::<isize>(), p_str.parse::<u32>()) {
+                        let target = HWND(h_raw as *mut c_void);
+                        if h_raw != 0 && IsWindow(target).as_bool() {
+                            let _ = AllowSetForegroundWindow(pid);
+                            if msg != 0 {
+                                let _ = PostMessageW(target, msg, WPARAM(0), LPARAM(0));
+                            }
+                            woke_direct = true;
+                        }
+                    }
+                }
+            }
+            if !woke_direct && msg != 0 {
+                let _ = PostMessageW(HWND_BROADCAST, msg, WPARAM(0), LPARAM(0));
+            }
+            let _ = windows::Win32::Foundation::CloseHandle(handle);
+            return None;
+        }
+        Some(handle.0 as isize)
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    let _single_instance_guard = match ensure_single_instance() {
+        Some(h) => h,
+        None => return,
+    };
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -563,6 +768,10 @@ pub fn run() {
 
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_icon(tinted_icon);
+                #[cfg(target_os = "windows")]
+                if let Ok(hwnd) = window.hwnd() {
+                    taskbar_thumb::init(hwnd.0 as isize, app.handle().clone());
+                }
             }
 
             // Apply Windows 11 Mica material on startup
@@ -588,17 +797,29 @@ pub fn run() {
                         if !quitting && to_tray {
                             api.prevent_close();
                             let _ = window.hide();
+                            enter_background_low_memory(window.app_handle());
                         } else {
                             state.is_quitting.store(true, Ordering::SeqCst);
                             state.smtc.clear();
                             state.desktop_lyrics.shutdown();
                             state.discord_rpc.clear();
                             state.sidecar.shutdown();
+                            taskbar_thumb::cleanup();
                             for (label, win) in window.app_handle().webview_windows() {
                                 if label != "main" {
                                     let _ = win.destroy();
                                 }
                             }
+                        }
+                    }
+                    tauri::WindowEvent::Focused(focused) => {
+                        if *focused {
+                            leave_background_low_memory(window.app_handle());
+                        }
+                    }
+                    tauri::WindowEvent::Resized(_) => {
+                        if window.is_minimized().unwrap_or(false) {
+                            enter_background_low_memory(window.app_handle());
                         }
                     }
                     tauri::WindowEvent::Destroyed => {
@@ -607,6 +828,7 @@ pub fn run() {
                         state.desktop_lyrics.shutdown();
                         state.discord_rpc.clear();
                         state.sidecar.shutdown();
+                        taskbar_thumb::cleanup();
                     }
                     _ => {}
                 }
@@ -621,6 +843,8 @@ pub fn run() {
             sync_desktop_lyrics_clock,
             set_desktop_lyrics_accent,
             set_desktop_lyrics_cover,
+            get_flow_palette,
+            update_taskbar_thumbnail_state,
             set_external_smtc_enabled,
             set_discord_rpc_config,
             update_discord_rpc_activity,

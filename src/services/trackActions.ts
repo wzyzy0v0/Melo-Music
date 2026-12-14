@@ -9,15 +9,36 @@ import type { Track } from '../types/music';
 
 export async function toggleLikeTrack(track: Track) {
   const store = usePlayerStore.getState();
-  const nowLiked = store.toggleLikedLocalId(track.id);
-  if (track.source === 'netease' && track.rawId && store.neteaseProfile) {
-    try {
-      await neteaseApi.likeSong(track.rawId, nowLiked);
-      store.showToast(nowLiked ? `已收藏到网易云喜欢：${track.title}` : `已取消喜欢：${track.title}`);
-      return;
-    } catch {}
+  if (store.likeTargetMode === 'ask') {
+    store.openPlaylistPicker(track);
+    return;
   }
-  store.showToast(nowLiked ? `已收藏：${track.title}` : `已取消收藏：${track.title}`);
+
+  const nowLiked = store.toggleLikedLocalId(track.id);
+  const wantNetease =
+    store.neteaseProfile &&
+    (store.likeTargetMode === 'netease' ||
+      (store.likeTargetMode === 'auto' && track.source === 'netease'));
+
+  if (wantNetease) {
+    let ncmId = track.source === 'netease' ? track.rawId : undefined;
+    if (!ncmId && store.likeTargetMode === 'netease') {
+      try {
+        const res = await neteaseApi.search(`${track.title} ${track.artist}`, 3);
+        ncmId = res.songs?.[0]?.rawId;
+      } catch {}
+    }
+    if (ncmId) {
+      try {
+        await neteaseApi.likeSong(ncmId, nowLiked);
+        store.showToast(
+          nowLiked ? `已同步收藏到网易云与本地：${track.title}` : `已取消喜欢：${track.title}`
+        );
+        return;
+      } catch {}
+    }
+  }
+  store.showToast(nowLiked ? `已收藏到本地喜欢：${track.title}` : `已取消收藏：${track.title}`);
 }
 
 export async function downloadTrackToLocal(track: Track) {
@@ -28,7 +49,14 @@ export async function downloadTrackToLocal(track: Track) {
     return;
   }
 
-  store.showToast(`正在准备下载：${track.title}…`);
+  const taskId = `dl_${track.id}`;
+  store.upsertDownloadTask({
+    id: taskId,
+    track,
+    status: 'downloading',
+    createdAt: Date.now(),
+  });
+  store.showToast(`开始下载：${track.title}`);
   try {
     let url = track.audioUrl || '';
     let ext = 'mp3';
@@ -80,8 +108,24 @@ export async function downloadTrackToLocal(track: Track) {
 
     const filename = `${track.artist} - ${track.title}.${ext}`;
     const savedPath = await downloadAudioFile(url, filename);
-    store.showToast(`已下载至：${savedPath}`);
+    store.upsertDownloadTask({
+      id: taskId,
+      track: { ...track, localPath: savedPath, format: ext.toUpperCase() },
+      status: 'done',
+      format: ext.toUpperCase(),
+      savedPath,
+      createdAt: Date.now(),
+    });
+    store.showToast(`下载完成：${track.title}`);
   } catch (err: any) {
-    store.showToast(err?.message || '下载失败');
+    const msg = err?.message || '下载失败';
+    store.upsertDownloadTask({
+      id: taskId,
+      track,
+      status: 'error',
+      error: msg,
+      createdAt: Date.now(),
+    });
+    store.showToast(msg);
   }
 }

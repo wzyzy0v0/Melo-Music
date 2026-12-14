@@ -2,8 +2,10 @@ import { listen } from '@tauri-apps/api/event';
 import {
   appleApi,
   appleMusicExec,
+  automixAiApi,
   clearSmtc,
   extraLyricsApi,
+  type AutomixStemResult,
   getLocalLyrics,
   getSmtcStatus,
   isTauri,
@@ -25,10 +27,17 @@ import {
   updateDiscordRpcActivity,
   type SyncLyricLinePayload,
 } from './api';
+import type { LyricLine } from '@applemusic-like-lyrics/lyric';
 import { extractCoverArtAndAccent, parseLyricBundle } from './lyrics';
 import { usePlayerStore } from '../store/playerStore';
 import { resolveQualityBadge } from '../utils/quality';
 import { buildSmartShuffleOrder } from '../utils/smartShuffle';
+import {
+  analyzeTrackForFlowMix,
+  computeBeatSyncRate,
+  getCachedMixProfile,
+  type TrackMixProfile,
+} from './flowMixAnalyzer';
 import type {
   ExternalMediaState,
   LyricCandidate,
@@ -37,9 +46,30 @@ import type {
   Track,
 } from '../types/music';
 
+interface DeckDspNodes {
+  source: MediaElementAudioSourceNode;
+  hpFilter: BiquadFilterNode;
+  analyser: AnalyserNode;
+}
+
+interface OutgoingStemDecks {
+  drums: HTMLAudioElement;
+  bass: HTMLAudioElement;
+  other: HTMLAudioElement;
+}
+
 class AuraAudioEngine {
   private audio: HTMLAudioElement;
   private outgoingAudio: HTMLAudioElement | null = null;
+  private outgoingStems: OutgoingStemDecks | null = null;
+  private audioCtx: AudioContext | null = null;
+  private deckDsp = new WeakMap<HTMLAudioElement, DeckDspNodes>();
+  private lowOutroStreak = 0;
+  private currentMixProfile: TrackMixProfile | null = null;
+  private outgoingMixProfile: TrackMixProfile | null = null;
+  private currentPlayUrl = '';
+  private currentRawUrl = '';
+  private outroStemsMap = new Map<string, AutomixStemResult>();
   private fadeTimerId: number | null = null;
   private autoCrossfadeTriggeredFor = '';
   private smtcTickAt = 0;
@@ -60,11 +90,77 @@ class AuraAudioEngine {
     this.audio = this.createDeck();
   }
 
-  private createDeck(): HTMLAudioElement {
+  /**
+   * Returns continuous sub-millisecond playback position directly from active HTMLAudioElement
+   * (avoids 250ms timeupdate jitter for 60fps word-by-word lyric animations).
+   */
+  getPreciseTimeMs(): number {
+    const store = usePlayerStore.getState();
+    if (store.currentTrack?.source === 'apple') {
+      return store.currentTimeMs;
+    }
+    const t = this.audio.currentTime;
+    if (Number.isFinite(t) && t >= 0 && (this.audio.src || t > 0)) {
+      return t * 1000;
+    }
+    return store.currentTimeMs;
+  }
+
+  private createDeck(enableCors = false): HTMLAudioElement {
     const el = new Audio();
     el.preload = 'auto';
+    if (enableCors) {
+      el.crossOrigin = 'anonymous';
+    }
     this.bindDeckEvents(el);
     return el;
+  }
+
+  private ensureDeckDsp(el: HTMLAudioElement): DeckDspNodes | null {
+    const existing = this.deckDsp.get(el);
+    if (existing) {
+      if (this.audioCtx?.state === 'suspended') {
+        this.audioCtx.resume().catch(() => {});
+      }
+      return existing;
+    }
+    try {
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return null;
+      if (!this.audioCtx) {
+        this.audioCtx = new Ctx();
+      }
+      if (this.audioCtx.state === 'suspended') {
+        this.audioCtx.resume().catch(() => {});
+      }
+      const source = this.audioCtx.createMediaElementSource(el);
+      const hpFilter = this.audioCtx.createBiquadFilter();
+      hpFilter.type = 'highpass';
+      hpFilter.frequency.value = 18;
+      hpFilter.Q.value = 0.707;
+      const analyser = this.audioCtx.createAnalyser();
+      analyser.fftSize = 512;
+      source.connect(hpFilter);
+      hpFilter.connect(analyser);
+      analyser.connect(this.audioCtx.destination);
+      const nodes: DeckDspNodes = { source, hpFilter, analyser };
+      this.deckDsp.set(el, nodes);
+      return nodes;
+    } catch {
+      return null;
+    }
+  }
+
+  private sampleDeckRms(el: HTMLAudioElement): number | null {
+    const dsp = this.deckDsp.get(el);
+    if (!dsp) return null;
+    const buf = new Float32Array(dsp.analyser.fftSize);
+    dsp.analyser.getFloatTimeDomainData(buf);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) {
+      sum += buf[i] * buf[i];
+    }
+    return Math.sqrt(sum / buf.length);
   }
 
   private stopOutgoingFade() {
@@ -77,17 +173,31 @@ class AuraAudioEngine {
       this.outgoingAudio.src = '';
       this.outgoingAudio = null;
     }
+    if (this.outgoingStems) {
+      for (const el of [this.outgoingStems.drums, this.outgoingStems.bass, this.outgoingStems.other]) {
+        el.pause();
+        el.src = '';
+      }
+      this.outgoingStems = null;
+    }
   }
 
   /**
-   * Equal-Power Crossfade between outgoing deck and incoming deck:
-   * gainOut = cos(t * pi / 2), gainIn = sin(t * pi / 2)
+   * Transition runner:
+   * - 'crossfade': classic equal-power cos/sin crossfade
+   * - 'smart' (Folia Automix style): smoothstep S-curve with mid-overlap energy hold
    * Uses setInterval instead of rAF so background/tray playback never stalls fades.
    */
   private runEqualPowerFade(
     outEl: HTMLAudioElement | null,
     inEl: HTMLAudioElement,
-    durationMs: number
+    durationMs: number,
+    mode: 'crossfade' | 'smart' = 'crossfade',
+    syncOptions?: {
+      startPlaybackRate?: number;
+      loudnessRatio?: number;
+      outStems?: OutgoingStemDecks | null;
+    }
   ) {
     if (this.fadeTimerId !== null) {
       window.clearInterval(this.fadeTimerId);
@@ -95,16 +205,112 @@ class AuraAudioEngine {
     }
     const startAt = performance.now();
     const outStartVol = outEl ? outEl.volume : 0;
+    const stInit = usePlayerStore.getState();
+    const expressive = mode === 'smart' && stInit.automixExpressive;
+    const effectiveDurMs = expressive ? Math.round(durationMs * 1.3) : durationMs;
+    const showVisual = effectiveDurMs >= 5000 || expressive;
+    if (showVisual) {
+      stInit.setIsTransitioning(true);
+    }
+
+    const startRate = syncOptions?.startPlaybackRate ?? 1;
+    const loudnessRatio = Math.max(0.8, Math.min(1.25, syncOptions?.loudnessRatio ?? 1));
+    const outStems = syncOptions?.outStems || null;
+    if (Math.abs(startRate - 1) > 0.002) {
+      try {
+        (inEl as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = true;
+        inEl.playbackRate = startRate;
+      } catch {}
+    }
+
+    const outDsp = outEl ? this.deckDsp.get(outEl) || null : null;
+    const inDsp = mode === 'smart' ? this.deckDsp.get(inEl) || null : null;
+
+    // FlowMix DJ-style Bass Swap: start incoming track high-passed so low-end kicks never clash
+    if (mode === 'smart' && inDsp && this.audioCtx) {
+      inDsp.hpFilter.frequency.setValueAtTime(
+        expressive ? 320 : 250,
+        this.audioCtx.currentTime
+      );
+    }
 
     const step = () => {
       const store = usePlayerStore.getState();
       const targetVol = store.muted ? 0 : store.volume;
-      const t = Math.min(1, Math.max(0, (performance.now() - startAt) / Math.max(120, durationMs)));
-      const inGain = Math.sin((t * Math.PI) / 2);
-      const outGain = Math.cos((t * Math.PI) / 2);
+      const t = Math.min(1, Math.max(0, (performance.now() - startAt) / Math.max(150, effectiveDurMs)));
 
-      inEl.volume = Math.max(0, Math.min(1, targetVol * inGain));
-      if (outEl) {
+      let inGain: number;
+      let outGain: number;
+      if (mode === 'smart') {
+        const inCut = expressive ? 0.62 : 0.72;
+        const outDelay = expressive ? 0.24 : 0.18;
+        const inT = Math.min(1, t / inCut);
+        const outT = Math.max(0, (t - outDelay) / (1 - outDelay));
+        inGain = inT * inT * (3 - 2 * inT);
+        outGain = 1 - outT * outT * (3 - 2 * outT);
+
+        // Smoothly glide beat-matched playbackRate back to 1.00x during the second half of transition
+        if (Math.abs(startRate - 1) > 0.002) {
+          const rateT = Math.max(0, Math.min(1, (t - 0.35) / 0.65));
+          const curRate = startRate + (1 - startRate) * rateT;
+          try {
+            inEl.playbackRate = curRate;
+          } catch {}
+        }
+
+        // Bass Swap crossover around midpoint t = 0.45..0.60
+        if (this.audioCtx) {
+          const nowCtx = this.audioCtx.currentTime;
+          if (inDsp) {
+            const hpIn =
+              t < 0.42
+                ? expressive
+                  ? 320
+                  : 250
+                : t < 0.62
+                ? (expressive ? 320 : 250) * (1 - (t - 0.42) / 0.2) + 18 * ((t - 0.42) / 0.2)
+                : 18;
+            inDsp.hpFilter.frequency.setTargetAtTime(Math.max(18, hpIn), nowCtx, 0.04);
+          }
+          if (outDsp) {
+            const hpOut =
+              t < 0.38
+                ? 18
+                : t < 0.65
+                ? 18 + ((expressive ? 360 : 290) - 18) * ((t - 0.38) / 0.27)
+                : expressive
+                ? 360
+                : 290;
+            outDsp.hpFilter.frequency.setTargetAtTime(hpOut, nowCtx, 0.04);
+          }
+        }
+      } else {
+        inGain = Math.sin((t * Math.PI) / 2);
+        outGain = Math.cos((t * Math.PI) / 2);
+      }
+
+      // Gently blend loudness ratio during overlap and release to 1.0 by the end
+      const dynamicLoudness = loudnessRatio + (1 - loudnessRatio) * t;
+      inEl.volume = Math.max(0, Math.min(1, targetVol * inGain * dynamicLoudness));
+      if (outStems) {
+        // Ultra 4-Stem DJ Mix:
+        // 1. Original mix (vocals) exits cleanly by t=0.36 so vocals never clash
+        // 2. Bass stem holds till midpoint then executes crisp Stem Bass-Swap at t=0.42..0.54
+        // 3. Drums stem rides rhythm grid through t=0.74
+        // 4. Other (harmonic/pads) stem gently rides tail through t=0.94
+        const stemBlendIn = Math.min(1, t / 0.14);
+        const vocalFade = Math.max(0, 1 - t / 0.36);
+        const bassOut = t < 0.4 ? 1 : Math.max(0, 1 - (t - 0.4) / 0.14);
+        const drumsOut = t < 0.48 ? 1 : Math.max(0, 1 - (t - 0.48) / 0.28);
+        const otherOut = t < 0.58 ? 1 : Math.max(0, 1 - (t - 0.58) / 0.38);
+
+        if (outEl) {
+          outEl.volume = Math.max(0, Math.min(1, outStartVol * vocalFade * vocalFade));
+        }
+        outStems.bass.volume = Math.max(0, Math.min(1, outStartVol * stemBlendIn * bassOut * 0.92));
+        outStems.drums.volume = Math.max(0, Math.min(1, outStartVol * stemBlendIn * drumsOut * 0.92));
+        outStems.other.volume = Math.max(0, Math.min(1, outStartVol * stemBlendIn * otherOut * 0.92));
+      } else if (outEl) {
         outEl.volume = Math.max(0, Math.min(1, outStartVol * outGain));
       }
 
@@ -114,10 +320,28 @@ class AuraAudioEngine {
           this.fadeTimerId = null;
         }
         inEl.volume = targetVol;
+        if (Math.abs(startRate - 1) > 0.002) {
+          try {
+            inEl.playbackRate = 1;
+          } catch {}
+        }
+        if (inDsp && this.audioCtx) {
+          inDsp.hpFilter.frequency.setValueAtTime(18, this.audioCtx.currentTime);
+        }
+        if (showVisual) {
+          usePlayerStore.getState().setIsTransitioning(false);
+        }
         if (outEl) {
           outEl.pause();
           outEl.src = '';
           if (this.outgoingAudio === outEl) this.outgoingAudio = null;
+        }
+        if (outStems) {
+          for (const sEl of [outStems.drums, outStems.bass, outStems.other]) {
+            sEl.pause();
+            sEl.src = '';
+          }
+          if (this.outgoingStems === outStems) this.outgoingStems = null;
         }
       }
     };
@@ -182,6 +406,16 @@ class AuraAudioEngine {
         else if (action === 'next') this.next();
         else if (action === 'previous') this.previous();
         else if (action === 'stop') this.pause();
+        else if (action === 'toggleLike') {
+          const st = usePlayerStore.getState();
+          const track = st.currentTrack;
+          if (track) {
+            const nowLiked = st.toggleLikedLocalId(track.id);
+            if (track.source === 'netease' && track.rawId && st.neteaseProfile) {
+              neteaseApi.likeSong(track.rawId, nowLiked).catch(() => {});
+            }
+          }
+        }
         else if (action === 'seek' && typeof positionMs === 'number') {
           this.seek(positionMs);
         }
@@ -308,23 +542,66 @@ class AuraAudioEngine {
       const durMs = Math.floor((el.duration || 0) * 1000) || store.durationMs;
       store.setProgress(posMs, durMs);
 
-      // Smart Auto-Crossfade near track ending
+      // Smart Transition / Crossfade near track ending (with network preload lead time)
+      const mode = store.transitionMode;
+      const leadSec =
+        mode === 'smart'
+          ? store.crossfadeSeconds + (store.automixExpressive ? 4.2 : 2.8)
+          : store.crossfadeSeconds + 1.6;
       if (
-        store.smartCrossfade &&
+        mode !== 'off' &&
         store.playMode !== 'single' &&
         store.queue.length > 1 &&
         !el.paused &&
         Number.isFinite(el.duration) &&
-        el.duration > store.crossfadeSeconds + 6
+        el.duration > leadSec + 6
       ) {
         const remainingSec = el.duration - el.currentTime;
         const trackKey = `${store.currentTrack?.id || ''}_${this.playSeq}`;
+
+        // FlowMix Pro / Ultra: use analyzed outro cliff + beat_this downbeat alignment; Lite: real-time RMS drop
+        let earlyOutroTrigger = false;
         if (
-          remainingSec <= store.crossfadeSeconds &&
-          remainingSec > 0.4 &&
+          mode === 'smart' &&
+          (store.flowMixProfile === 'pro' || store.flowMixProfile === 'ultra') &&
+          this.currentMixProfile &&
+          this.currentMixProfile.trackId === store.currentTrack?.id
+        ) {
+          let proTriggerAt = Math.max(
+            12,
+            this.currentMixProfile.outroCueSec - (store.automixExpressive ? 2.4 : 1.4)
+          );
+          // Ultra: snap trigger cue to nearest beat_this downbeat when available
+          if (store.flowMixProfile === 'ultra' && store.currentTrack?.id) {
+            const stem = this.outroStemsMap.get(store.currentTrack.id);
+            if (stem?.downbeats && stem.downbeats.length > 0) {
+              const nearest = stem.downbeats.find((db) => db >= proTriggerAt - 1.2 && db <= el.duration - 3.5);
+              if (nearest) proTriggerAt = nearest;
+            }
+          }
+          if (el.currentTime >= proTriggerAt) {
+            earlyOutroTrigger = true;
+          }
+        } else if (mode === 'smart' && remainingSec <= 18 && remainingSec > leadSec) {
+          const rms = this.sampleDeckRms(el);
+          const threshold = store.automixExpressive ? 0.048 : 0.026;
+          if (rms !== null && rms < threshold) {
+            this.lowOutroStreak++;
+            if (this.lowOutroStreak >= 2) earlyOutroTrigger = true;
+          } else {
+            this.lowOutroStreak = 0;
+          }
+        } else {
+          this.lowOutroStreak = 0;
+        }
+
+        if (
+          (remainingSec <= leadSec || earlyOutroTrigger) &&
+          remainingSec > 0.5 &&
           this.autoCrossfadeTriggeredFor !== trackKey
         ) {
           this.autoCrossfadeTriggeredFor = trackKey;
+          this.lowOutroStreak = 0;
           this.next(true);
           return;
         }
@@ -598,38 +875,136 @@ class AuraAudioEngine {
     }
   }
 
+  private scoreLyricLines(lines: LyricLine[]): { score: number; hasWordSync: boolean; validCount: number } {
+    if (!Array.isArray(lines) || lines.length === 0) {
+      return { score: 0, hasWordSync: false, validCount: 0 };
+    }
+    let validCount = 0;
+    let wordSyncedLines = 0;
+    let translatedLines = 0;
+    let romanLines = 0;
+    for (const line of lines) {
+      const txt = (line.words || []).map((w) => w.word).join('').trim();
+      if (!txt) continue;
+      if (/^(纯音乐|暂无歌词|作词|作曲|编曲|制作人|混音|母带)\s*[:：]?/i.test(txt)) continue;
+      validCount++;
+      if (
+        Array.isArray(line.words) &&
+        line.words.length > 1 &&
+        line.words.some((w) => w.endTime > w.startTime)
+      ) {
+        wordSyncedLines++;
+      }
+      if (line.translatedLyric && line.translatedLyric.trim()) translatedLines++;
+      if (line.romanLyric && line.romanLyric.trim()) romanLines++;
+    }
+    if (validCount === 0) return { score: 0, hasWordSync: false, validCount: 0 };
+    const hasWordSync = wordSyncedLines >= Math.min(3, Math.ceil(validCount * 0.35));
+    let score = Math.min(45, validCount * 2);
+    if (validCount < 5) score -= 25;
+    if (hasWordSync) score += 120;
+    if (translatedLines >= 3) score += 25;
+    if (romanLines >= 3) score += 10;
+    return { score, hasWordSync, validCount };
+  }
+
   private async loadLyricsForTrack(track: Track) {
     const store = usePlayerStore.getState();
     store.setLyrics([]);
     store.setLyricCandidates([]);
     this.pushDesktopLyricsTimeline();
 
-    // Build effective failover order: put track's native provider first, then user-configured order
+    const meta = {
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      durationMs: track.durationMs,
+      source: track.source,
+      rawId: track.rawId,
+      localPath: track.localPath,
+    };
+
+    const applyBest = (lines: LyricLine[], label: string) => {
+      if (usePlayerStore.getState().currentTrack?.id !== track.id) return;
+      store.setLyrics(lines);
+      store.setActiveLyricLabel(label);
+      this.pushDesktopLyricsTimeline();
+    };
+
+    // 1. Always check embedded/local lyrics first for local files
+    if (track.source === 'local') {
+      const localHit = await this.tryProviderLyrics('local', meta);
+      if (localHit && localHit.lines.length > 0) {
+        const sc = this.scoreLyricLines(localHit.lines);
+        if (sc.hasWordSync || !store.autoBestLyrics || !store.sidecarOnline) {
+          applyBest(localHit.lines, localHit.label);
+          return;
+        }
+      }
+    }
+
+    if (!store.sidecarOnline) return;
+
+    // 2. If user wants to keep native platform word-synced lyrics, check native provider first
+    const nativeProvider: LyricProviderId | null =
+      track.source === 'netease' ? 'netease' : track.source === 'qq' ? 'qq' : null;
+    let nativeHit: { lines: LyricLine[]; label: string } | null = null;
+    if (nativeProvider && store.keepNativeWordLyrics) {
+      nativeHit = await this.tryProviderLyrics(nativeProvider, meta);
+      if (nativeHit && nativeHit.lines.length > 0) {
+        const sc = this.scoreLyricLines(nativeHit.lines);
+        if (sc.hasWordSync && sc.validCount >= 6) {
+          applyBest(nativeHit.lines, nativeHit.label);
+          return;
+        }
+        // Apply immediately as provisional lyrics so user never waits on empty screen
+        applyBest(nativeHit.lines, nativeHit.label);
+      }
+    }
+
+    // 3. Auto-Best-Lyrics mode: query NetEase, QQ, Kugou, LRCLIB concurrently and pick highest score
+    if (store.autoBestLyrics) {
+      const providers: LyricProviderId[] = ['netease', 'qq', 'kugou', 'lrclib'].filter(
+        (p) => p !== nativeProvider || !nativeHit
+      ) as LyricProviderId[];
+
+      const results = await Promise.all(
+        providers.map(async (p) => {
+          const hit = await this.tryProviderLyrics(p, meta);
+          if (!hit || hit.lines.length === 0) return null;
+          const sc = this.scoreLyricLines(hit.lines);
+          return { ...hit, ...sc };
+        })
+      );
+
+      const allCandidates: Array<{ lines: LyricLine[]; label: string; score: number }> = [];
+      if (nativeHit && nativeHit.lines.length > 0) {
+        allCandidates.push({ ...nativeHit, score: this.scoreLyricLines(nativeHit.lines).score });
+      }
+      for (const r of results) {
+        if (r && r.score > 0) allCandidates.push({ lines: r.lines, label: r.label, score: r.score });
+      }
+
+      if (allCandidates.length > 0) {
+        allCandidates.sort((a, b) => b.score - a.score);
+        applyBest(allCandidates[0].lines, allCandidates[0].label);
+      }
+      return;
+    }
+
+    // 4. Legacy sequential failover when autoBestLyrics is disabled
     const baseOrder = [...store.lyricProviderOrder];
     const preferred: LyricProviderId[] = [];
-    if (track.source === 'local') preferred.push('local');
-    else if (track.source === 'netease') preferred.push('netease');
-    else if (track.source === 'qq') preferred.push('qq');
+    if (nativeProvider) preferred.push(nativeProvider);
     for (const p of baseOrder) {
-      if (!preferred.includes(p)) preferred.push(p);
+      if (p !== 'local' && !preferred.includes(p)) preferred.push(p);
     }
 
     for (const provider of preferred) {
-      if (provider !== 'local' && !store.sidecarOnline) continue;
-      const hit = await this.tryProviderLyrics(provider, {
-        title: track.title,
-        artist: track.artist,
-        album: track.album,
-        durationMs: track.durationMs,
-        source: track.source,
-        rawId: track.rawId,
-        localPath: track.localPath,
-      });
+      if (provider === nativeProvider && nativeHit) continue;
+      const hit = await this.tryProviderLyrics(provider, meta);
       if (hit && hit.lines.length > 0) {
-        if (usePlayerStore.getState().currentTrack?.id !== track.id) return;
-        store.setLyrics(hit.lines);
-        store.setActiveLyricLabel(hit.label);
-        this.pushDesktopLyricsTimeline();
+        applyBest(hit.lines, hit.label);
         return;
       }
     }
@@ -798,25 +1173,104 @@ class AuraAudioEngine {
     store.setActivePlaybackLabel(`${meta.sourceName} · ${meta.badgeLabel} ${meta.detailText}`.trim());
 
     const prevDeck = this.audio;
+    const mode = store.transitionMode;
+    const useFlowDsp = mode === 'smart';
     const useCrossfade =
-      fadeDurationMs > 0 && store.smartCrossfade && !prevDeck.paused && Boolean(prevDeck.src);
+      fadeDurationMs > 0 && mode !== 'off' && !prevDeck.paused && Boolean(prevDeck.src);
 
     if (useCrossfade) {
       this.stopOutgoingFade();
       this.outgoingAudio = prevDeck;
-      this.audio = this.createDeck();
+      this.audio = this.createDeck(useFlowDsp);
     } else {
       this.stopOutgoingFade();
+      if (useFlowDsp && this.audio.crossOrigin !== 'anonymous') {
+        this.audio.pause();
+        this.audio = this.createDeck(true);
+      }
     }
 
     const activeDeck = this.audio;
-    activeDeck.src = url;
-    activeDeck.volume = useCrossfade ? 0 : store.muted ? 0 : store.volume;
+    // Route remote HTTP streams through local CORS-enabled audio proxy when FlowMix DSP is active
+    const playUrl =
+      useFlowDsp && /^https?:\/\//i.test(url) && !url.startsWith('http://127.0.0.1:41920')
+        ? `http://127.0.0.1:41920/api/audio-proxy?url=${encodeURIComponent(url)}`
+        : url;
 
-    if (seekToSec > 0.5) {
+    this.currentPlayUrl = playUrl;
+    this.currentRawUrl = url;
+
+    const currentTrackId = store.currentTrack?.id || '';
+    const isUltraMode = useFlowDsp && store.flowMixProfile === 'ultra';
+    const isProMode = useFlowDsp && (store.flowMixProfile === 'pro' || isUltraMode);
+    const prevTrackId = useCrossfade ? this.currentMixProfile?.trackId || '' : '';
+    const prevProfile = useCrossfade ? this.currentMixProfile : null;
+    const prevPosSec = useCrossfade && prevDeck ? prevDeck.currentTime : 0;
+    this.outgoingMixProfile = prevProfile;
+    this.currentMixProfile = currentTrackId ? getCachedMixProfile(currentTrackId) : null;
+
+    // FlowMix Pro / Ultra: async deep audio analysis (BPM, intro silence trim, outro cliff, loudness)
+    if (isProMode && currentTrackId) {
+      if (!this.currentMixProfile) {
+        const analysisPromise = analyzeTrackForFlowMix(currentTrackId, playUrl);
+        if (useCrossfade && fadeDurationMs >= 1500) {
+          const quick = await Promise.race([
+            analysisPromise,
+            new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1200)),
+          ]);
+          if (seq !== this.playSeq) return;
+          if (quick) {
+            this.currentMixProfile = quick;
+          }
+        }
+        analysisPromise
+          .then((profile) => {
+            if (profile && usePlayerStore.getState().currentTrack?.id === currentTrackId) {
+              this.currentMixProfile = profile;
+              const bpmText = profile.bpm > 0 ? `${Math.round(profile.bpm)} BPM` : '自由节拍';
+              const tag = isUltraMode ? 'Ultra' : 'Pro';
+              usePlayerStore
+                .getState()
+                .setLastMixStatus(`${tag} 已分析 · ${bpmText} · 尾奏 ${Math.round(profile.outroCueSec)}s`);
+            }
+          })
+          .catch(() => {});
+      }
+
+      // FlowMix Ultra: pre-separate current track's outro into 4 stems + beat_this downbeats (non-blocking)
+      if (isUltraMode && !this.outroStemsMap.has(currentTrackId)) {
+        this.requestUltraStemsForTrack(currentTrackId, url, store.currentTrack?.localPath, (store.currentTrack?.durationMs || 0) / 1000);
+      }
+    } else if (useFlowDsp) {
+      store.setLastMixStatus('Lite · 尾奏响度感知 + Bass-Swap');
+    }
+
+    activeDeck.src = playUrl;
+    activeDeck.volume = useCrossfade ? 0 : store.muted ? 0 : store.volume;
+    if (useFlowDsp) {
+      const dsp = this.ensureDeckDsp(activeDeck);
+      if (dsp && this.audioCtx && !useCrossfade) {
+        dsp.hpFilter.frequency.setValueAtTime(18, this.audioCtx.currentTime);
+      }
+    }
+
+    // Determine intro entry seek time: FlowMix Pro uses real measured silence trim; Lite uses gentle heuristic
+    const inProfile = this.currentMixProfile;
+    const effectiveSeekSec =
+      seekToSec > 0.5
+        ? seekToSec
+        : useCrossfade && mode === 'smart' && fadeDurationMs >= 1500
+        ? isProMode && inProfile && inProfile.introEntrySec > 0.35
+          ? inProfile.introEntrySec
+          : store.automixExpressive
+          ? 1.9
+          : 1.2
+        : 0;
+
+    if (effectiveSeekSec > 0.5) {
       const onMeta = () => {
-        if (Number.isFinite(activeDeck.duration)) {
-          activeDeck.currentTime = Math.min(seekToSec, Math.max(0, activeDeck.duration - 1));
+        if (Number.isFinite(activeDeck.duration) && activeDeck.duration > 35) {
+          activeDeck.currentTime = Math.min(effectiveSeekSec, Math.max(0, activeDeck.duration - 1));
         }
         activeDeck.removeEventListener('loadedmetadata', onMeta);
       };
@@ -827,11 +1281,130 @@ class AuraAudioEngine {
     if (seq !== this.playSeq) return;
 
     if (useCrossfade) {
-      this.runEqualPowerFade(this.outgoingAudio, activeDeck, fadeDurationMs);
+      let startPlaybackRate = 1;
+      let loudnessRatio = 1;
+      let outStems: OutgoingStemDecks | null = null;
+      const prevStem = isUltraMode && prevTrackId ? this.outroStemsMap.get(prevTrackId) : null;
+
+      // Ultra AI: spin up 3 vocal-free stems (drums, bass, other) synced to outgoing track position
+      if (prevStem && prevStem.ok && prevStem.drumsUrl && prevStem.bassUrl && prevStem.otherUrl) {
+        try {
+          const offset = Math.max(0, prevPosSec - (prevStem.offsetSec || 0));
+          const mkStem = (src: string) => {
+            const el = new Audio(src);
+            el.crossOrigin = 'anonymous';
+            el.volume = 0;
+            el.currentTime = offset;
+            return el;
+          };
+          const drums = mkStem(prevStem.drumsUrl);
+          const bass = mkStem(prevStem.bassUrl);
+          const other = mkStem(prevStem.otherUrl);
+          await Promise.all([drums.play(), bass.play(), other.play()]);
+          outStems = { drums, bass, other };
+          this.outgoingStems = outStems;
+        } catch {
+          outStems = null;
+        }
+      }
+
+      if (isProMode && prevProfile && inProfile) {
+        const outBpm = prevStem?.bpm && prevStem.bpm > 0 ? prevStem.bpm : prevProfile.bpm;
+        startPlaybackRate = computeBeatSyncRate(outBpm, inProfile.bpm);
+        if (prevProfile.bodyRms > 0.01 && inProfile.bodyRms > 0.01) {
+          loudnessRatio = Math.max(0.8, Math.min(1.25, prevProfile.bodyRms / inProfile.bodyRms));
+        }
+        const parts: string[] = [
+          outStems
+            ? prevStem?.beatEngine === 'beat_this'
+              ? 'Ultra 4轨+beat_this'
+              : 'Ultra 4轨'
+            : isUltraMode
+            ? 'Ultra(回退Pro)'
+            : 'Pro',
+        ];
+        if (outBpm > 0 && inProfile.bpm > 0) {
+          parts.push(`${Math.round(outBpm)}→${Math.round(inProfile.bpm)} BPM`);
+        }
+        if (Math.abs(startPlaybackRate - 1) > 0.004) {
+          parts.push(`对拍 ${startPlaybackRate.toFixed(2)}x`);
+        }
+        if (effectiveSeekSec > 0.5) {
+          parts.push(`跳前奏 ${effectiveSeekSec.toFixed(1)}s`);
+        }
+        store.setLastMixStatus(parts.join(' · '));
+      }
+
+      this.runEqualPowerFade(
+        this.outgoingAudio,
+        activeDeck,
+        fadeDurationMs,
+        mode === 'smart' ? 'smart' : 'crossfade',
+        { startPlaybackRate, loudnessRatio, outStems }
+      );
     }
 
     store.setIsLoadingTrack(false);
     store.setIsPlaying(true);
+  }
+
+  private requestUltraStemsForTrack(
+    trackId: string,
+    rawUrl: string,
+    localPath?: string,
+    durationSec = 0
+  ) {
+    automixAiApi
+      .requestStems({
+        trackId,
+        audioUrl: /^https?:\/\//i.test(rawUrl) ? rawUrl : undefined,
+        localPath,
+        mode: 'outro',
+        durationSec,
+      })
+      .then((stem) => {
+        if (stem && stem.ok && stem.drumsUrl && stem.bassUrl && stem.otherUrl) {
+          this.outroStemsMap.set(trackId, stem);
+          if (this.outroStemsMap.size > 10) {
+            const firstKey = this.outroStemsMap.keys().next().value;
+            if (firstKey) this.outroStemsMap.delete(firstKey);
+          }
+          if (usePlayerStore.getState().currentTrack?.id === trackId) {
+            const beatTag =
+              stem.beatEngine === 'beat_this' && stem.bpm
+                ? `beat_this ${Math.round(stem.bpm)} BPM`
+                : 'htdemucs 4-stem';
+            usePlayerStore.getState().setLastMixStatus(`Ultra 就绪 · ${beatTag}`);
+          }
+        }
+      })
+      .catch(() => {});
+  }
+
+  reanalyzeCurrentTrackForFlowMix() {
+    const store = usePlayerStore.getState();
+    const track = store.currentTrack;
+    if (!track || !this.currentPlayUrl || store.transitionMode !== 'smart') return;
+    if (store.flowMixProfile === 'lite') {
+      store.setLastMixStatus('Lite · 尾奏响度感知 + Bass-Swap');
+      return;
+    }
+    const isUltra = store.flowMixProfile === 'ultra';
+    analyzeTrackForFlowMix(track.id, this.currentPlayUrl)
+      .then((profile) => {
+        if (profile && usePlayerStore.getState().currentTrack?.id === track.id) {
+          this.currentMixProfile = profile;
+          const bpmText = profile.bpm > 0 ? `${Math.round(profile.bpm)} BPM` : '自由节拍';
+          usePlayerStore
+            .getState()
+            .setLastMixStatus(`${isUltra ? 'Ultra' : 'Pro'} 已分析 · ${bpmText} · 尾奏 ${Math.round(profile.outroCueSec)}s`);
+        }
+      })
+      .catch(() => {});
+
+    if (isUltra && !this.outroStemsMap.has(track.id)) {
+      this.requestUltraStemsForTrack(track.id, this.currentRawUrl, track.localPath, (track.durationMs || 0) / 1000);
+    }
   }
 
   async playTrack(
@@ -857,11 +1430,11 @@ class AuraAudioEngine {
     }
 
     const fadeMs =
-      resumeSec > 0 || !store.smartCrossfade
+      resumeSec > 0 || store.transitionMode === 'off'
         ? 0
         : options?.autoCrossfade
         ? store.crossfadeSeconds * 1000
-        : 550;
+        : 600;
 
     store.setIsLoadingTrack(true);
     store.setProgress(Math.floor(resumeSec * 1000), track.durationMs);
@@ -894,7 +1467,7 @@ class AuraAudioEngine {
         })
         .catch(() => {});
     }
-    if (!store.smartCrossfade || resumeSec > 0 || track.source === 'apple') {
+    if (store.transitionMode === 'off' || resumeSec > 0 || track.source === 'apple') {
       this.stopOutgoingFade();
       this.audio.pause();
     }
@@ -1448,6 +2021,41 @@ class AuraAudioEngine {
     }
     const target = store.queue[nextIdx];
     if (target) this.playTrack(target, undefined, { autoCrossfade });
+  }
+
+  async toggleHeartbeatMode() {
+    const store = usePlayerStore.getState();
+    if (store.heartbeatActive) {
+      store.setHeartbeatActive(false);
+      store.showToast('已关闭心动模式');
+      return;
+    }
+    const seed = store.currentTrack;
+    if (!seed) {
+      store.showToast('请先播放一首歌曲再开启心动模式');
+      return;
+    }
+    store.showToast('正在生成心动模式推荐队列…');
+    try {
+      const favPlaylistId = store.neteasePlaylists[0]?.id;
+      const res = await neteaseApi.heartbeat({
+        id: seed.source === 'netease' ? seed.rawId : undefined,
+        pid: favPlaylistId,
+        keyword: `${seed.artist.split('/')[0].trim()} ${seed.title}`,
+      });
+      const fresh = (res.tracks || []).filter((t) => t.id !== seed.id);
+      if (fresh.length === 0) {
+        store.showToast('暂未获取到心动推荐曲目');
+        return;
+      }
+      const nextQueue = [seed, ...fresh];
+      usePlayerStore.setState({ queue: nextQueue, currentIndex: 0 });
+      store.setPlayMode('loop');
+      store.setHeartbeatActive(true);
+      store.showToast(`心动模式已开启（已匹配 ${fresh.length} 首相似曲目）`);
+    } catch {
+      store.showToast('心动模式获取失败，请检查网络或登录状态');
+    }
   }
 
   previous() {

@@ -120,6 +120,33 @@ export async function revealInExplorer(path: string): Promise<void> {
   await invoke('reveal_in_explorer', { path });
 }
 
+export function updateTaskbarThumbnailState(payload: {
+  title: string;
+  artist: string;
+  isPlaying: boolean;
+  isLiked: boolean;
+  hasTrack: boolean;
+}): void {
+  if (!isTauri()) return;
+  invoke('update_taskbar_thumbnail_state', payload).catch(() => {});
+}
+
+export interface FlowPalette {
+  base: string;
+  orbs: [string, string, string, string];
+  accent: string;
+  glassTint: string;
+}
+
+export async function getFlowPalette(): Promise<FlowPalette | null> {
+  if (!isTauri()) return null;
+  try {
+    return await invoke<FlowPalette>('get_flow_palette');
+  } catch {
+    return null;
+  }
+}
+
 export async function openDownloadFolder(): Promise<string> {
   if (!isTauri()) return '';
   return invoke<string>('open_download_folder');
@@ -571,6 +598,13 @@ export const neteaseApi = {
       method: 'POST',
       body: JSON.stringify({ pid, trackId, op }),
     }),
+  heartbeat: (params: { id?: string; pid?: string; keyword?: string }) => {
+    const qs = new URLSearchParams();
+    if (params.id) qs.set('id', params.id);
+    if (params.pid) qs.set('pid', params.pid);
+    if (params.keyword) qs.set('keyword', params.keyword);
+    return sidecarFetch<{ tracks: Track[] }>(`/api/netease/heartbeat?${qs.toString()}`);
+  },
 };
 
 /* ==================== LX Custom Source API ==================== */
@@ -729,4 +763,79 @@ export const appleApi = {
   },
   search: (term: string) =>
     sidecarFetch<{ songs: Track[] }>(`/api/apple/search?term=${encodeURIComponent(term)}`),
+};
+
+/* ==================== Cross-Platform Playlist Import ==================== */
+
+export interface ImportedPlaylistResult {
+  platform: string;
+  platformLabel: string;
+  sourcePlaylistId: string;
+  sourceUrl?: string;
+  name: string;
+  coverUrl: string;
+  description: string;
+  tracks: Track[];
+}
+
+export const playlistImportApi = {
+  importPlaylist: (input: string, name?: string) =>
+    sidecarFetch<ImportedPlaylistResult>('/api/playlist/import', {
+      method: 'POST',
+      body: JSON.stringify({ input, name }),
+    }),
+};
+
+/* ==================== Automix AI Stem Separation (Demucs) ==================== */
+
+export interface AutomixAiStatus {
+  ready: boolean;
+  hasDemucs?: boolean;
+  hasBeatThis?: boolean;
+  engine: string;
+  model: string;
+  pythonFound: boolean;
+  pythonVersion: string;
+  uvReady?: boolean;
+  ffmpegFound: boolean;
+  cacheCount: number;
+  cacheBytes: number;
+  installing: boolean;
+  progress?: number;
+  stage: string;
+  lastLog: string;
+  error: string;
+}
+
+export interface AutomixStemResult {
+  ok: boolean;
+  ready?: boolean;
+  key?: string;
+  offsetSec?: number;
+  bpm?: number;
+  beats?: number[];
+  downbeats?: number[];
+  beatEngine?: string;
+  vocalsUrl?: string;
+  drumsUrl?: string;
+  bassUrl?: string;
+  otherUrl?: string;
+  error?: string;
+}
+
+export const automixAiApi = {
+  status: () => sidecarFetch<AutomixAiStatus>('/api/automix/ai-status'),
+  setup: () => sidecarFetch<{ ok: boolean; installing: boolean }>('/api/automix/ai-setup', { method: 'POST' }),
+  clearCache: () => sidecarFetch<{ ok: boolean }>('/api/automix/clear-cache', { method: 'POST' }),
+  requestStems: (payload: {
+    trackId: string;
+    audioUrl?: string;
+    localPath?: string;
+    mode: 'intro' | 'outro';
+    durationSec?: number;
+  }) =>
+    sidecarFetch<AutomixStemResult>('/api/automix/stems', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

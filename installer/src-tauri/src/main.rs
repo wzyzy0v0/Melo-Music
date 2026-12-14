@@ -531,33 +531,36 @@ async fn run_install(app: AppHandle, options: InstallOptions) -> Result<String, 
 
         emit_progress(&handle, 93, "正在创建快捷方式与系统注册信息…");
         let mut ps_lines = vec![
+            "$ErrorActionPreference = 'Continue'".to_string(),
             "$ws = New-Object -ComObject WScript.Shell".to_string(),
         ];
         if options.desktop_shortcut {
             ps_lines.push(format!(
-                "$d = [Environment]::GetFolderPath('Desktop'); \
+                "try {{ $d = [Environment]::GetFolderPath('Desktop'); \
                  $s = $ws.CreateShortcut((Join-Path $d 'Melo.lnk')); \
                  $s.TargetPath = '{exe_str}'; \
                  $s.WorkingDirectory = '{dir_str}'; \
                  $s.IconLocation = '{ico_str},0'; \
                  $s.Description = 'Melo'; \
-                 $s.Save()"
+                 $s.Save() }} catch {{}}"
             ));
         }
         if options.start_menu_shortcut {
             ps_lines.push(format!(
-                "$sm = [Environment]::GetFolderPath('CommonPrograms'); \
+                "try {{ $sm = [Environment]::GetFolderPath('CommonPrograms'); \
+                 if (-not $sm) {{ $sm = [Environment]::GetFolderPath('Programs') }}; \
                  $s2 = $ws.CreateShortcut((Join-Path $sm 'Melo.lnk')); \
                  $s2.TargetPath = '{exe_str}'; \
                  $s2.WorkingDirectory = '{dir_str}'; \
                  $s2.IconLocation = '{ico_str},0'; \
                  $s2.Description = 'Melo'; \
-                 $s2.Save()"
+                 $s2.Save() }} catch {{}}"
             ));
         }
         let est_kb = (total_bytes / 1024).max(4096);
         ps_lines.push(format!(
-            "$reg = 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo'; \
+            "try {{ \
+             $reg = 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo'; \
              New-Item -Path $reg -Force | Out-Null; \
              Set-ItemProperty -Path $reg -Name 'DisplayName' -Value 'Melo'; \
              Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value '{APP_VERSION}'; \
@@ -568,10 +571,24 @@ async fn run_install(app: AppHandle, options: InstallOptions) -> Result<String, 
              Set-ItemProperty -Path $reg -Name 'NoModify' -Type DWord -Value 1; \
              Set-ItemProperty -Path $reg -Name 'NoRepair' -Type DWord -Value 1; \
              Set-ItemProperty -Path $reg -Name 'EstimatedSize' -Type DWord -Value {est_kb}; \
-             Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo' -Recurse -Force -ErrorAction SilentlyContinue"
+             Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo' -Recurse -Force -ErrorAction SilentlyContinue \
+             }} catch {{ \
+             $reg = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo'; \
+             New-Item -Path $reg -Force | Out-Null; \
+             Set-ItemProperty -Path $reg -Name 'DisplayName' -Value 'Melo'; \
+             Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value '{APP_VERSION}'; \
+             Set-ItemProperty -Path $reg -Name 'Publisher' -Value 'Melo'; \
+             Set-ItemProperty -Path $reg -Name 'InstallLocation' -Value '{dir_str}'; \
+             Set-ItemProperty -Path $reg -Name 'DisplayIcon' -Value '{ico_str}'; \
+             Set-ItemProperty -Path $reg -Name 'UninstallString' -Value '\"{uninst_str}\" --uninstall'; \
+             Set-ItemProperty -Path $reg -Name 'NoModify' -Type DWord -Value 1; \
+             Set-ItemProperty -Path $reg -Name 'NoRepair' -Type DWord -Value 1; \
+             Set-ItemProperty -Path $reg -Name 'EstimatedSize' -Type DWord -Value {est_kb} \
+             }}"
         ));
+        ps_lines.push("exit 0".to_string());
 
-        run_hidden_powershell(&ps_lines.join("; "))?;
+        let _ = run_hidden_powershell(&ps_lines.join("; "));
 
         emit_progress(&handle, 100, "安装完成");
         Ok(melo_exe.to_string_lossy().to_string())

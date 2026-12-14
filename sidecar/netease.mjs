@@ -480,4 +480,47 @@ export function registerNeteaseRoutes(app) {
       res.status(500).json({ ok: false, error: err.message });
     }
   });
+
+  app.get('/api/netease/heartbeat', async (req, res) => {
+    try {
+      const id = String(req.query.id || '').trim();
+      const pid = String(req.query.pid || '').trim();
+      const keyword = String(req.query.keyword || '').trim();
+      let tracks = [];
+
+      // 1. Official NetEase Heartbeat Mode (playmode_intelligence_list) when song id + pid available
+      if (id && pid) {
+        try {
+          const data = await callApi('playmode_intelligence_list', { id, pid, sid: id });
+          const raw = Array.isArray(data?.data) ? data.data : [];
+          tracks = raw
+            .map((item) => item?.songInfo || item)
+            .filter((s) => s && s.id)
+            .map(normalizeTrack);
+        } catch {}
+      }
+
+      // 2. Fallback to similar songs for the given track id
+      if (tracks.length === 0 && id) {
+        try {
+          const simi = await callApi('simi_song', { id });
+          const raw = Array.isArray(simi?.songs) ? simi.songs : [];
+          tracks = raw.map(normalizeTrack);
+        } catch {}
+      }
+
+      // 3. Cross-source fallback: search by seed keyword (artist / title)
+      if (tracks.length === 0 && keyword) {
+        try {
+          const sr = await callApi('cloudsearch', { keywords: keyword, limit: 25, type: 1 });
+          const raw = Array.isArray(sr?.result?.songs) ? sr.result.songs : [];
+          tracks = raw.map(normalizeTrack);
+        } catch {}
+      }
+
+      res.json({ tracks });
+    } catch (err) {
+      res.status(500).json({ tracks: [], error: err.message });
+    }
+  });
 }

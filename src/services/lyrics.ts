@@ -1,5 +1,4 @@
-import type { LyricLine } from '@applemusic-like-lyrics/core';
-import { parseLrc, parseLrcLike, parseTTML, parseYrc } from '@applemusic-like-lyrics/lyric';
+import { parseLrc, parseLrcLike, parseTTML, parseYrc, type LyricLine } from '@applemusic-like-lyrics/lyric';
 import type { LyricBundle } from '../types/music';
 
 function normalizeLines(rawLines: LyricLine[]): LyricLine[] {
@@ -136,7 +135,7 @@ function loadImageForCanvas(src: string): Promise<HTMLImageElement | null> {
 
 function renderRoundedCoverBgra(img: HTMLImageElement): CoverArtExtract | null {
   try {
-    const size = 64;
+    const size = 160;
     const radius = 12;
     const canvas = document.createElement('canvas');
     canvas.width = size;

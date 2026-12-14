@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
+import { Button, Checkbox, Dropdown, Input, Option } from '@fluentui/react-components';
 import {
   AddSquareMultiple16Regular,
   ArrowDownload16Regular,
+  CheckmarkCircle16Regular,
   FolderOpen16Regular,
   Heart16Filled,
   Heart16Regular,
@@ -32,7 +34,61 @@ export const TrackTable: React.FC<TrackTableProps> = ({
   const openContextMenu = usePlayerStore((s) => s.openContextMenu);
   const openPlaylistPicker = usePlayerStore((s) => s.openPlaylistPicker);
   const insertPlayNext = usePlayerStore((s) => s.insertPlayNext);
+  const localPlaylists = usePlayerStore((s) => s.localPlaylists);
+  const addTracksToLocalPlaylist = usePlayerStore((s) => s.addTracksToLocalPlaylist);
+  const importCrossPlaylist = usePlayerStore((s) => s.importCrossPlaylist);
   const showToast = usePlayerStore((s) => s.showToast);
+
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [targetPlId, setTargetPlId] = useState<string>('');
+  const [newPlName, setNewPlName] = useState('');
+
+  const allSelected = useMemo(
+    () => tracks.length > 0 && selectedIds.size === tracks.length,
+    [tracks.length, selectedIds.size]
+  );
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleToggleAll = () => {
+    if (allSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(tracks.map((t) => t.id)));
+    }
+  };
+
+  const handleBatchAdd = () => {
+    const picked = tracks.filter((t) => selectedIds.has(t.id));
+    if (picked.length === 0) {
+      showToast('请先勾选至少一首歌曲');
+      return;
+    }
+    if (targetPlId === '__new__' || localPlaylists.length === 0) {
+      const name = newPlName.trim() || `跨源歌单 (${picked.length} 首)`;
+      importCrossPlaylist({ name, tracks: picked });
+      showToast(`已新建跨源歌单「${name}」并加入 ${picked.length} 首歌曲`);
+      setNewPlName('');
+      setSelectMode(false);
+      setSelectedIds(new Set());
+      return;
+    }
+    const pid = targetPlId || localPlaylists[0]?.id;
+    if (!pid) return;
+    const pl = localPlaylists.find((p) => p.id === pid);
+    const added = addTracksToLocalPlaylist(pid, picked);
+    showToast(`已添加 ${added} 首到「${pl?.name || '跨源歌单'}」`);
+    setSelectMode(false);
+    setSelectedIds(new Set());
+  };
 
   if (tracks.length === 0) {
     return (
@@ -51,9 +107,106 @@ export const TrackTable: React.FC<TrackTableProps> = ({
 
   return (
     <div className="win-track-list">
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
+          marginBottom: 8,
+          flexWrap: 'wrap',
+        }}
+      >
+        {!selectMode ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
+            <Button
+              appearance="subtle"
+              size="small"
+              icon={<CheckmarkCircle16Regular />}
+              onClick={() => {
+                setSelectMode(true);
+                setSelectedIds(new Set());
+                if (!targetPlId && localPlaylists[0]) setTargetPlId(localPlaylists[0].id);
+              }}
+            >
+              批量多选
+            </Button>
+          </div>
+        ) : (
+          <div
+            className="win-card"
+            style={{
+              width: '100%',
+              padding: '8px 12px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
+            }}
+          >
+            <Checkbox
+              checked={allSelected}
+              label={`全选（已选 ${selectedIds.size} / ${tracks.length}）`}
+              onChange={handleToggleAll}
+            />
+            <div style={{ flex: 1 }} />
+            <Dropdown
+              size="small"
+              value={
+                targetPlId === '__new__' || localPlaylists.length === 0
+                  ? '+ 新建跨源歌单'
+                  : localPlaylists.find((p) => p.id === (targetPlId || localPlaylists[0]?.id))
+                      ?.name || '选择跨源歌单'
+              }
+              selectedOptions={[
+                localPlaylists.length === 0 ? '__new__' : targetPlId || localPlaylists[0]?.id || '__new__',
+              ]}
+              onOptionSelect={(_, d) => setTargetPlId(d.optionValue || '')}
+              style={{ minWidth: 165 }}
+            >
+              {localPlaylists.map((pl) => (
+                <Option key={pl.id} value={pl.id}>
+                  {pl.name}
+                </Option>
+              ))}
+              <Option value="__new__">+ 新建跨源歌单</Option>
+            </Dropdown>
+            {(targetPlId === '__new__' || localPlaylists.length === 0) && (
+              <Input
+                size="small"
+                placeholder="新歌单名称"
+                value={newPlName}
+                onChange={(_, d) => setNewPlName(d.value)}
+                style={{ width: 140 }}
+              />
+            )}
+            <Button
+              appearance="primary"
+              size="small"
+              icon={<AddSquareMultiple16Regular />}
+              disabled={selectedIds.size === 0}
+              onClick={handleBatchAdd}
+            >
+              添加到跨源歌单
+            </Button>
+            <Button
+              appearance="subtle"
+              size="small"
+              onClick={() => {
+                setSelectMode(false);
+                setSelectedIds(new Set());
+              }}
+            >
+              完成
+            </Button>
+          </div>
+        )}
+      </div>
+
       {tracks.map((track, idx) => {
         const isCurrent = currentTrack?.id === track.id;
         const isLiked = likedTrackIds.includes(track.id);
+        const isChecked = selectedIds.has(track.id);
         const qBadge =
           track.source === 'local'
             ? resolveQualityBadge({
@@ -76,7 +229,9 @@ export const TrackTable: React.FC<TrackTableProps> = ({
           <div
             key={`${track.id}_${idx}`}
             className={`win-track-row ${isCurrent ? 'playing' : ''}`}
-            onClick={() => audioEngine.playTrack(track, tracks)}
+            onClick={() =>
+              selectMode ? toggleSelect(track.id) : audioEngine.playTrack(track, tracks)
+            }
             onContextMenu={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -90,8 +245,20 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                 color: isCurrent ? 'var(--win-accent)' : 'var(--win-text-tertiary)',
                 fontWeight: isCurrent ? 700 : 400,
               }}
+              onClick={(e) => {
+                if (selectMode) {
+                  e.stopPropagation();
+                  toggleSelect(track.id);
+                }
+              }}
             >
-              {isCurrent && isPlaying ? <Play16Filled /> : idx + 1}
+              {selectMode ? (
+                <Checkbox checked={isChecked} onChange={() => toggleSelect(track.id)} />
+              ) : isCurrent && isPlaying ? (
+                <Play16Filled />
+              ) : (
+                idx + 1
+              )}
             </div>
 
             <div className="win-track-cover">

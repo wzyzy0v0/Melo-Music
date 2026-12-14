@@ -1,7 +1,8 @@
 {
   "name": "aura-music",
   "private": true,
-  "version": "0.3.1",
+  "version": "1.0.0",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,9 +12,7 @@
     "sidecar": "node sidecar/server.mjs"
   },
   "dependencies": {
-    "@applemusic-like-lyrics/core": "^0.7.2",
     "@applemusic-like-lyrics/lyric": "^1.1.0",
-    "@applemusic-like-lyrics/react": "^0.7.2",
     "@fluentui/react-components": "^9.61.0",
     "@fluentui/react-icons": "^2.0.296",
     "@tauri-apps/api": "^2.5.0",

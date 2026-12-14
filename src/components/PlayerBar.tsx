@@ -1,10 +1,13 @@
 import React from 'react';
 import { Button, Tooltip } from '@fluentui/react-components';
 import {
+  ArrowRepeat120Regular,
   ArrowRepeatAll20Regular,
+  ArrowRepeatAllOff20Regular,
   ArrowShuffle20Regular,
   ChevronUp20Regular,
-  FullScreenMaximize20Regular,
+  Heart20Filled,
+  Heart20Regular,
   MusicNote220Regular,
   Next20Filled,
   Pause20Filled,
@@ -15,7 +18,9 @@ import {
   TextBulletListLtr20Regular,
 } from '@fluentui/react-icons';
 import { audioEngine } from '../services/audioEngine';
+import { toggleLikeTrack } from '../services/trackActions';
 import { usePlayerStore } from '../store/playerStore';
+import { formatQualityWithKhz } from '../utils/quality';
 
 export function formatMs(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '0:00';
@@ -40,18 +45,32 @@ export const PlayerBar: React.FC = () => {
   const queueDrawerOpen = usePlayerStore((s) => s.queueDrawerOpen);
   const setQueueDrawerOpen = usePlayerStore((s) => s.setQueueDrawerOpen);
   const cyclePlayMode = usePlayerStore((s) => s.cyclePlayMode);
+  const likedTrackIds = usePlayerStore((s) => s.likedTrackIds);
+  const openPlaylistPicker = usePlayerStore((s) => s.openPlaylistPicker);
   const desktopLyrics = usePlayerStore((s) => s.desktopLyrics);
   const setDesktopLyrics = usePlayerStore((s) => s.setDesktopLyrics);
   const showToast = usePlayerStore((s) => s.showToast);
 
+  const isLiked = currentTrack ? likedTrackIds.includes(currentTrack.id) : false;
+
   const playModeTitle =
     playMode === 'shuffle'
-      ? '随机播放'
+      ? '智能随机（点击切换顺序播放）'
       : playMode === 'single'
-      ? '单曲循环'
+      ? '单曲循环（点击切换智能随机）'
       : playMode === 'loop'
-      ? '列表循环'
-      : '顺序播放';
+      ? '列表循环（点击切换单曲循环）'
+      : '顺序播放（点击切换列表循环）';
+  const playModeIcon =
+    playMode === 'shuffle' ? (
+      <ArrowShuffle20Regular />
+    ) : playMode === 'single' ? (
+      <ArrowRepeat120Regular />
+    ) : playMode === 'loop' ? (
+      <ArrowRepeatAll20Regular />
+    ) : (
+      <ArrowRepeatAllOff20Regular />
+    );
 
   const artistList = currentTrack
     ? currentTrack.artists && currentTrack.artists.length > 0
@@ -104,8 +123,11 @@ export const PlayerBar: React.FC = () => {
               {currentTrack ? currentTrack.title : '未在播放'}
             </span>
             {activePlaybackMeta && (
-              <span className={`q-badge ${activePlaybackMeta.badgeTier}`}>
-                {activePlaybackMeta.badgeLabel}
+              <span
+                className={`q-badge ${activePlaybackMeta.badgeTier}`}
+                style={{ flexShrink: 0, fontSize: 10, padding: '1px 5px', borderRadius: 4 }}
+              >
+                {formatQualityWithKhz(activePlaybackMeta, currentTrack)}
               </span>
             )}
           </div>
@@ -135,6 +157,25 @@ export const PlayerBar: React.FC = () => {
                     </span>
                   </React.Fragment>
                 ))}
+                {currentTrack.album && (
+                  <>
+                    {' - '}
+                    <span
+                      className="win-link-text"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openDetail({
+                          type: 'album',
+                          id: currentTrack.albumId,
+                          name: currentTrack.album,
+                          source: currentTrack.source,
+                        });
+                      }}
+                    >
+                      {currentTrack.album}
+                    </span>
+                  </>
+                )}
                 {activePlaybackMeta && (
                   <span style={{ opacity: 0.8 }}>
                     {' · '}
@@ -153,14 +194,23 @@ export const PlayerBar: React.FC = () => {
       {/* Center: Playback controls & progress */}
       <div className="win-playerbar-center">
         <div className="win-playerbar-buttons">
-          <Tooltip content={playModeTitle} relationship="label">
+          <Tooltip
+            content={isLiked ? '取消喜欢（右键选目标歌单）' : '喜欢（右键选目标歌单）'}
+            relationship="label"
+          >
             <Button
               appearance="subtle"
               size="small"
-              icon={playMode === 'shuffle' ? <ArrowShuffle20Regular /> : <ArrowRepeatAll20Regular />}
-              onClick={cyclePlayMode}
+              icon={isLiked ? <Heart20Filled /> : <Heart20Regular />}
+              disabled={!currentTrack}
+              onClick={() => currentTrack && toggleLikeTrack(currentTrack)}
+              onContextMenu={(e) => {
+                if (!currentTrack) return;
+                e.preventDefault();
+                openPlaylistPicker(currentTrack);
+              }}
               style={{
-                color: playMode === 'sequence' ? 'var(--win-text-secondary)' : 'var(--win-accent)',
+                color: isLiked ? '#e74856' : 'var(--win-text-secondary)',
               }}
             />
           </Tooltip>
@@ -189,6 +239,18 @@ export const PlayerBar: React.FC = () => {
             onClick={() => audioEngine.next()}
             disabled={!currentTrack}
           />
+
+          <Tooltip content={playModeTitle} relationship="label">
+            <Button
+              appearance="subtle"
+              size="small"
+              icon={playModeIcon}
+              onClick={cyclePlayMode}
+              style={{
+                color: playMode === 'sequence' ? 'var(--win-text-secondary)' : 'var(--win-accent)',
+              }}
+            />
+          </Tooltip>
         </div>
 
         <div className="win-progress-row">
@@ -320,15 +382,6 @@ export const PlayerBar: React.FC = () => {
             size="small"
             icon={<TextBulletListLtr20Regular />}
             onClick={() => setQueueDrawerOpen(!queueDrawerOpen)}
-          />
-        </Tooltip>
-        <Tooltip content="沉浸播放页" relationship="label">
-          <Button
-            appearance="subtle"
-            size="small"
-            icon={<FullScreenMaximize20Regular />}
-            disabled={!currentTrack}
-            onClick={() => setFullPlayerOpen(true)}
           />
         </Tooltip>
       </div>

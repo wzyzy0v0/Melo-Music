@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { LyricLine } from '@applemusic-like-lyrics/core';
+import type { LyricLine } from '@applemusic-like-lyrics/lyric';
 import type { DesktopLyricsConfig, DesktopLyricsMode } from '../services/api';
 import {
   setDiscordRpcConfig,
@@ -9,7 +9,9 @@ import {
 import type {
   AppleMusicStatus,
   BackdropMode,
+  CrossPlaylist,
   DetailTarget,
+  DownloadTask,
   ExternalMediaState,
   LastFmConfig,
   ListeningStats,
@@ -59,14 +61,23 @@ interface PersistedPrefs {
   playerLayout: 'split' | 'lyrics' | 'cover';
   recentTracks: Track[];
   likedTrackIds: string[];
-  localPlaylists: Array<{ id: string; name: string; tracks: Track[] }>;
+  localPlaylists: CrossPlaylist[];
+  downloadTasks: DownloadTask[];
   pinnedPlaylists: PinnedPlaylist[];
   lastPlayback: LastPlaybackSnapshot | null;
   termsAccepted: boolean;
   autoScanLocal: boolean;
   githubRepo: string;
   smartCrossfade: boolean;
+  transitionMode: 'off' | 'crossfade' | 'smart';
+  flowMixProfile: 'lite' | 'pro' | 'ultra';
   crossfadeSeconds: number;
+  automixExpressive: boolean;
+  automixVisualRing: boolean;
+  automixVisualBorder: boolean;
+  autoBestLyrics: boolean;
+  keepNativeWordLyrics: boolean;
+  likeTargetMode: 'auto' | 'netease' | 'local' | 'ask';
   closeToTray: boolean;
   desktopLyrics: DesktopLyricsConfig;
   visibleSources: VisibleSources;
@@ -321,7 +332,18 @@ export interface PlayerStore {
   autoScanLocal: boolean;
   githubRepo: string;
   smartCrossfade: boolean;
+  transitionMode: 'off' | 'crossfade' | 'smart';
+  flowMixProfile: 'lite' | 'pro' | 'ultra';
+  lastMixStatus: string;
   crossfadeSeconds: number;
+  automixExpressive: boolean;
+  automixVisualRing: boolean;
+  automixVisualBorder: boolean;
+  autoBestLyrics: boolean;
+  keepNativeWordLyrics: boolean;
+  isTransitioning: boolean;
+  likeTargetMode: 'auto' | 'netease' | 'local' | 'ask';
+  heartbeatActive: boolean;
   closeToTray: boolean;
   desktopLyrics: DesktopLyricsConfig;
   visibleSources: VisibleSources;
@@ -365,7 +387,8 @@ export interface PlayerStore {
   localTracks: Track[];
   recentTracks: Track[];
   likedTrackIds: string[];
-  localPlaylists: Array<{ id: string; name: string; tracks: Track[] }>;
+  localPlaylists: CrossPlaylist[];
+  downloadTasks: DownloadTask[];
   pinnedPlaylists: PinnedPlaylist[];
   neteaseProfile: NeteaseProfile | null;
   neteasePlaylists: PlaylistSummary[];
@@ -398,9 +421,23 @@ export interface PlayerStore {
   acceptTerms: () => void;
   setTermsModalOpen: (open: boolean) => void;
   setAutoScanLocal: (v: boolean) => void;
+  upsertDownloadTask: (task: DownloadTask) => void;
+  removeDownloadTask: (id: string) => void;
+  clearCompletedDownloads: () => void;
   setGithubRepo: (repo: string) => void;
   setSmartCrossfade: (v: boolean) => void;
+  setTransitionMode: (m: 'off' | 'crossfade' | 'smart') => void;
+  setFlowMixProfile: (p: 'lite' | 'pro' | 'ultra') => void;
+  setLastMixStatus: (s: string) => void;
   setCrossfadeSeconds: (sec: number) => void;
+  setAutomixExpressive: (v: boolean) => void;
+  setAutomixVisualRing: (v: boolean) => void;
+  setAutomixVisualBorder: (v: boolean) => void;
+  setAutoBestLyrics: (v: boolean) => void;
+  setKeepNativeWordLyrics: (v: boolean) => void;
+  setIsTransitioning: (v: boolean) => void;
+  setLikeTargetMode: (m: 'auto' | 'netease' | 'local' | 'ask') => void;
+  setHeartbeatActive: (v: boolean) => void;
   setCloseToTray: (v: boolean) => void;
   setDesktopLyrics: (patch: Partial<DesktopLyricsConfig>) => void;
   applyDesktopLyricsPreset: (mode: DesktopLyricsMode) => void;
@@ -424,6 +461,18 @@ export interface PlayerStore {
   mergeNeteaseLikes: (rawIds: string[]) => void;
   createLocalPlaylist: (name: string, firstTrack?: Track) => void;
   addTrackToLocalPlaylist: (playlistId: string, track: Track) => void;
+  addTracksToLocalPlaylist: (playlistId: string, tracks: Track[]) => number;
+  removeTrackFromLocalPlaylist: (playlistId: string, trackId: string) => void;
+  renameLocalPlaylist: (playlistId: string, name: string) => void;
+  deleteLocalPlaylist: (playlistId: string) => void;
+  importCrossPlaylist: (data: {
+    name: string;
+    tracks: Track[];
+    coverUrl?: string;
+    description?: string;
+    sourcePlatform?: string;
+    sourceUrl?: string;
+  }) => CrossPlaylist;
   togglePinPlaylist: (pl: PinnedPlaylist) => boolean;
   persistPlaybackSnapshot: (overrideTimeMs?: number) => void;
   getSavedPlaybackSnapshot: () => LastPlaybackSnapshot | null;
@@ -434,6 +483,9 @@ export interface PlayerStore {
   setVolume: (vol: number) => void;
   setMuted: (muted: boolean) => void;
   cyclePlayMode: () => void;
+  setPlayMode: (mode: PlayMode) => void;
+  toggleShuffleMode: () => void;
+  cycleRepeatMode: () => void;
   setActivePlaybackLabel: (label: string) => void;
   setActivePlaybackMeta: (meta: PlaybackMetaBadge | null) => void;
   setActiveLyricLabel: (label: string) => void;
@@ -485,7 +537,22 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   autoScanLocal: initialPrefs.autoScanLocal ?? true,
   githubRepo: initialPrefs.githubRepo ?? 'wzyzy0v0/Melo-Music',
   smartCrossfade: initialPrefs.smartCrossfade ?? true,
-  crossfadeSeconds: initialPrefs.crossfadeSeconds ?? 4,
+  transitionMode:
+    initialPrefs.transitionMode ?? (initialPrefs.smartCrossfade === false ? 'off' : 'smart'),
+  flowMixProfile:
+    (initialPrefs.flowMixProfile as string) === 'studio'
+      ? 'ultra'
+      : initialPrefs.flowMixProfile ?? 'lite',
+  lastMixStatus: '',
+  crossfadeSeconds: initialPrefs.crossfadeSeconds ?? 5,
+  automixExpressive: initialPrefs.automixExpressive ?? false,
+  automixVisualRing: initialPrefs.automixVisualRing ?? true,
+  automixVisualBorder: initialPrefs.automixVisualBorder ?? true,
+  autoBestLyrics: initialPrefs.autoBestLyrics ?? true,
+  keepNativeWordLyrics: initialPrefs.keepNativeWordLyrics ?? true,
+  isTransitioning: false,
+  likeTargetMode: initialPrefs.likeTargetMode ?? 'auto',
+  heartbeatActive: false,
   closeToTray: initialPrefs.closeToTray ?? true,
   desktopLyrics: migrateDesktopLyrics(initialPrefs.desktopLyrics),
   visibleSources: { ...DEFAULT_VISIBLE_SOURCES, ...(initialPrefs.visibleSources || {}) },
@@ -534,6 +601,9 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   recentTracks: initialPrefs.recentTracks ?? [],
   likedTrackIds: initialPrefs.likedTrackIds ?? [],
   localPlaylists: initialPrefs.localPlaylists ?? [],
+  downloadTasks: (initialPrefs.downloadTasks ?? []).map((t) =>
+    t.status === 'downloading' ? { ...t, status: 'error' as const, error: '上次未完成' } : t
+  ),
   pinnedPlaylists: initialPrefs.pinnedPlaylists ?? [],
   neteaseProfile: null,
   neteasePlaylists: [],
@@ -595,19 +665,84 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     savePrefs({ autoScanLocal });
     set({ autoScanLocal });
   },
+  upsertDownloadTask: (task) =>
+    set((s) => {
+      const idx = s.downloadTasks.findIndex((t) => t.id === task.id);
+      const next =
+        idx >= 0
+          ? s.downloadTasks.map((t, i) => (i === idx ? task : t))
+          : [task, ...s.downloadTasks].slice(0, 120);
+      savePrefs({ downloadTasks: next });
+      return { downloadTasks: next };
+    }),
+  removeDownloadTask: (id) =>
+    set((s) => {
+      const next = s.downloadTasks.filter((t) => t.id !== id);
+      savePrefs({ downloadTasks: next });
+      return { downloadTasks: next };
+    }),
+  clearCompletedDownloads: () =>
+    set((s) => {
+      const next = s.downloadTasks.filter((t) => t.status === 'downloading');
+      savePrefs({ downloadTasks: next });
+      return { downloadTasks: next };
+    }),
   setGithubRepo: (githubRepo) => {
     savePrefs({ githubRepo });
     set({ githubRepo });
   },
   setSmartCrossfade: (smartCrossfade) => {
-    savePrefs({ smartCrossfade });
-    set({ smartCrossfade });
+    const transitionMode = smartCrossfade ? 'smart' : 'off';
+    savePrefs({ smartCrossfade, transitionMode });
+    set({ smartCrossfade, transitionMode });
   },
+  setTransitionMode: (transitionMode) => {
+    const smartCrossfade = transitionMode !== 'off';
+    savePrefs({ transitionMode, smartCrossfade });
+    set({ transitionMode, smartCrossfade });
+  },
+  setFlowMixProfile: (flowMixProfile) => {
+    savePrefs({ flowMixProfile });
+    const immediateStatus =
+      flowMixProfile === 'ultra'
+        ? 'Ultra · AI 混音已启用'
+        : flowMixProfile === 'pro'
+        ? 'Pro · 深度节奏混音就绪'
+        : 'Lite · 轻量模式';
+    set({ flowMixProfile, lastMixStatus: immediateStatus });
+  },
+  setLastMixStatus: (lastMixStatus) => set({ lastMixStatus }),
   setCrossfadeSeconds: (crossfadeSeconds) => {
-    const clamped = Math.max(1, Math.min(10, crossfadeSeconds));
+    const clamped = Math.max(1, Math.min(12, crossfadeSeconds));
     savePrefs({ crossfadeSeconds: clamped });
     set({ crossfadeSeconds: clamped });
   },
+  setAutomixExpressive: (automixExpressive) => {
+    savePrefs({ automixExpressive });
+    set({ automixExpressive });
+  },
+  setAutomixVisualRing: (automixVisualRing) => {
+    savePrefs({ automixVisualRing });
+    set({ automixVisualRing });
+  },
+  setAutomixVisualBorder: (automixVisualBorder) => {
+    savePrefs({ automixVisualBorder });
+    set({ automixVisualBorder });
+  },
+  setAutoBestLyrics: (autoBestLyrics) => {
+    savePrefs({ autoBestLyrics });
+    set({ autoBestLyrics });
+  },
+  setKeepNativeWordLyrics: (keepNativeWordLyrics) => {
+    savePrefs({ keepNativeWordLyrics });
+    set({ keepNativeWordLyrics });
+  },
+  setIsTransitioning: (isTransitioning) => set({ isTransitioning }),
+  setLikeTargetMode: (likeTargetMode) => {
+    savePrefs({ likeTargetMode });
+    set({ likeTargetMode });
+  },
+  setHeartbeatActive: (heartbeatActive) => set({ heartbeatActive }),
   setCloseToTray: (closeToTray) => {
     savePrefs({ closeToTray });
     set({ closeToTray });
@@ -769,10 +904,12 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   createLocalPlaylist: (name, firstTrack) => {
     const trimmed = name.trim();
     if (!trimmed) return;
-    const pl = {
+    const pl: CrossPlaylist = {
       id: `lpl_${Date.now()}`,
       name: trimmed,
       tracks: firstTrack ? [firstTrack] : [],
+      coverUrl: firstTrack?.coverUrl || '',
+      updatedAt: Date.now(),
     };
     const next = [pl, ...get().localPlaylists];
     savePrefs({ localPlaylists: next });
@@ -782,10 +919,97 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     const next = get().localPlaylists.map((pl) => {
       if (pl.id !== playlistId) return pl;
       if (pl.tracks.some((t) => t.id === track.id)) return pl;
-      return { ...pl, tracks: [track, ...pl.tracks] };
+      return {
+        ...pl,
+        coverUrl: pl.coverUrl || track.coverUrl || '',
+        tracks: [track, ...pl.tracks],
+        updatedAt: Date.now(),
+      };
     });
     savePrefs({ localPlaylists: next });
     set({ localPlaylists: next });
+  },
+  addTracksToLocalPlaylist: (playlistId, tracks) => {
+    let added = 0;
+    const next = get().localPlaylists.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      const existingIds = new Set(pl.tracks.map((t) => t.id));
+      const fresh = tracks.filter((t) => !existingIds.has(t.id));
+      added = fresh.length;
+      if (added === 0) return pl;
+      return {
+        ...pl,
+        coverUrl: pl.coverUrl || fresh[0]?.coverUrl || '',
+        tracks: [...fresh, ...pl.tracks],
+        updatedAt: Date.now(),
+      };
+    });
+    if (added > 0) {
+      savePrefs({ localPlaylists: next });
+      set({ localPlaylists: next });
+    }
+    return added;
+  },
+  removeTrackFromLocalPlaylist: (playlistId, trackId) => {
+    const next = get().localPlaylists.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      return {
+        ...pl,
+        tracks: pl.tracks.filter((t) => t.id !== trackId),
+        updatedAt: Date.now(),
+      };
+    });
+    savePrefs({ localPlaylists: next });
+    set({ localPlaylists: next });
+  },
+  renameLocalPlaylist: (playlistId, name) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const next = get().localPlaylists.map((pl) =>
+      pl.id === playlistId ? { ...pl, name: trimmed, updatedAt: Date.now() } : pl
+    );
+    savePrefs({ localPlaylists: next });
+    set({ localPlaylists: next });
+  },
+  deleteLocalPlaylist: (playlistId) => {
+    const next = get().localPlaylists.filter((pl) => pl.id !== playlistId);
+    const nextPinned = get().pinnedPlaylists.filter(
+      (p) => !(p.source === 'local' && p.id === playlistId)
+    );
+    savePrefs({ localPlaylists: next, pinnedPlaylists: nextPinned });
+    set({ localPlaylists: next, pinnedPlaylists: nextPinned });
+  },
+  importCrossPlaylist: (data) => {
+    const prev = get().localPlaylists;
+    const existing = data.sourceUrl
+      ? prev.find((pl) => pl.sourceUrl && pl.sourceUrl === data.sourceUrl)
+      : undefined;
+    const pl: CrossPlaylist = existing
+      ? {
+          ...existing,
+          name: data.name || existing.name,
+          coverUrl: data.coverUrl || existing.coverUrl || data.tracks[0]?.coverUrl || '',
+          description: data.description ?? existing.description,
+          sourcePlatform: data.sourcePlatform || existing.sourcePlatform,
+          tracks: data.tracks,
+          updatedAt: Date.now(),
+        }
+      : {
+          id: `lpl_${Date.now()}`,
+          name: data.name.trim() || '导入歌单',
+          coverUrl: data.coverUrl || data.tracks[0]?.coverUrl || '',
+          description: data.description || '',
+          sourcePlatform: data.sourcePlatform,
+          sourceUrl: data.sourceUrl,
+          tracks: data.tracks,
+          updatedAt: Date.now(),
+        };
+    const next = existing
+      ? prev.map((x) => (x.id === existing.id ? pl : x))
+      : [pl, ...prev];
+    savePrefs({ localPlaylists: next });
+    set({ localPlaylists: next });
+    return pl;
   },
   togglePinPlaylist: (pl) => {
     const prev = get().pinnedPlaylists;
@@ -838,6 +1062,27 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   cyclePlayMode: () => {
     const order: PlayMode[] = ['sequence', 'loop', 'single', 'shuffle'];
     const next = order[(order.indexOf(get().playMode) + 1) % order.length];
+    savePrefs({ playMode: next });
+    set({ playMode: next });
+  },
+  setPlayMode: (next) => {
+    savePrefs({ playMode: next });
+    set({ playMode: next });
+  },
+  toggleShuffleMode: () => {
+    const cur = get().playMode;
+    const next: PlayMode = cur === 'shuffle' ? 'loop' : 'shuffle';
+    savePrefs({ playMode: next });
+    set({ playMode: next });
+  },
+  cycleRepeatMode: () => {
+    const cur = get().playMode;
+    const next: PlayMode =
+      cur === 'sequence' || cur === 'shuffle'
+        ? 'loop'
+        : cur === 'loop'
+        ? 'single'
+        : 'sequence';
     savePrefs({ playMode: next });
     set({ playMode: next });
   },

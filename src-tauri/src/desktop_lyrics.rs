@@ -3234,42 +3234,64 @@ mod win32_impl {
                     }
                     WorkerMsg::SyncClock(clk) => {
                         let was_playing = self.clock.is_playing;
-                        self.clock = clk;
-                        self.clock_synced_at = Instant::now();
-                        if !clk.is_playing {
-                            if was_playing || self.paused_since.is_none() {
-                                self.paused_since = Some(Instant::now());
+                        let state_changed = was_playing != clk.is_playing;
+                        if was_playing && clk.is_playing {
+                            // Smooth drift absorption: never hard-snap or reset timers during continuous playback
+                            let predicted = self
+                                .clock
+                                .position_ms
+                                .saturating_add(self.clock_synced_at.elapsed().as_millis() as u64);
+                            let diff = (clk.position_ms as i64) - (predicted as i64);
+                            if diff.abs() > 180 {
+                                self.clock = clk;
+                                self.clock_synced_at = Instant::now();
+                                need_render = true;
+                            } else if diff.abs() > 24 {
+                                let nudged = ((predicted as i64) + diff / 4).max(0) as u64;
+                                self.clock.position_ms = nudged;
+                                self.clock_synced_at = Instant::now();
                             }
                         } else {
-                            self.paused_since = None;
-                            if self.config.enabled && !self.hidden_by_fullscreen {
-                                unsafe {
-                                    if self.attached_to_taskbar {
-                                        let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                                    } else {
-                                        let z_order = if self.config.mode == "wallpaper" {
-                                            HWND_BOTTOM
-                                        } else if self.config.always_on_top {
-                                            HWND_TOPMOST
+                            self.clock = clk;
+                            self.clock_synced_at = Instant::now();
+                            need_render = true;
+                        }
+
+                        if state_changed {
+                            if !clk.is_playing {
+                                if was_playing || self.paused_since.is_none() {
+                                    self.paused_since = Some(Instant::now());
+                                }
+                            } else {
+                                self.paused_since = None;
+                                if self.config.enabled && !self.hidden_by_fullscreen {
+                                    unsafe {
+                                        if self.attached_to_taskbar {
+                                            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
                                         } else {
-                                            HWND_NOTOPMOST
-                                        };
-                                        let _ = SetWindowPos(
-                                            self.hwnd,
-                                            z_order,
-                                            self.pos_x,
-                                            self.pos_y,
-                                            self.width,
-                                            self.height,
-                                            SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                                        );
-                                        let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                                            let z_order = if self.config.mode == "wallpaper" {
+                                                HWND_BOTTOM
+                                            } else if self.config.always_on_top {
+                                                HWND_TOPMOST
+                                            } else {
+                                                HWND_NOTOPMOST
+                                            };
+                                            let _ = SetWindowPos(
+                                                self.hwnd,
+                                                z_order,
+                                                self.pos_x,
+                                                self.pos_y,
+                                                self.width,
+                                                self.height,
+                                                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                                            );
+                                            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                                        }
                                     }
                                 }
                             }
+                            self.update_timers();
                         }
-                        self.update_timers();
-                        need_render = true;
                     }
                     WorkerMsg::SetCoverAccent(rgb) => {
                         self.cover_accent = rgb;

@@ -1,15 +1,15 @@
 <div align="center">
   <img src="./src/assets/melo-logo.png" width="96" height="96" alt="Melo" />
   <h1>Melo</h1>
-  <p>Windows 桌面音乐播放器 —— WinUI 3 界面，沉浸式流光播放页，支持本地与多平台在线曲库。</p>
+  <p>Windows 桌面音乐播放器 —— WinUI 3 原生界面，沉浸式流光播放页，支持本地与多平台在线曲库。</p>
   <p>
     <a href="https://github.com/wzyzy0v0/Melo-Music/releases/latest"><img src="https://img.shields.io/github/v/release/wzyzy0v0/Melo-Music?style=flat-square" alt="Release" /></a>
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square" alt="Windows" />
-    <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT" />
+    <img src="https://img.shields.io/badge/License-AGPL--3.0-blue?style=flat-square" alt="AGPL-3.0" />
   </p>
 </div>
 
-> 本项目以 MIT 协议开源，仅用于学习交流和个人曲库管理。软件本身不带任何音频文件或音源脚本，在线功能需要自行登录对应账号或导入脚本，详见 [DISCLAIMER.md](./DISCLAIMER.md)。
+> 本项目以 GNU AGPL-3.0 协议开源，仅用于学习交流和个人曲库管理，禁止闭源商用。软件本身不带任何音频文件或音源脚本，在线功能需要自行登录对应账号或导入脚本，详见 [DISCLAIMER.md](./DISCLAIMER.md)。
 
 ## 下载安装
 
@@ -30,9 +30,10 @@
 - 接入了 Windows 系统媒体控制（SMTC），锁屏和音量面板里能直接看到高清封面并切歌。
 
 ### 播放页与歌词
-- **播放页**：沉浸式流光风格，带动态流体背景和弹簧逐字歌词，支持 `F11` 全屏、布局微调、临时切换音质和歌词源，也支持把喜欢的歌词导出成图片卡片。
+- **播放页**：沉浸式流光背景与 60fps 逐字歌词，支持圆角/黑胶封面、`F11` 全屏、布局微调、临时切换音质和歌词源，也支持把喜欢的歌词导出成图片卡片。
 - **桌面与任务栏歌词**：用原生窗口绘制，不额外开浏览器进程，占内存很小。支持嵌进任务栏、桌面悬浮、屏幕四边停靠和桌面壁纸几种模式；鼠标移到任务栏歌词上会浮出上一首/暂停/下一首小按钮，点封面或歌词可以直接拉起主窗口。
-- **其他播放功能**：支持切歌淡入淡出（Crossfade）、更均匀的随机播放、本地听歌统计，以及 Discord 状态同步和 Last.fm 记录。
+- **智能切歌与过渡（FlowMix）**：支持等功率 Crossfade，以及 **Lite（低占用） / Pro（深度节拍与静音修剪） / Ultra（4 轨 AI 人声伴奏分轨 + 重拍对齐，免装系统 Python 一键拉取）** 三档智能过渡。
+- **跨源歌单与低内存后台**：支持从主流音乐平台链接或文本一键导入跨源歌单、全站多选加入歌单、多源并发最佳歌词择优、任务栏悬停高清封面 4 键播控，以及最小化托盘后的自动低内存回收。
 
 ### 支持的音乐来源
 - **本地音乐**：扫描文件夹里的 FLAC、WAV、ALAC、MP3、M4A、OGG 等格式，读取内嵌封面和本地歌词，支持自建混合歌单。
@@ -68,9 +69,11 @@ Melo 用到了下面这些开源项目，也参考了不少前辈的设计思路
 - [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) — 网易云音乐接口
 - [LX Music](https://github.com/lyswhut/lx-music-desktop) — 自定义音源脚本协议参考
 - [LRCLIB](https://github.com/tranxuanthang/lrclib) — 开放歌词库
-- [Folia](https://github.com/chthollyphile/folia-major) — Apple Music 网页凭证获取方式参考
+- [Folia](https://github.com/chthollyphile/folia-major) — Apple Music 网页凭证获取方式与过渡交互参考
+- [YumaPlayer](https://github.com/MuwMx/YumaPlayer) / [Mixxx](https://github.com/mixxxdj/mixxx) — 自动混音、BPM 节拍同步与低频错峰思路参考
+- [Demucs](https://github.com/facebookresearch/demucs) / [beat_this](https://github.com/CPJKU/beat_this) / [uv](https://github.com/astral-sh/uv) — Ultra 档位 4 轨音轨分离、重拍检测与免装 Python 便携运行时
 - [windows-rs](https://github.com/microsoft/windows-rs) / [lofty-rs](https://github.com/Serial-ATA/lofty-rs) / [Tokio](https://github.com/tokio-rs/tokio) / [Reqwest](https://github.com/seanmonstar/reqwest) / [Serde](https://github.com/serde-rs/serde) / [walkdir](https://github.com/BurntSushi/walkdir) / [zip-rs](https://github.com/zip-rs/zip2) / [Express](https://github.com/expressjs/express)
 
 ## License
 
-[MIT](./LICENSE)
+[GNU AGPL-3.0](./LICENSE)

@@ -4,6 +4,7 @@ import {
   webDarkTheme,
   webLightTheme,
 } from '@fluentui/react-components';
+import { listen } from '@tauri-apps/api/event';
 import {
   checkSidecarHealth,
   getSidecarStatus,
@@ -16,6 +17,7 @@ import {
   scanLocalMusicDirs,
   setCloseToTray,
   setWindowBackdrop,
+  updateTaskbarThumbnailState,
   type SystemThemeColors,
 } from './services/api';
 import { applySystemAccentCss, buildFluentThemeFromSystem } from './utils/systemTheme';
@@ -42,6 +44,12 @@ const LyricCardModal = lazy(() =>
 );
 const LocalMusicView = lazy(() =>
   import('./components/views/LocalMusicView').then((m) => ({ default: m.LocalMusicView }))
+);
+const DownloadsView = lazy(() =>
+  import('./components/views/DownloadsView').then((m) => ({ default: m.DownloadsView }))
+);
+const CrossPlaylistsView = lazy(() =>
+  import('./components/views/CrossPlaylistsView').then((m) => ({ default: m.CrossPlaylistsView }))
 );
 const NeteaseView = lazy(() =>
   import('./components/views/NeteaseView').then((m) => ({ default: m.NeteaseView }))
@@ -78,7 +86,10 @@ export const App: React.FC = () => {
   const queueDrawerOpen = usePlayerStore((s) => s.queueDrawerOpen);
   const playlistPickerTrack = usePlayerStore((s) => s.playlistPickerTrack);
   const lyricCardOpen = usePlayerStore((s) => s.lyricCardOpen);
-  const [playerMounted, setPlayerMounted] = useState(false);
+  const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const likedTrackIds = usePlayerStore((s) => s.likedTrackIds);
+  const [windowHidden, setWindowHidden] = useState(false);
   const darkMode = usePlayerStore((s) => s.darkMode);
   const backdrop = usePlayerStore((s) => s.backdrop);
   const toastMessage = usePlayerStore((s) => s.toastMessage);
@@ -104,10 +115,30 @@ export const App: React.FC = () => {
   }, [sysColors, darkMode]);
 
   useEffect(() => {
-    if (fullPlayerOpen && !playerMounted) {
-      setPlayerMounted(true);
-    }
-  }, [fullPlayerOpen, playerMounted]);
+    const isLiked = currentTrack ? likedTrackIds.includes(currentTrack.id) : false;
+    updateTaskbarThumbnailState({
+      title: currentTrack?.title || '',
+      artist: currentTrack?.artist || '',
+      isPlaying,
+      isLiked,
+      hasTrack: Boolean(currentTrack),
+    });
+  }, [currentTrack, isPlaying, likedTrackIds]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let unlisten: (() => void) | null = null;
+    listen<{ hidden: boolean }>('window-background-changed', (ev) => {
+      setWindowHidden(Boolean(ev.payload?.hidden));
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   useEffect(() => {
     // Dismiss instant HTML splash smoothly once first paint is ready
@@ -232,6 +263,10 @@ export const App: React.FC = () => {
         return <HomeView />;
       case 'local':
         return <LocalMusicView />;
+      case 'downloads':
+        return <DownloadsView />;
+      case 'playlists':
+        return <CrossPlaylistsView />;
       case 'netease':
         return <NeteaseView />;
       case 'qq':
@@ -275,10 +310,10 @@ export const App: React.FC = () => {
 
         <PlayerBar />
         <Suspense fallback={null}>
-          {queueDrawerOpen && <QueueDrawer />}
-          {(playerMounted || fullPlayerOpen) && <ImmersivePlayer />}
-          {playlistPickerTrack && <PlaylistPickerModal />}
-          {lyricCardOpen && <LyricCardModal />}
+          {!windowHidden && queueDrawerOpen && <QueueDrawer />}
+          {!windowHidden && fullPlayerOpen && <ImmersivePlayer />}
+          {!windowHidden && playlistPickerTrack && <PlaylistPickerModal />}
+          {!windowHidden && lyricCardOpen && <LyricCardModal />}
         </Suspense>
         <TrackContextMenu />
         <TermsModal />

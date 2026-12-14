@@ -70,7 +70,7 @@ export const TermsModal: React.FC = () => {
         >
           <p style={{ marginTop: 0 }}>
             <strong>1. 项目定位与非商业性质：</strong>
-            Melo 为基于 MIT 开源协议发布的免费个人学习项目，仅用于跨平台桌面开发研究与个人本地音频管理，严禁任何个人或机构用于商业盈利、付费分发、捆绑广告或非法传播用途。
+            Melo 为基于 GNU AGPL-3.0 开源协议发布的免费个人学习项目，仅用于跨平台桌面开发研究与个人本地音频管理，严禁任何个人或机构用于闭源商业盈利、付费分发、捆绑广告或非法传播用途。
           </p>
           <p>
             <strong>2. 零版权资源声明：</strong>
@@ -94,7 +94,7 @@ export const TermsModal: React.FC = () => {
           </p>
           <p>
             <strong>7. 开源许可与第三方组件：</strong>
-            本软件遵循 MIT 许可证开源，集成的第三方开源组件（Tauri、Fluent UI、AMLL、NeteaseCloudMusicApiEnhanced、lofty、windows-rs 等）各自遵循其原始开源协议。
+            本软件遵循 GNU AGPL-3.0 许可证开源，集成的第三方开源组件（Tauri、Fluent UI、AMLL、NeteaseCloudMusicApiEnhanced、lofty、windows-rs 等）各自遵循其原始开源协议。任何基于本项目的二次分发或网络服务部署均须遵循 AGPL-3.0 开源义务。
           </p>
           <p>
             <strong>8. 侵权响应与地域合规：</strong>

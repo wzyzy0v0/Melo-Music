@@ -3,6 +3,8 @@ export type MusicSource = 'local' | 'netease' | 'qq' | 'apple' | 'lx';
 export type NavTab =
   | 'home'
   | 'local'
+  | 'downloads'
+  | 'playlists'
   | 'netease'
   | 'qq'
   | 'apple'
@@ -14,6 +16,16 @@ export type NavTab =
   | 'settings';
 
 export type LyricProviderId = 'local' | 'netease' | 'qq' | 'lrclib' | 'kugou';
+
+export interface DownloadTask {
+  id: string;
+  track: Track;
+  status: 'downloading' | 'done' | 'error';
+  format?: string;
+  savedPath?: string;
+  error?: string;
+  createdAt: number;
+}
 
 export interface LastFmConfig {
   enabled: boolean;
@@ -160,6 +172,17 @@ export interface PlaylistSummary {
   trackCount?: number;
   creator?: string;
   source: 'netease' | 'qq' | 'apple';
+}
+
+export interface CrossPlaylist {
+  id: string;
+  name: string;
+  tracks: Track[];
+  coverUrl?: string;
+  description?: string;
+  sourcePlatform?: string;
+  sourceUrl?: string;
+  updatedAt?: number;
 }
 
 export interface LxSourceInfo {
