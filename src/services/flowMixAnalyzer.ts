@@ -8,7 +8,8 @@ export interface TrackMixProfile {
   bodyRms: number; // Effective loudness of main body
 }
 
-const MAX_CACHE = 12;
+const MAX_CACHE = 32;
+const MAX_ANALYZE_BYTES = 28 * 1024 * 1024;
 const profileCache = new Map<string, TrackMixProfile>();
 const inflight = new Map<string, Promise<TrackMixProfile | null>>();
 
@@ -237,12 +238,12 @@ export async function analyzeTrackForFlowMix(
       window.clearTimeout(timer);
       if (!res.ok) return null;
 
-      // Guard against gigantic lossless files > 65 MB
+      // Guard against large lossless files > 28 MB so WebView2 never stalls decoding
       const contentLen = Number(res.headers.get('content-length') || '0');
-      if (contentLen > 65 * 1024 * 1024) return null;
+      if (contentLen > MAX_ANALYZE_BYTES) return null;
 
       const arrayBuf = await res.arrayBuffer();
-      if (arrayBuf.byteLength > 65 * 1024 * 1024 || arrayBuf.byteLength < 8192) {
+      if (arrayBuf.byteLength > MAX_ANALYZE_BYTES || arrayBuf.byteLength < 8192) {
         return null;
       }
 

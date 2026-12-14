@@ -9,6 +9,9 @@ export const QueueDrawer: React.FC = () => {
   const setQueueDrawerOpen = usePlayerStore((s) => s.setQueueDrawerOpen);
   const queue = usePlayerStore((s) => s.queue);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const removeTrackFromQueue = usePlayerStore((s) => s.removeTrackFromQueue);
+  const openContextMenu = usePlayerStore((s) => s.openContextMenu);
+  const showToast = usePlayerStore((s) => s.showToast);
 
   if (!queueDrawerOpen) return null;
 
@@ -43,6 +46,17 @@ export const QueueDrawer: React.FC = () => {
               <div
                 key={`${t.id}_${i}`}
                 onClick={() => audioEngine.playTrack(t)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openContextMenu(e.clientX, e.clientY, t, queue, {
+                    removeLabel: '从播放队列移除',
+                    onRemove: () => {
+                      removeTrackFromQueue(t.id);
+                      showToast(`已从队列移除：${t.title}`);
+                    },
+                  });
+                }}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -71,6 +85,16 @@ export const QueueDrawer: React.FC = () => {
                     {t.artist}
                   </div>
                 </div>
+                <Button
+                  appearance="subtle"
+                  size="small"
+                  icon={<Dismiss16Regular />}
+                  title="从队列移除"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    removeTrackFromQueue(t.id);
+                  }}
+                />
               </div>
             );
           })

@@ -3,12 +3,15 @@ import {
   AddSquareMultiple16Regular,
   ArrowDownload16Regular,
   Copy16Regular,
+  Delete16Regular,
+  Edit16Regular,
   FolderOpen16Regular,
   Heart16Filled,
   Heart16Regular,
   MusicNote216Regular,
   Person16Regular,
   Play16Regular,
+  Sparkle16Regular,
   TextBulletListAddRegular,
   Next16Regular,
 } from '@fluentui/react-icons';
@@ -23,7 +26,11 @@ export const TrackContextMenu: React.FC = () => {
   const insertPlayNext = usePlayerStore((s) => s.insertPlayNext);
   const appendToQueue = usePlayerStore((s) => s.appendToQueue);
   const openPlaylistPicker = usePlayerStore((s) => s.openPlaylistPicker);
+  const openTagEditor = usePlayerStore((s) => s.openTagEditor);
   const openDetail = usePlayerStore((s) => s.openDetail);
+  const removeTrackFromQueue = usePlayerStore((s) => s.removeTrackFromQueue);
+  const removeTrackFromLocalList = usePlayerStore((s) => s.removeTrackFromLocalList);
+  const queueTracks = usePlayerStore((s) => s.queue);
   const showToast = usePlayerStore((s) => s.showToast);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
@@ -141,6 +148,53 @@ export const TrackContextMenu: React.FC = () => {
         {track.source === 'local' ? <FolderOpen16Regular /> : <ArrowDownload16Regular />}
         <span>{track.source === 'local' ? '打开文件位置' : '下载到本地'}</span>
       </button>
+
+      {track.source === 'local' && track.localPath && (
+        <>
+          <button className="win-ctx-item" onClick={() => run(() => openTagEditor(track))}>
+            <Edit16Regular />
+            <span>编辑标签与封面…</span>
+          </button>
+          <button
+            className="win-ctx-item"
+            onClick={() =>
+              run(async () => {
+                showToast(`正在智能匹配：${track.title}…`);
+                const res = await audioEngine.smartMatchLocalTrackMeta(track, false);
+                showToast(res.message);
+              })
+            }
+          >
+            <Sparkle16Regular />
+            <span>智能匹配封面与专辑</span>
+          </button>
+        </>
+      )}
+
+      {(ctx.onRemove || track.source === 'local' || queueTracks.some((q) => q.id === track.id)) && (
+        <button
+          className="win-ctx-item"
+          style={{ color: '#e85d68' }}
+          onClick={() =>
+            run(() => {
+              if (ctx.onRemove) {
+                ctx.onRemove();
+              } else if (track.source === 'local') {
+                removeTrackFromLocalList(track);
+                showToast(`已从列表移除：${track.title}`);
+              } else {
+                removeTrackFromQueue(track.id);
+                showToast(`已从播放队列移除：${track.title}`);
+              }
+            })
+          }
+        >
+          <Delete16Regular />
+          <span>
+            {ctx.removeLabel || (track.source === 'local' ? '从列表移除' : '从播放队列移除')}
+          </span>
+        </button>
+      )}
 
       <div className="win-ctx-sep" />
 

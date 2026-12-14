@@ -236,28 +236,51 @@ mod win_impl {
         create_hicon_from_bgra(s, &buf)
     }
 
+    /// Exact 2D signed distance to a crisp classic heart (IQ sdHeart, unit gradient everywhere)
+    fn sd_heart(mut x: f32, y: f32) -> f32 {
+        x = x.abs();
+        let dot2 = |a: f32, b: f32| a * a + b * b;
+        if y + x > 1.0 {
+            return (dot2(x - 0.25, y - 0.75)).sqrt() - (2.0f32).sqrt() / 4.0;
+        }
+        let d1 = dot2(x, y - 1.0);
+        let m = 0.5 * (x + y).max(0.0);
+        let d2 = dot2(x - m, y - m);
+        d1.min(d2).sqrt() * (x - y).signum()
+    }
+
     fn draw_heart_icon(filled: bool) -> HICON {
         let s = 32i32;
         let mut buf = vec![0u8; (s * s * 4) as usize];
-        let (b, g, r) = if filled { (94u8, 77u8, 255u8) } else { (255, 255, 255) };
+        let (b, g, r) = if filled { (94u8, 72u8, 255u8) } else { (255, 255, 255) };
+        let scale = 17.5f32;
+        let stroke_half = 0.068f32;
+        let aa = 0.045f32;
+
         for py in 0..s {
             for px in 0..s {
-                // Normalized coords in [-1.45, 1.45]
-                let x = (px as f32 - 15.5) / 8.8;
-                let y = -(py as f32 - 16.5) / 8.8;
-                // Classic implicit heart curve: (x^2 + y^2 - 1)^3 - x^2 * y^3 <= 0
-                let v = (x * x + y * y - 1.0).powi(3) - x * x * y * y * y;
-                if filled {
-                    if v <= 0.06 {
-                        let a = (((0.06 - v) / 0.12).clamp(0.0, 1.0) * 255.0) as u8;
-                        set_pixel(&mut buf, s, px, py, b, g, r, a);
+                // 2x2 supersampling for crisp edges at Windows taskbar DPI
+                let mut cov = 0.0f32;
+                for sy in 0..2 {
+                    for sx in 0..2 {
+                        let fx = px as f32 + 0.25 + sx as f32 * 0.5;
+                        let fy = py as f32 + 0.25 + sy as f32 * 0.5;
+                        let x = (fx - 16.0) / scale;
+                        let y = (24.4 - fy) / scale;
+                        let d = sd_heart(x, y);
+                        let c = if filled {
+                            ((aa - d) / (2.0 * aa)).clamp(0.0, 1.0)
+                        } else {
+                            let ring = d.abs() - stroke_half;
+                            ((aa - ring) / (2.0 * aa)).clamp(0.0, 1.0)
+                        };
+                        cov += c;
                     }
-                } else {
-                    let dist = v.abs();
-                    if dist < 0.24 {
-                        let a = (((0.24 - dist) / 0.16).clamp(0.0, 1.0) * 235.0) as u8;
-                        set_pixel(&mut buf, s, px, py, b, g, r, a);
-                    }
+                }
+                cov *= 0.25;
+                if cov > 0.01 {
+                    let a = (cov * 248.0).clamp(0.0, 255.0) as u8;
+                    set_pixel(&mut buf, s, px, py, b, g, r, a);
                 }
             }
         }

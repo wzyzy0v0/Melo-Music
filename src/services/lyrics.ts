@@ -1,13 +1,85 @@
 import { parseLrc, parseLrcLike, parseTTML, parseYrc, type LyricLine } from '@applemusic-like-lyrics/lyric';
 import type { LyricBundle } from '../types/music';
 
+function formatMsToLrcTag(ms: number): string {
+  const safe = Math.max(0, Math.floor(ms || 0));
+  const min = Math.floor(safe / 60000);
+  const sec = Math.floor((safe % 60000) / 1000);
+  const frac = Math.floor((safe % 1000) / 10);
+  return `[${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(frac).padStart(2, '0')}]`;
+}
+
+const CREDIT_NOISE_RE =
+  /(营销运营|项目总监|项目协力|项目统筹|音乐发行|出品人|出品方|统筹|宣传|企划|视觉|平面|美术|文案|版权|OP\s*[:：]|SP\s*[:：]|ISRC|母带工程|录音室|混音室|艺人统筹|监制|发行方|制作公司|推广|合作)/i;
+
+/**
+ * NetEase newer YRC/LRC embeds JSON credit lines like:
+ * {"t":160424,"c":[{"tx":"编曲 Arranged by: "},{"tx":"丁世光","li":"http://..."}]}
+ * Convert clean short credits to proper lines and strip verbose JSON/URL noise.
+ */
+function sanitizeNeteaseJsonLyrics(raw: string, isYrc: boolean): string {
+  if (!raw || !raw.includes('{"')) return raw;
+  const out: string[] = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    const lrcPrefixMatch = trimmed.match(/^(\[\d{1,3}:\d{2}(?:\.\d{1,3})?\])\s*(\{.*\})$/);
+    const jsonCandidate = lrcPrefixMatch ? lrcPrefixMatch[2] : trimmed;
+
+    if (jsonCandidate.startsWith('{') && jsonCandidate.endsWith('}') && (jsonCandidate.includes('"c"') || jsonCandidate.includes('"tx"'))) {
+      try {
+        const obj = JSON.parse(jsonCandidate);
+        const parts: string[] = Array.isArray(obj?.c)
+          ? obj.c
+              .map((item: { tx?: string }) => (typeof item?.tx === 'string' ? item.tx : ''))
+              .filter(Boolean)
+          : [];
+        const text = parts.join('').replace(/\s+/g, ' ').trim();
+        if (!text || /https?:\/\//i.test(text) || CREDIT_NOISE_RE.test(text)) {
+          continue;
+        }
+        // Keep only concise core musical credits (lyricist / composer / arranger / artist)
+        const tMs = Number(obj?.t);
+        if (Number.isFinite(tMs) && tMs >= 0) {
+          if (isYrc) {
+            out.push(`[${Math.floor(tMs)},1600](${Math.floor(tMs)},1600,0)${text}`);
+          } else {
+            out.push(`${lrcPrefixMatch ? lrcPrefixMatch[1] : formatMsToLrcTag(tMs)}${text}`);
+          }
+        }
+        continue;
+      } catch {
+        // Broken JSON line - drop it so raw braces never leak into UI
+        continue;
+      }
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
+function isRawJsonNoiseText(text: string): boolean {
+  const s = text.trim();
+  if (!s) return true;
+  if (s.startsWith('{') && (s.includes('"tx":') || s.includes('"t":') || s.includes('"c":'))) {
+    return true;
+  }
+  if (/https?:\/\/p\d+\.music\.126\.net/i.test(s) || /"li"\s*:\s*"http/i.test(s)) {
+    return true;
+  }
+  return false;
+}
+
 function normalizeLines(rawLines: LyricLine[]): LyricLine[] {
   const valid = rawLines
-    .filter((l) => l.words && l.words.some((w) => w.word.trim().length > 0))
+    .filter((l) => {
+      if (!l.words || !l.words.some((w) => w.word.trim().length > 0)) return false;
+      const joined = l.words.map((w) => w.word).join('');
+      return !isRawJsonNoiseText(joined);
+    })
     .map((l) => ({
       ...l,
-      translatedLyric: l.translatedLyric || '',
-      romanLyric: l.romanLyric || '',
+      translatedLyric: isRawJsonNoiseText(l.translatedLyric || '') ? '' : l.translatedLyric || '',
+      romanLyric: isRawJsonNoiseText(l.romanLyric || '') ? '' : l.romanLyric || '',
       isBG: Boolean(l.isBG),
       isDuet: Boolean(l.isDuet),
     }))
@@ -239,14 +311,15 @@ export function parseLyricBundle(bundle: LyricBundle): LyricLine[] {
 
   if (bundle.yrc && bundle.yrc.trim()) {
     try {
-      lines = parseYrc(bundle.yrc);
+      const cleanYrc = sanitizeNeteaseJsonLyrics(bundle.yrc, true);
+      lines = parseYrc(cleanYrc);
     } catch {
       lines = [];
     }
   }
 
   if (lines.length === 0 && bundle.lrc && bundle.lrc.trim()) {
-    const raw = bundle.lrc.trim();
+    const raw = sanitizeNeteaseJsonLyrics(bundle.lrc.trim(), false);
     try {
       if (raw.startsWith('<') && raw.includes('</tt>')) {
         lines = parseTTML(raw).lines;
@@ -265,7 +338,15 @@ export function parseLyricBundle(bundle: LyricBundle): LyricLine[] {
   }
 
   const normalized = normalizeLines(lines);
-  attachAuxLines(normalized, bundle.ytlrc || bundle.tlyric, 'translatedLyric');
-  attachAuxLines(normalized, bundle.yromalrc || bundle.romalrc, 'romanLyric');
+  attachAuxLines(
+    normalized,
+    sanitizeNeteaseJsonLyrics(bundle.ytlrc || bundle.tlyric || '', false),
+    'translatedLyric'
+  );
+  attachAuxLines(
+    normalized,
+    sanitizeNeteaseJsonLyrics(bundle.yromalrc || bundle.romalrc || '', false),
+    'romanLyric'
+  );
   return normalized;
 }

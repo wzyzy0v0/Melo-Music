@@ -139,6 +139,19 @@ export const ImmersivePlayer: React.FC = () => {
   const isTransitioning = usePlayerStore((s) => s.isTransitioning);
   const automixVisualRing = usePlayerStore((s) => s.automixVisualRing);
   const automixVisualBorder = usePlayerStore((s) => s.automixVisualBorder);
+  const transitionMode = usePlayerStore((s) => s.transitionMode);
+  const setTransitionMode = usePlayerStore((s) => s.setTransitionMode);
+  const flowMixProfile = usePlayerStore((s) => s.flowMixProfile);
+  const setFlowMixProfile = usePlayerStore((s) => s.setFlowMixProfile);
+  const loudnessNormalization = usePlayerStore((s) => s.loudnessNormalization);
+  const setLoudnessNormalization = usePlayerStore((s) => s.setLoudnessNormalization);
+  const audioOutputDeviceId = usePlayerStore((s) => s.audioOutputDeviceId);
+  const trackLyricOffsets = usePlayerStore((s) => s.trackLyricOffsets);
+  const sleepTimerEndAt = usePlayerStore((s) => s.sleepTimerEndAt);
+  const sleepTimerAfterTrack = usePlayerStore((s) => s.sleepTimerAfterTrack);
+  const setSleepTimer = usePlayerStore((s) => s.setSleepTimer);
+  const clearSleepTimer = usePlayerStore((s) => s.clearSleepTimer);
+  const showToast = usePlayerStore((s) => s.showToast);
 
   const showTranslation = usePlayerStore((s) => s.showTranslation);
   const setShowTranslation = usePlayerStore((s) => s.setShowTranslation);
@@ -152,6 +165,8 @@ export const ImmersivePlayer: React.FC = () => {
   const setBgFlowSpeed = usePlayerStore((s) => s.setBgFlowSpeed);
   const bgStaticMode = usePlayerStore((s) => s.bgStaticMode);
   const setBgStaticMode = usePlayerStore((s) => s.setBgStaticMode);
+  const playerSpectrumEnabled = usePlayerStore((s) => s.playerSpectrumEnabled);
+  const setPlayerSpectrumEnabled = usePlayerStore((s) => s.setPlayerSpectrumEnabled);
   const playerLayout = usePlayerStore((s) => s.playerLayout);
   const setPlayerLayout = usePlayerStore((s) => s.setPlayerLayout);
 
@@ -195,8 +210,27 @@ export const ImmersivePlayer: React.FC = () => {
   const [availableQualities, setAvailableQualities] = useState<QualityOption[]>([]);
   const [loadingQualities, setLoadingQualities] = useState(false);
   const [dragMs, setDragMs] = useState<number | null>(null);
+  const [outputDevices, setOutputDevices] = useState<
+    Array<{ deviceId: string; label: string; isDefault?: boolean }>
+  >([]);
+  const [sleepTick, setSleepTick] = useState(0);
+
+  useEffect(() => {
+    if (!showCustomPanel) return;
+    audioEngine.listAudioOutputDevices().then(setOutputDevices).catch(() => {});
+  }, [showCustomPanel]);
+
+  useEffect(() => {
+    if (!sleepTimerEndAt) return;
+    const id = window.setInterval(() => setSleepTick((v) => v + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [sleepTimerEndAt]);
+
+  const currentLyricOffsetMs = currentTrack ? trackLyricOffsets[currentTrack.id] || 0 : 0;
+  const effectiveLyricTimeMs = currentTimeMs - currentLyricOffsetMs;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const spectrumCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lyricsPaneRef = useRef<HTMLDivElement | null>(null);
   const lineRefs = useRef<Array<HTMLDivElement | null>>([]);
   const userScrollUntilRef = useRef<number>(0);
@@ -272,6 +306,76 @@ export const ImmersivePlayer: React.FC = () => {
   useEffect(() => {
     shaderRef.current?.setCoverUrl(currentTrack?.coverUrl);
   }, [currentTrack?.coverUrl]);
+
+  // Optional low-CPU ambient audio spectrum bar visualizer (off by default)
+  useEffect(() => {
+    if (!fullPlayerOpen || !playerSpectrumEnabled) return;
+    const canvas = spectrumCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const bars = 44;
+    const smoothed = new Float32Array(bars);
+    const freqBuf = new Uint8Array(256);
+    const [ar, ag, ab] = hexToRgb(palette.accent || '#7CC4FF');
+    let rafId = 0;
+    let lastDraw = 0;
+
+    const resize = () => {
+      const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+      canvas.width = Math.max(320, Math.floor(window.innerWidth * dpr));
+      canvas.height = Math.floor(112 * dpr);
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    const draw = (now: number) => {
+      rafId = requestAnimationFrame(draw);
+      if (now - lastDraw < 32) return; // Cap ~30fps for ultra-low CPU
+      lastDraw = now;
+
+      const hasAudio = isPlaying && audioEngine.sampleFrequencyData(freqBuf);
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const gap = w / (bars * 2 + 2);
+      const barW = Math.max(3, gap * 0.62);
+      const half = bars;
+      const centerX = w * 0.5;
+
+      const grad = ctx.createLinearGradient(0, h, 0, h * 0.12);
+      grad.addColorStop(0, `rgba(${ar}, ${ag}, ${ab}, 0.55)`);
+      grad.addColorStop(0.65, `rgba(255, 255, 255, 0.36)`);
+      grad.addColorStop(1, `rgba(255, 255, 255, 0.04)`);
+      ctx.fillStyle = grad;
+
+      for (let i = 0; i < half; i++) {
+        // Log-like bin mapping favoring warm bass/mid musical energy
+        const binIdx = Math.min(180, Math.floor(2 + Math.pow(i / half, 1.45) * 120));
+        const raw = hasAudio ? freqBuf[binIdx] / 255 : 0;
+        const target = Math.pow(raw, 1.25);
+        smoothed[i] = smoothed[i] * 0.78 + target * 0.22;
+        const barH = Math.max(2, smoothed[i] * h * 0.82);
+        const y = h - barH;
+        const dx = (i + 0.5) * gap;
+        const radius = Math.min(barW * 0.5, barH * 0.5);
+
+        // Symmetrical left & right soft rounded pillars
+        for (const x of [centerX - dx - barW * 0.5, centerX + dx - barW * 0.5]) {
+          ctx.beginPath();
+          ctx.roundRect(x, y, barW, barH, [radius, radius, 0, 0]);
+          ctx.fill();
+        }
+      }
+    };
+    rafId = requestAnimationFrame(draw);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', resize);
+    };
+  }, [fullPlayerOpen, playerSpectrumEnabled, isPlaying, palette.accent]);
 
   // Sync Rust Dynamic Flow palette & window maximized state
   useEffect(() => {
@@ -390,24 +494,24 @@ export const ImmersivePlayer: React.FC = () => {
     if (!lyrics.length) return -1;
     let idx = -1;
     for (let i = 0; i < lyrics.length; i++) {
-      if (lyrics[i].startTime <= currentTimeMs + 80) {
+      if (lyrics[i].startTime <= effectiveLyricTimeMs + 80) {
         idx = i;
       } else {
         break;
       }
     }
     return idx;
-  }, [lyrics, currentTimeMs]);
+  }, [lyrics, effectiveLyricTimeMs]);
 
   const showInterludeDots = useMemo(() => {
     if (!lyrics.length) return false;
-    if (activeLineIdx < 0) return lyrics[0].startTime - currentTimeMs > 3000;
+    if (activeLineIdx < 0) return lyrics[0].startTime - effectiveLyricTimeMs > 3000;
     const cur = lyrics[activeLineIdx];
     const next = lyrics[activeLineIdx + 1];
     if (!cur || !next) return false;
     const end = cur.endTime > cur.startTime ? cur.endTime : cur.startTime + 4000;
-    return currentTimeMs > end + 800 && next.startTime - currentTimeMs > 2500;
-  }, [lyrics, activeLineIdx, currentTimeMs]);
+    return effectiveLyricTimeMs > end + 800 && next.startTime - effectiveLyricTimeMs > 2500;
+  }, [lyrics, activeLineIdx, effectiveLyricTimeMs]);
 
   // Smooth 60fps damped scroll when active lyric line changes (replaces choppy browser scrollIntoView)
   useEffect(() => {
@@ -453,13 +557,13 @@ export const ImmersivePlayer: React.FC = () => {
     }
     let rafId = 0;
     const words = activeLine.words;
-    let smoothMs = audioEngine.getPreciseTimeMs();
+    let smoothMs = audioEngine.getPreciseTimeMs() - currentLyricOffsetMs;
     let lastPerf = performance.now();
 
     const updateWords = (nowPerf: number) => {
       const dtMs = Math.min(48, Math.max(0, nowPerf - lastPerf));
       lastPerf = nowPerf;
-      const realMs = audioEngine.getPreciseTimeMs();
+      const realMs = audioEngine.getPreciseTimeMs() - currentLyricOffsetMs;
 
       if (isPlaying) {
         // Advance continuously at real-time speed and gently absorb tiny audio-clock jitter
@@ -537,7 +641,7 @@ export const ImmersivePlayer: React.FC = () => {
     };
     rafId = requestAnimationFrame(updateWords);
     return () => cancelAnimationFrame(rafId);
-  }, [activeLineIdx, lyrics, isPlaying, lyricAnimStyle]);
+  }, [activeLineIdx, lyrics, isPlaying, lyricAnimStyle, currentLyricOffsetMs]);
 
   if (!fullPlayerOpen) return null;
 
@@ -623,6 +727,9 @@ export const ImmersivePlayer: React.FC = () => {
       {/* 60fps Hardware-Upscaled 96x64 Fluid Canvas */}
       <canvas ref={canvasRef} className="melo-player-flow-canvas" />
       <div className="melo-player-flow-vignette" />
+      {playerSpectrumEnabled && (
+        <canvas ref={spectrumCanvasRef} className="melo-player-spectrum-canvas" />
+      )}
       {isTransitioning && automixVisualRing && <div className="melo-player-automix-ring" />}
 
       {/* Edge Previous / Next Chevrons */}
@@ -668,8 +775,8 @@ export const ImmersivePlayer: React.FC = () => {
               setShowSwitcher(false);
               setShowVolPopover(false);
             }}
-            title="播放页外观"
-            aria-label="播放页外观"
+            title="播放设置"
+            aria-label="播放设置"
           >
             <Options16Regular />
           </button>
@@ -1271,13 +1378,14 @@ export const ImmersivePlayer: React.FC = () => {
           {showVolPopover && (
             <div
               className="melo-player-winui-flyout melo-player-vol-popover"
-              style={{ right: 10, bottom: 100, width: 184, padding: '8px 14px 8px 10px' }}
+              style={{ right: 14, bottom: 96, width: 196 }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <button
                   className="melo-player-ctrl-btn"
                   onClick={() => audioEngine.toggleMute()}
-                  style={{ width: 28, height: 28 }}
+                  style={{ width: 26, height: 26, flexShrink: 0 }}
+                  title={muted ? '取消静音' : '静音'}
                 >
                   {muted || volume === 0 ? <SpeakerMute16Regular /> : <Speaker216Regular />}
                 </button>
@@ -1302,11 +1410,14 @@ export const ImmersivePlayer: React.FC = () => {
       </div>
       )}
 
-      {/* WinUI 3 / Fluent 2 Appearance Flyout (Fig. 1 Rework) */}
+      {/* WinUI 3 / Fluent 2 Playback & Appearance Settings Flyout */}
       {showCustomPanel && (
-        <div className="melo-player-winui-flyout" style={{ top: 52, right: 18, width: 386 }}>
+        <div
+          className="melo-player-winui-flyout"
+          style={{ top: 52, right: 18, width: 396, maxHeight: 'calc(100vh - 80px)', overflowY: 'auto' }}
+        >
           <div className="melo-player-flyout-header">
-            <span>播放页外观</span>
+            <span>播放设置</span>
             <button
               className="melo-player-ctrl-btn"
               style={{ width: 26, height: 26 }}
@@ -1315,6 +1426,138 @@ export const ImmersivePlayer: React.FC = () => {
               <Dismiss16Regular />
             </button>
           </div>
+
+          {/* Playback & Audio Controls */}
+          <div className="melo-player-setting-row">
+            <span>智能过渡</span>
+            <div className="melo-player-winui-seg">
+              {(
+                [
+                  ['off', '关闭'],
+                  ['crossfade', '淡化'],
+                  ['lite', 'Lite'],
+                  ['pro', 'Pro'],
+                  ['ultra', 'Ultra'],
+                ] as const
+              ).map(([id, label]) => {
+                const active =
+                  id === 'off'
+                    ? transitionMode === 'off'
+                    : id === 'crossfade'
+                    ? transitionMode === 'crossfade'
+                    : transitionMode === 'smart' && flowMixProfile === id;
+                return (
+                  <button
+                    key={id}
+                    className={active ? 'active' : ''}
+                    onClick={() => {
+                      if (id === 'off' || id === 'crossfade') {
+                        setTransitionMode(id);
+                      } else {
+                        setTransitionMode('smart');
+                        setFlowMixProfile(id);
+                        audioEngine.reanalyzeCurrentTrackForFlowMix();
+                      }
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="melo-player-setting-row">
+            <span>响度均衡</span>
+            <Switch
+              checked={loudnessNormalization}
+              onChange={(_, d) => setLoudnessNormalization(d.checked)}
+            />
+          </div>
+
+          {outputDevices.length > 0 && (
+            <div className="melo-player-setting-row">
+              <span>输出设备</span>
+              <select
+                className="melo-player-select"
+                value={
+                  outputDevices.some((d) => d.deviceId === audioOutputDeviceId)
+                    ? audioOutputDeviceId
+                    : outputDevices.find((d) => d.isDefault)?.deviceId ||
+                      outputDevices[0]?.deviceId ||
+                      'default'
+                }
+                onChange={(e) => {
+                  audioEngine.setOutputDevice(e.target.value);
+                  showToast('已切换音频输出设备');
+                }}
+              >
+                {outputDevices.map((d) => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="melo-player-setting-row">
+            <span>
+              睡眠定时
+              {sleepTimerAfterTrack
+                ? ' (播完本首)'
+                : sleepTimerEndAt && sleepTick >= 0
+                ? ` (${Math.max(1, Math.ceil((sleepTimerEndAt - Date.now()) / 60000))}分)`
+                : ''}
+            </span>
+            <div className="melo-player-winui-seg">
+              <button
+                className={!sleepTimerEndAt && !sleepTimerAfterTrack ? 'active' : ''}
+                onClick={() => {
+                  clearSleepTimer();
+                  showToast('已关闭睡眠定时');
+                }}
+              >
+                关
+              </button>
+              <button
+                className={sleepTimerAfterTrack ? 'active' : ''}
+                onClick={() => {
+                  setSleepTimer(null, true);
+                  showToast('将在播完当前歌曲后暂停');
+                }}
+              >
+                本首
+              </button>
+              {[15, 30, 60].map((min) => (
+                <button
+                  key={min}
+                  onClick={() => {
+                    setSleepTimer(min, false);
+                    showToast(`睡眠定时：${min} 分钟后淡出暂停`);
+                  }}
+                >
+                  {min}分
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="melo-player-setting-row">
+            <span>
+              歌词时间微调 ({currentLyricOffsetMs >= 0 ? '+' : ''}
+              {(currentLyricOffsetMs / 1000).toFixed(1)}s)
+            </span>
+            <div className="melo-player-winui-seg">
+              <button onClick={() => audioEngine.adjustCurrentLyricOffset(-500)}>-0.5</button>
+              <button onClick={() => audioEngine.adjustCurrentLyricOffset(-100)}>-0.1</button>
+              <button onClick={() => audioEngine.resetCurrentLyricOffset()}>重置</button>
+              <button onClick={() => audioEngine.adjustCurrentLyricOffset(100)}>+0.1</button>
+              <button onClick={() => audioEngine.adjustCurrentLyricOffset(500)}>+0.5</button>
+            </div>
+          </div>
+
+          <div className="melo-player-section-label">外观与歌词</div>
 
           <div className="melo-player-setting-row">
             <span>封面样式</span>
@@ -1478,6 +1721,14 @@ export const ImmersivePlayer: React.FC = () => {
           <div className="melo-player-setting-row">
             <span>动态流光</span>
             <Switch checked={!bgStaticMode} onChange={(_, d) => setBgStaticMode(!d.checked)} />
+          </div>
+
+          <div className="melo-player-setting-row">
+            <span>底部音频频谱</span>
+            <Switch
+              checked={playerSpectrumEnabled}
+              onChange={(_, d) => setPlayerSpectrumEnabled(d.checked)}
+            />
           </div>
         </div>
       )}

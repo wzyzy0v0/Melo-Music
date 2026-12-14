@@ -3,6 +3,7 @@ import {
   appleApi,
   appleMusicExec,
   automixAiApi,
+  cacheApi,
   clearSmtc,
   extraLyricsApi,
   type AutomixStemResult,
@@ -10,21 +11,29 @@ import {
   getSmtcStatus,
   isTauri,
   lastFmApi,
+  listNativeAudioOutputDevices,
   lxApi,
   neteaseApi,
   openAppleMusicWindow,
+  pruneCoverCache,
   qqApi,
   setDesktopLyricsAccent,
   setDesktopLyricsCover,
   setDiscordRpcConfig,
   setExternalSmtcEnabled,
+  setGlobalHotkeysNative,
+  setMiniModeWindow,
+  setNativeAudioOutputDevice,
+  SIDECAR_BASE,
   syncDesktopLyricsClock,
   syncDesktopLyricsConfig,
   syncDesktopLyricsTimeline,
   syncSmtcMetadata,
   syncSmtcPlayback,
   toAssetUrl,
+  toLocalAudioStreamUrl,
   updateDiscordRpcActivity,
+  writeLocalTrackTags,
   type SyncLyricLinePayload,
 } from './api';
 import type { LyricLine } from '@applemusic-like-lyrics/lyric';
@@ -49,7 +58,103 @@ import type {
 interface DeckDspNodes {
   source: MediaElementAudioSourceNode;
   hpFilter: BiquadFilterNode;
+  loudnessGain: GainNode;
   analyser: AnalyserNode;
+}
+
+const TARGET_LOUDNESS_RMS = 0.145;
+
+function normalizeMatchText(raw: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[\s\-_()（）【】[\].,·'"!?！？/\\&、]+/g, '');
+}
+
+const VERSION_TAG_RE =
+  /(live|现场|伴奏|纯音乐|instrumental|remix|dj|翻唱|cover|加速|加快|sped\s*up|slowed|demo|acoustic|吉他版|钢琴版|合唱|concert|演唱会)/gi;
+
+function extractVersionTags(text: string): string[] {
+  const matches = String(text || '').toLowerCase().match(VERSION_TAG_RE);
+  return matches ? Array.from(new Set(matches)) : [];
+}
+
+function parseCleanTrackMeta(meta: { title: string; artist: string; album?: string; durationMs?: number }) {
+  let title = (meta.title || '').trim();
+  let artist = (meta.artist || '').trim();
+  if (!artist || artist === '未知艺术家' || artist.toLowerCase() === 'unknown') {
+    const dashParts = title.split(/\s*[-–—]\s*/);
+    if (dashParts.length >= 2 && dashParts[0].length > 0 && dashParts[1].length > 0) {
+      artist = dashParts[0].trim();
+      title = dashParts.slice(1).join(' - ').trim();
+    } else {
+      artist = '';
+    }
+  }
+  // Strip common filename quality noise from local files
+  title = title.replace(/[\[(（【]\s*(flac|mp3|wav|sq|hq|hi-?res|无损|320k|128k)\s*[\])）】]/gi, '').trim();
+  return { title, artist, album: meta.album || '', durationMs: meta.durationMs || 0 };
+}
+
+function scoreSongCandidateMatch(
+  target: { title: string; artist: string; durationMs?: number },
+  cand: { title: string; artist: string; durationMs?: number }
+): number {
+  const nTargetTitle = normalizeMatchText(target.title);
+  const nCandTitle = normalizeMatchText(cand.title);
+  if (!nTargetTitle || !nCandTitle) return -100;
+
+  let score = 0;
+  if (nTargetTitle === nCandTitle) {
+    score += 70;
+  } else if (nCandTitle.includes(nTargetTitle) || nTargetTitle.includes(nCandTitle)) {
+    const lenRatio = Math.min(nTargetTitle.length, nCandTitle.length) / Math.max(nTargetTitle.length, nCandTitle.length);
+    score += Math.round(42 * lenRatio);
+  } else {
+    return -100;
+  }
+
+  // Artist comparison (critical to prevent cover songs matching original or vice versa)
+  const targetArtists = String(target.artist || '')
+    .split(/[/、,&，]+/)
+    .map((x) => normalizeMatchText(x))
+    .filter((x) => x.length > 0 && x !== '未知艺术家');
+  const candArtists = String(cand.artist || '')
+    .split(/[/、,&，]+/)
+    .map((x) => normalizeMatchText(x))
+    .filter(Boolean);
+
+  if (targetArtists.length > 0 && candArtists.length > 0) {
+    const matchedArtist = targetArtists.some((ta) =>
+      candArtists.some((ca) => ca === ta || ca.includes(ta) || ta.includes(ca))
+    );
+    if (matchedArtist) {
+      score += 50;
+    } else {
+      score -= 75;
+    }
+  }
+
+  // Version keyword mismatch penalty (Live / Cover / Remix / Instrumental)
+  const tTags = extractVersionTags(target.title);
+  const cTags = extractVersionTags(cand.title);
+  const sameTags = tTags.length === cTags.length && tTags.every((t) => cTags.includes(t));
+  if (!sameTags && (tTags.length > 0 || cTags.length > 0)) {
+    score -= 60;
+  }
+
+  // Strict duration validation: mismatched durations always cause drifting lyrics
+  const tDur = Number(target.durationMs || 0);
+  const cDur = Number(cand.durationMs || 0);
+  if (tDur > 15000 && cDur > 15000) {
+    const diffMs = Math.abs(tDur - cDur);
+    if (diffMs <= 2000) score += 60;
+    else if (diffMs <= 4500) score += 32;
+    else if (diffMs <= 8500) score -= 12;
+    else if (diffMs <= 14000) score -= 65;
+    else score -= 140;
+  }
+
+  return score;
 }
 
 interface OutgoingStemDecks {
@@ -74,6 +179,11 @@ class AuraAudioEngine {
   private autoCrossfadeTriggeredFor = '';
   private smtcTickAt = 0;
   private applePollTimer: number | null = null;
+  private sleepTimerTickId: number | null = null;
+  private loudnessTickId: number | null = null;
+  private sleepFadeBaseVolume: number | null = null;
+  private currentLoudnessGain = 1;
+  private localAutoMatchedIds = new Set<string>();
   private initialized = false;
   private lastAppleTrackId = '';
   private playSeq = 0;
@@ -112,8 +222,71 @@ class AuraAudioEngine {
     if (enableCors) {
       el.crossOrigin = 'anonymous';
     }
+    const sinkId = usePlayerStore.getState().audioOutputDeviceId;
+    if (sinkId && sinkId !== 'default') {
+      this.applySinkIdToElement(el, sinkId);
+    }
     this.bindDeckEvents(el);
     return el;
+  }
+
+  private applySinkIdToElement(el: HTMLAudioElement, deviceId: string) {
+    const media = el as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
+    if (typeof media.setSinkId === 'function') {
+      media.setSinkId(deviceId === 'default' ? '' : deviceId).catch(() => {});
+    }
+  }
+
+  async listAudioOutputDevices(): Promise<
+    Array<{ deviceId: string; label: string; isDefault?: boolean }>
+  > {
+    // On Windows desktop, use native Core Audio IMMDeviceEnumerator so all real speakers/headphones/DACs appear with real names
+    if (isTauri()) {
+      const native = await listNativeAudioOutputDevices();
+      if (native.length > 0) {
+        return native.map((d) => ({
+          deviceId: d.id,
+          label: d.name,
+          isDefault: d.isDefault,
+        }));
+      }
+    }
+    if (!navigator.mediaDevices?.enumerateDevices) return [];
+    try {
+      const all = await navigator.mediaDevices.enumerateDevices();
+      return all
+        .filter((d) => d.kind === 'audiooutput')
+        .map((d, idx) => ({
+          deviceId: d.deviceId || 'default',
+          label: d.label || (d.deviceId === 'default' ? '系统默认输出设备' : `音频输出设备 ${idx + 1}`),
+          isDefault: d.deviceId === 'default',
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  async setOutputDevice(deviceId: string): Promise<boolean> {
+    const store = usePlayerStore.getState();
+    const target = deviceId || 'default';
+    store.setAudioOutputDeviceId(target);
+    if (isTauri() && target !== 'default') {
+      try {
+        await setNativeAudioOutputDevice(target);
+        return true;
+      } catch {
+        // Fallback to browser sink switching below
+      }
+    }
+    this.applySinkIdToElement(this.audio, target);
+    if (this.outgoingAudio) {
+      this.applySinkIdToElement(this.outgoingAudio, target);
+    }
+    const ctx = this.audioCtx as (AudioContext & { setSinkId?: (id: string) => Promise<void> }) | null;
+    if (ctx && typeof ctx.setSinkId === 'function') {
+      ctx.setSinkId(target === 'default' ? '' : target).catch(() => {});
+    }
+    return true;
   }
 
   private ensureDeckDsp(el: HTMLAudioElement): DeckDspNodes | null {
@@ -129,6 +302,11 @@ class AuraAudioEngine {
       if (!Ctx) return null;
       if (!this.audioCtx) {
         this.audioCtx = new Ctx();
+        const sinkId = usePlayerStore.getState().audioOutputDeviceId;
+        const ctxWithSink = this.audioCtx as AudioContext & { setSinkId?: (id: string) => Promise<void> };
+        if (sinkId && sinkId !== 'default' && typeof ctxWithSink.setSinkId === 'function') {
+          ctxWithSink.setSinkId(sinkId).catch(() => {});
+        }
       }
       if (this.audioCtx.state === 'suspended') {
         this.audioCtx.resume().catch(() => {});
@@ -138,17 +316,106 @@ class AuraAudioEngine {
       hpFilter.type = 'highpass';
       hpFilter.frequency.value = 18;
       hpFilter.Q.value = 0.707;
+      const loudnessGain = this.audioCtx.createGain();
+      loudnessGain.gain.value = 1;
       const analyser = this.audioCtx.createAnalyser();
       analyser.fftSize = 512;
       source.connect(hpFilter);
-      hpFilter.connect(analyser);
+      hpFilter.connect(loudnessGain);
+      loudnessGain.connect(analyser);
       analyser.connect(this.audioCtx.destination);
-      const nodes: DeckDspNodes = { source, hpFilter, analyser };
+      const nodes: DeckDspNodes = { source, hpFilter, loudnessGain, analyser };
       this.deckDsp.set(el, nodes);
       return nodes;
     } catch {
       return null;
     }
+  }
+
+  private updateLoudnessNormalization() {
+    const store = usePlayerStore.getState();
+    const dsp = this.deckDsp.get(this.audio);
+    if (!dsp || !this.audioCtx) return;
+
+    if (!store.loudnessNormalization) {
+      if (Math.abs(this.currentLoudnessGain - 1) > 0.01) {
+        this.currentLoudnessGain = 1;
+        dsp.loudnessGain.gain.setTargetAtTime(1, this.audioCtx.currentTime, 0.25);
+      }
+      return;
+    }
+    if (this.audio.paused || store.isTransitioning) return;
+
+    // Prefer exact measured bodyRms from track profile when available; otherwise gentle AGC
+    let desiredGain = 1;
+    if (this.currentMixProfile && this.currentMixProfile.bodyRms > 0.015) {
+      desiredGain = TARGET_LOUDNESS_RMS / this.currentMixProfile.bodyRms;
+    } else {
+      const rms = this.sampleDeckRms(this.audio);
+      if (rms === null || rms < 0.012) return; // Don't boost quiet intros or silence
+      const instantTarget = TARGET_LOUDNESS_RMS / rms;
+      desiredGain = this.currentLoudnessGain * 0.88 + instantTarget * 0.12;
+    }
+    desiredGain = Math.max(0.58, Math.min(1.42, desiredGain));
+    this.currentLoudnessGain = desiredGain;
+    dsp.loudnessGain.gain.setTargetAtTime(desiredGain, this.audioCtx.currentTime, 0.65);
+  }
+
+  private tickSleepTimer() {
+    const store = usePlayerStore.getState();
+    const endAt = store.sleepTimerEndAt;
+    if (!endAt) {
+      if (this.sleepFadeBaseVolume !== null) {
+        this.audio.volume = store.muted ? 0 : store.volume;
+        this.sleepFadeBaseVolume = null;
+      }
+      return;
+    }
+    const remainingMs = endAt - Date.now();
+    if (remainingMs <= 0) {
+      const restoreVol = this.sleepFadeBaseVolume ?? store.volume;
+      this.sleepFadeBaseVolume = null;
+      store.clearSleepTimer();
+      this.pause();
+      this.audio.volume = store.muted ? 0 : restoreVol;
+      store.showToast('睡眠定时已到，已自动暂停播放');
+      return;
+    }
+    // Smooth 8-second fade out before pausing
+    if (remainingMs <= 8000 && !this.audio.paused) {
+      if (this.sleepFadeBaseVolume === null) {
+        this.sleepFadeBaseVolume = store.muted ? 0 : store.volume;
+      }
+      const ratio = Math.max(0, Math.min(1, remainingMs / 8000));
+      this.audio.volume = this.sleepFadeBaseVolume * ratio;
+    }
+  }
+
+  sampleFrequencyData(out: Uint8Array<ArrayBuffer>): boolean {
+    if (this.audio.paused || !this.audio.src) return false;
+    const dsp = this.deckDsp.get(this.audio) || this.ensureDeckDsp(this.audio);
+    if (!dsp) return false;
+    dsp.analyser.getByteFrequencyData(out);
+    return true;
+  }
+
+  async syncGlobalHotkeys() {
+    if (!isTauri()) return;
+    const hk = usePlayerStore.getState().globalHotkeys;
+    const bindings = [
+      { action: 'togglePlay', shortcut: hk.togglePlay },
+      { action: 'previous', shortcut: hk.previous },
+      { action: 'next', shortcut: hk.next },
+      { action: 'toggleLike', shortcut: hk.toggleLike },
+      { action: 'toggleLyrics', shortcut: hk.toggleLyrics },
+      { action: 'volumeUp', shortcut: hk.volumeUp },
+      { action: 'volumeDown', shortcut: hk.volumeDown },
+      { action: 'toggleMini', shortcut: hk.toggleMini },
+    ].filter((b) => b.shortcut && b.shortcut.trim().length > 0);
+    return setGlobalHotkeysNative(hk.enabled, bindings).catch(() => ({
+      registered: [],
+      failed: [],
+    }));
   }
 
   private sampleDeckRms(el: HTMLAudioElement): number | null {
@@ -495,9 +762,49 @@ class AuraAudioEngine {
           })
           .catch(() => {});
       }).catch(() => {});
+
+      listen<{ action: string }>('global-hotkey', (event) => {
+        const action = event.payload?.action;
+        const st = usePlayerStore.getState();
+        if (action === 'togglePlay') this.togglePlay();
+        else if (action === 'previous') this.previous();
+        else if (action === 'next') this.next();
+        else if (action === 'volumeUp') this.setVolume(Math.min(1, st.volume + 0.06));
+        else if (action === 'volumeDown') this.setVolume(Math.max(0, st.volume - 0.06));
+        else if (action === 'toggleLyrics') {
+          const next = !st.desktopLyrics.enabled;
+          st.setDesktopLyrics({ enabled: next });
+          if (next) this.pushDesktopLyricsTimeline();
+        } else if (action === 'toggleMini') {
+          const next = !st.miniMode;
+          st.setMiniMode(next);
+          setMiniModeWindow(next).catch(() => {});
+        } else if (action === 'toggleLike' && st.currentTrack) {
+          const nowLiked = st.toggleLikedLocalId(st.currentTrack.id);
+          if (st.currentTrack.source === 'netease' && st.currentTrack.rawId && st.neteaseProfile) {
+            neteaseApi.likeSong(st.currentTrack.rawId, nowLiked).catch(() => {});
+          }
+          st.showToast(nowLiked ? `已收藏：${st.currentTrack.title}` : `已取消收藏：${st.currentTrack.title}`);
+        }
+      }).catch(() => {});
+
+      this.syncGlobalHotkeys();
     }
 
     this.applePollTimer = window.setInterval(() => this.pollAppleBridge(), 1000);
+    this.sleepTimerTickId = window.setInterval(() => this.tickSleepTimer(), 500);
+    this.loudnessTickId = window.setInterval(() => this.updateLoudnessNormalization(), 650);
+
+    // Sync cache limit & audio cache config to sidecar / Rust on startup
+    cacheApi
+      .setConfig({
+        maxBytes: store.cacheMaxBytes,
+        audioCacheEnabled: store.audioCacheEnabled,
+      })
+      .catch(() => {});
+    if (store.cacheMaxBytes > 0) {
+      pruneCoverCache(store.cacheMaxBytes).catch(() => {});
+    }
   }
 
   private bindDeckEvents(el: HTMLAudioElement) {
@@ -550,6 +857,7 @@ class AuraAudioEngine {
           : store.crossfadeSeconds + 1.6;
       if (
         mode !== 'off' &&
+        !store.sleepTimerAfterTrack &&
         store.playMode !== 'single' &&
         store.queue.length > 1 &&
         !el.paused &&
@@ -649,6 +957,12 @@ class AuraAudioEngine {
     el.addEventListener('ended', () => {
       if (el !== this.audio) return;
       const store = usePlayerStore.getState();
+      if (store.sleepTimerAfterTrack) {
+        store.clearSleepTimer();
+        store.setIsPlaying(false);
+        store.showToast('当前歌曲播放完毕，已按睡眠定时自动暂停');
+        return;
+      }
       if (store.playMode === 'single') {
         el.currentTime = 0;
         el.play().catch(() => {});
@@ -734,21 +1048,22 @@ class AuraAudioEngine {
     const track = store.currentTrack;
     const fallbackTitle = track ? track.title : 'Melo';
     const fallbackSub = track ? track.artist : '';
+    const offsetMs = track ? store.trackLyricOffsets[track.id] || 0 : 0;
 
     const payload: SyncLyricLinePayload[] = store.lyrics
       .filter((l) => !l.isBG)
       .map((l) => {
         const text = (l.words || []).map((w) => w.word).join('').trim();
         return {
-          startMs: Math.max(0, Math.floor(l.startTime || 0)),
-          endMs: Math.max(0, Math.floor(l.endTime || l.startTime || 0)),
+          startMs: Math.max(0, Math.floor((l.startTime || 0) + offsetMs)),
+          endMs: Math.max(0, Math.floor((l.endTime || l.startTime || 0) + offsetMs)),
           text,
           translation: (l.translatedLyric || '').trim(),
           roman: (l.romanLyric || '').trim(),
           words: (l.words || []).map((w) => ({
             text: w.word || '',
-            startMs: Math.max(0, Math.floor(w.startTime || l.startTime || 0)),
-            endMs: Math.max(0, Math.floor(w.endTime || w.startTime || l.endTime || 0)),
+            startMs: Math.max(0, Math.floor((w.startTime || l.startTime || 0) + offsetMs)),
+            endMs: Math.max(0, Math.floor((w.endTime || w.startTime || l.endTime || 0) + offsetMs)),
           })),
         };
       })
@@ -756,6 +1071,107 @@ class AuraAudioEngine {
 
     syncDesktopLyricsTimeline(fallbackTitle, fallbackSub, payload);
     syncDesktopLyricsClock(store.currentTimeMs, store.isPlaying);
+  }
+
+  adjustCurrentLyricOffset(deltaMs: number) {
+    const store = usePlayerStore.getState();
+    const track = store.currentTrack;
+    if (!track) return;
+    const prev = store.trackLyricOffsets[track.id] || 0;
+    const next = Math.max(-15000, Math.min(15000, prev + deltaMs));
+    store.setTrackLyricOffset(track.id, next);
+    this.pushDesktopLyricsTimeline();
+  }
+
+  resetCurrentLyricOffset() {
+    const store = usePlayerStore.getState();
+    const track = store.currentTrack;
+    if (!track) return;
+    store.setTrackLyricOffset(track.id, 0);
+    this.pushDesktopLyricsTimeline();
+  }
+
+  /**
+   * Smartly match missing album & cover art for a local track from NetEase / QQ.
+   * When writeToFile is true, embeds matched metadata & cover back into the audio file via Rust lofty.
+   */
+  async smartMatchLocalTrackMeta(
+    track: Track,
+    writeToFile = false
+  ): Promise<{ matched: boolean; track: Track; message: string }> {
+    const store = usePlayerStore.getState();
+    if (!store.sidecarOnline) {
+      return { matched: false, track, message: '请等待本地服务启动后再匹配' };
+    }
+    const clean = parseCleanTrackMeta({
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      durationMs: track.durationMs,
+    });
+    const query = `${clean.title} ${clean.artist}`.trim();
+    if (!query) return { matched: false, track, message: '缺少可匹配的歌名信息' };
+
+    const [ncmRes, qqRes] = await Promise.all([
+      neteaseApi.search(query, 6).catch(() => ({ songs: [] as Track[] })),
+      qqApi.search(query, 6).catch(() => ({ songs: [] as Track[] })),
+    ]);
+
+    const pool = [...(ncmRes.songs || []), ...(qqRes.songs || [])];
+    let bestSong: Track | null = null;
+    let bestScore = -1e9;
+    for (const cand of pool) {
+      const s = scoreSongCandidateMatch(clean, cand);
+      if (s > bestScore) {
+        bestScore = s;
+        bestSong = cand;
+      }
+    }
+
+    if (!bestSong || bestScore < 45) {
+      return { matched: false, track, message: '未找到高置信度的专辑与封面匹配结果' };
+    }
+
+    const nextTitle = clean.title || bestSong.title;
+    const nextArtist =
+      track.artist && track.artist !== '未知艺术家' ? track.artist : bestSong.artist;
+    const nextAlbum =
+      track.album && track.album !== '本地音乐' ? track.album : bestSong.album || track.album;
+    const nextCover = bestSong.coverUrl || track.coverUrl;
+
+    if (writeToFile && track.localPath && isTauri()) {
+      const updated = await writeLocalTrackTags({
+        audioPath: track.localPath,
+        title: nextTitle,
+        artist: nextArtist,
+        album: nextAlbum,
+        coverSource: nextCover || undefined,
+      });
+      store.updateLocalTrack(updated);
+      if (store.currentTrack?.id === updated.id) {
+        this.syncCoverToDesktopLyrics(updated.coverUrl);
+      }
+      return { matched: true, track: updated, message: `已写入标签与封面：${nextAlbum || nextTitle}` };
+    }
+
+    store.setLocalTrackMetaOverride(track.id, {
+      title: nextTitle,
+      artist: nextArtist,
+      album: nextAlbum,
+      coverUrl: nextCover,
+    });
+    const patched: Track = {
+      ...track,
+      title: nextTitle,
+      artist: nextArtist,
+      album: nextAlbum,
+      coverUrl: nextCover || track.coverUrl,
+    };
+    if (store.currentTrack?.id === track.id && nextCover) {
+      this.syncCoverToDesktopLyrics(nextCover);
+      this.pushSmtc(patched, store.isPlaying, store.currentTimeMs).catch(() => {});
+    }
+    return { matched: true, track: patched, message: `已匹配专辑：${nextAlbum || nextTitle}` };
   }
 
   private async tryProviderLyrics(
@@ -769,13 +1185,27 @@ class AuraAudioEngine {
       rawId?: string;
       localPath?: string;
     }
-  ): Promise<{ lines: ReturnType<typeof parseLyricBundle>; label: string } | null> {
+  ): Promise<{
+    lines: ReturnType<typeof parseLyricBundle>;
+    label: string;
+    matchScore: number;
+    exactId: boolean;
+  } | null> {
     try {
+      const clean = parseCleanTrackMeta({
+        title: meta.title,
+        artist: meta.artist,
+        album: meta.album,
+        durationMs: meta.durationMs,
+      });
+
       if (provider === 'local' && meta.localPath) {
         const localLrc = await getLocalLyrics(meta.localPath);
         if (localLrc) {
           const lines = parseLyricBundle({ lrc: localLrc });
-          if (lines.length > 0) return { lines, label: '本地歌词' };
+          if (lines.length > 0) {
+            return { lines, label: '本地歌词', matchScore: 140, exactId: true };
+          }
         }
         return null;
       }
@@ -783,16 +1213,38 @@ class AuraAudioEngine {
         if (meta.source === 'netease' && meta.rawId) {
           const bundle = await neteaseApi.lyric(meta.rawId);
           const lines = parseLyricBundle(bundle);
-          if (lines.length > 0) return { lines, label: bundle.yrc ? '网易云 · 逐字' : '网易云' };
+          if (lines.length > 0) {
+            return {
+              lines,
+              label: bundle.yrc ? '网易云 · 逐字' : '网易云',
+              matchScore: 160,
+              exactId: true,
+            };
+          }
         }
-        const q = `${meta.title} ${meta.artist}`.trim();
+        const q = `${clean.title} ${clean.artist}`.trim();
         if (!q) return null;
-        const search = await neteaseApi.search(q, 5);
-        const matched = search.songs?.[0];
-        if (matched?.rawId) {
-          const bundle = await neteaseApi.lyric(matched.rawId);
+        const search = await neteaseApi.search(q, 6);
+        let bestSong: Track | null = null;
+        let bestScore = -1e9;
+        for (const cand of search.songs || []) {
+          const sc = scoreSongCandidateMatch(clean, cand);
+          if (sc > bestScore) {
+            bestScore = sc;
+            bestSong = cand;
+          }
+        }
+        if (bestSong?.rawId && bestScore >= 40) {
+          const bundle = await neteaseApi.lyric(bestSong.rawId);
           const lines = parseLyricBundle(bundle);
-          if (lines.length > 0) return { lines, label: bundle.yrc ? '网易云 · 逐字' : '网易云' };
+          if (lines.length > 0) {
+            return {
+              lines,
+              label: bundle.yrc ? '网易云 · 逐字' : '网易云',
+              matchScore: bestScore,
+              exactId: false,
+            };
+          }
         }
         return null;
       }
@@ -800,37 +1252,75 @@ class AuraAudioEngine {
         if (meta.source === 'qq' && meta.rawId) {
           const bundle = await qqApi.lyric(meta.rawId);
           const lines = parseLyricBundle(bundle);
-          if (lines.length > 0) return { lines, label: 'QQ 音乐' };
+          if (lines.length > 0) {
+            return { lines, label: 'QQ 音乐', matchScore: 160, exactId: true };
+          }
         }
-        const q = `${meta.title} ${meta.artist}`.trim();
+        const q = `${clean.title} ${clean.artist}`.trim();
         if (!q) return null;
-        const search = await qqApi.search(q, 5);
-        const matched = search.songs?.[0];
-        if (matched?.rawId) {
-          const bundle = await qqApi.lyric(matched.rawId);
+        const search = await qqApi.search(q, 6);
+        let bestSong: Track | null = null;
+        let bestScore = -1e9;
+        for (const cand of search.songs || []) {
+          const sc = scoreSongCandidateMatch(clean, cand);
+          if (sc > bestScore) {
+            bestScore = sc;
+            bestSong = cand;
+          }
+        }
+        if (bestSong?.rawId && bestScore >= 40) {
+          const bundle = await qqApi.lyric(bestSong.rawId);
           const lines = parseLyricBundle(bundle);
-          if (lines.length > 0) return { lines, label: 'QQ 音乐' };
+          if (lines.length > 0) {
+            return { lines, label: 'QQ 音乐', matchScore: bestScore, exactId: false };
+          }
         }
         return null;
       }
       if (provider === 'lrclib') {
         const res = await extraLyricsApi.lrclib({
-          title: meta.title,
-          artist: meta.artist,
-          album: meta.album,
-          duration: (meta.durationMs || 0) / 1000,
+          title: clean.title,
+          artist: clean.artist,
+          album: clean.album,
+          duration: (clean.durationMs || 0) / 1000,
         });
-        if (res.lrc) {
-          const lines = parseLyricBundle({ lrc: res.lrc });
-          if (lines.length > 0) return { lines, label: 'LRCLIB' };
+        const list = res.candidates && res.candidates.length > 0 ? res.candidates : res.item ? [res.item] : [];
+        let bestItem: (typeof list)[number] | null = null;
+        let bestScore = -1e9;
+        for (const c of list) {
+          if (!c?.lrc) continue;
+          const sc = scoreSongCandidateMatch(clean, {
+            title: c.title,
+            artist: c.artist,
+            durationMs: ((c as { duration?: number }).duration || 0) * 1000,
+          }) + (c.synced ? 25 : -20);
+          if (sc > bestScore) {
+            bestScore = sc;
+            bestItem = c;
+          }
+        }
+        if (bestItem?.lrc && bestScore >= 45) {
+          const lines = parseLyricBundle({ lrc: bestItem.lrc });
+          if (lines.length > 0) {
+            return { lines, label: 'LRCLIB', matchScore: bestScore, exactId: false };
+          }
         }
         return null;
       }
       if (provider === 'kugou') {
-        const res = await extraLyricsApi.kugou(meta.title, meta.artist);
-        if (res.lrc) {
-          const lines = parseLyricBundle({ lrc: res.lrc });
-          if (lines.length > 0) return { lines, label: '酷狗歌词' };
+        const res = await extraLyricsApi.kugou(clean.title, clean.artist, clean.durationMs || 0);
+        if (res.lrc && res.item) {
+          const sc = scoreSongCandidateMatch(clean, {
+            title: res.item.title || clean.title,
+            artist: res.item.artist || clean.artist,
+            durationMs: res.item.durationMs || 0,
+          });
+          if (sc >= 45) {
+            const lines = parseLyricBundle({ lrc: res.lrc });
+            if (lines.length > 0) {
+              return { lines, label: '酷狗歌词', matchScore: sc, exactId: false };
+            }
+          }
         }
         return null;
       }
@@ -945,24 +1435,32 @@ class AuraAudioEngine {
 
     if (!store.sidecarOnline) return;
 
-    // 2. If user wants to keep native platform word-synced lyrics, check native provider first
+    // 2. Native platform exact-ID lyrics have highest accuracy trust
     const nativeProvider: LyricProviderId | null =
       track.source === 'netease' ? 'netease' : track.source === 'qq' ? 'qq' : null;
-    let nativeHit: { lines: LyricLine[]; label: string } | null = null;
-    if (nativeProvider && store.keepNativeWordLyrics) {
+    let nativeHit: {
+      lines: LyricLine[];
+      label: string;
+      matchScore: number;
+      exactId: boolean;
+    } | null = null;
+    if (nativeProvider) {
       nativeHit = await this.tryProviderLyrics(nativeProvider, meta);
       if (nativeHit && nativeHit.lines.length > 0) {
         const sc = this.scoreLyricLines(nativeHit.lines);
-        if (sc.hasWordSync && sc.validCount >= 6) {
-          applyBest(nativeHit.lines, nativeHit.label);
-          return;
-        }
-        // Apply immediately as provisional lyrics so user never waits on empty screen
+        // Apply immediately so user gets accurate native lyrics right away
         applyBest(nativeHit.lines, nativeHit.label);
+        if (store.keepNativeWordLyrics && sc.validCount >= 5) {
+          // Keep exact native lyrics when it already has word sync OR has full line lyrics
+          // Only look elsewhere when native has no word sync AND autoBestLyrics wants high-confidence upgrade
+          if (sc.hasWordSync || !store.autoBestLyrics) {
+            return;
+          }
+        }
       }
     }
 
-    // 3. Auto-Best-Lyrics mode: query NetEase, QQ, Kugou, LRCLIB concurrently and pick highest score
+    // 3. Auto-Best-Lyrics mode: query NetEase, QQ, Kugou, LRCLIB concurrently with strict version/duration scoring
     if (store.autoBestLyrics) {
       const providers: LyricProviderId[] = ['netease', 'qq', 'kugou', 'lrclib'].filter(
         (p) => p !== nativeProvider || !nativeHit
@@ -973,20 +1471,54 @@ class AuraAudioEngine {
           const hit = await this.tryProviderLyrics(p, meta);
           if (!hit || hit.lines.length === 0) return null;
           const sc = this.scoreLyricLines(hit.lines);
-          return { ...hit, ...sc };
+          // Validate lyric timeline does not drastically exceed track duration
+          let durPenalty = 0;
+          if (track.durationMs > 20000 && hit.lines.length > 0) {
+            const lastMs = hit.lines[hit.lines.length - 1].startTime || 0;
+            if (lastMs > track.durationMs + 12000) durPenalty = 140;
+          }
+          const combined = sc.score + hit.matchScore - durPenalty;
+          return { ...hit, ...sc, combined };
         })
       );
 
-      const allCandidates: Array<{ lines: LyricLine[]; label: string; score: number }> = [];
+      const allCandidates: Array<{
+        lines: LyricLine[];
+        label: string;
+        combined: number;
+        matchScore: number;
+        hasWordSync: boolean;
+        exactId: boolean;
+      }> = [];
+
       if (nativeHit && nativeHit.lines.length > 0) {
-        allCandidates.push({ ...nativeHit, score: this.scoreLyricLines(nativeHit.lines).score });
+        const nSc = this.scoreLyricLines(nativeHit.lines);
+        // Strong +95 accuracy bonus for native exact-ID lyrics so cross-source mismatch never overrides it
+        allCandidates.push({
+          ...nativeHit,
+          hasWordSync: nSc.hasWordSync,
+          combined: nSc.score + nativeHit.matchScore + 95,
+        });
       }
+
       for (const r of results) {
-        if (r && r.score > 0) allCandidates.push({ lines: r.lines, label: r.label, score: r.score });
+        if (!r || r.score <= 0) continue;
+        // If native exact-ID lyrics already exist, only allow a cross-source replacement when matchScore is very high (>= 135) AND has word-sync
+        if (nativeHit && nativeHit.lines.length >= 6) {
+          if (!r.hasWordSync || r.matchScore < 135) continue;
+        }
+        allCandidates.push({
+          lines: r.lines,
+          label: r.label,
+          combined: r.combined,
+          matchScore: r.matchScore,
+          hasWordSync: r.hasWordSync,
+          exactId: r.exactId,
+        });
       }
 
       if (allCandidates.length > 0) {
-        allCandidates.sort((a, b) => b.score - a.score);
+        allCandidates.sort((a, b) => b.combined - a.combined);
         applyBest(allCandidates[0].lines, allCandidates[0].label);
       }
       return;
@@ -1175,26 +1707,36 @@ class AuraAudioEngine {
     const prevDeck = this.audio;
     const mode = store.transitionMode;
     const useFlowDsp = mode === 'smart';
+    const needAudioDsp = useFlowDsp || store.loudnessNormalization || store.playerSpectrumEnabled;
     const useCrossfade =
       fadeDurationMs > 0 && mode !== 'off' && !prevDeck.paused && Boolean(prevDeck.src);
 
     if (useCrossfade) {
       this.stopOutgoingFade();
       this.outgoingAudio = prevDeck;
-      this.audio = this.createDeck(useFlowDsp);
+      this.audio = this.createDeck(needAudioDsp);
     } else {
       this.stopOutgoingFade();
-      if (useFlowDsp && this.audio.crossOrigin !== 'anonymous') {
+      if (needAudioDsp && this.audio.crossOrigin !== 'anonymous') {
         this.audio.pause();
         this.audio = this.createDeck(true);
       }
     }
 
     const activeDeck = this.audio;
-    // Route remote HTTP streams through local CORS-enabled audio proxy when FlowMix DSP is active
+    const currentTrack = store.currentTrack;
+    const isRemoteHttp = /^https?:\/\//i.test(url) && !url.startsWith(SIDECAR_BASE);
+    const cacheKey =
+      store.audioCacheEnabled && currentTrack && currentTrack.source !== 'local'
+        ? `${currentTrack.source}:${currentTrack.rawId || currentTrack.id}:${meta.level || meta.badgeLabel}`
+        : '';
+
+    // Route remote HTTP streams through local CORS-enabled audio proxy (with disk audio cache when enabled)
     const playUrl =
-      useFlowDsp && /^https?:\/\//i.test(url) && !url.startsWith('http://127.0.0.1:41920')
-        ? `http://127.0.0.1:41920/api/audio-proxy?url=${encodeURIComponent(url)}`
+      isRemoteHttp && (needAudioDsp || store.audioCacheEnabled)
+        ? `${SIDECAR_BASE}/api/audio-proxy?url=${encodeURIComponent(url)}${
+            cacheKey ? `&cacheKey=${encodeURIComponent(cacheKey)}` : ''
+          }`
         : url;
 
     this.currentPlayUrl = playUrl;
@@ -1247,10 +1789,14 @@ class AuraAudioEngine {
 
     activeDeck.src = playUrl;
     activeDeck.volume = useCrossfade ? 0 : store.muted ? 0 : store.volume;
-    if (useFlowDsp) {
+    this.currentLoudnessGain = 1;
+    if (needAudioDsp) {
       const dsp = this.ensureDeckDsp(activeDeck);
-      if (dsp && this.audioCtx && !useCrossfade) {
-        dsp.hpFilter.frequency.setValueAtTime(18, this.audioCtx.currentTime);
+      if (dsp && this.audioCtx) {
+        if (!useCrossfade) {
+          dsp.hpFilter.frequency.setValueAtTime(18, this.audioCtx.currentTime);
+        }
+        dsp.loudnessGain.gain.setValueAtTime(1, this.audioCtx.currentTime);
       }
     }
 
@@ -1501,6 +2047,50 @@ class AuraAudioEngine {
       }
 
       if (track.source === 'local' && track.localPath) {
+        // Auto-match missing cover/album metadata in background for local tracks
+        if (
+          store.sidecarOnline &&
+          (!track.coverUrl || !track.album || track.album === '本地音乐') &&
+          !this.localAutoMatchedIds.has(track.id)
+        ) {
+          this.localAutoMatchedIds.add(track.id);
+          this.smartMatchLocalTrackMeta(track, false).catch(() => {});
+        }
+        const badge = resolveQualityBadge({
+          format: track.format,
+          bitrateKbps: track.bitrateKbps,
+          sampleRateHz: track.sampleRateHz,
+          bitDepth: track.bitDepth,
+          lossless: track.lossless,
+        });
+        const detail = [
+          track.format,
+          track.bitrateKbps ? `${track.bitrateKbps}kbps` : '',
+          track.sampleRateHz ? `${(track.sampleRateHz / 1000).toFixed(1)}kHz` : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        // Stream via local HTTP Range server instead of asset.localhost to avoid WebView2 CORS/IPC freezes
+        const localUrl = store.sidecarOnline
+          ? toLocalAudioStreamUrl(track.localPath)
+          : toAssetUrl(track.localPath);
+        await this.startStreamAt(
+          localUrl,
+          {
+            sourceName: '本地',
+            badgeLabel: badge.label,
+            badgeTier: badge.tier,
+            detailText: detail,
+            activeEngine: 'local',
+          },
+          seq,
+          resumeSec,
+          fadeMs
+        );
+        return;
+      }
+
+      if (track.source === 'cloud' && track.audioUrl) {
         const badge = resolveQualityBadge({
           format: track.format,
           bitrateKbps: track.bitrateKbps,
@@ -1516,13 +2106,13 @@ class AuraAudioEngine {
           .filter(Boolean)
           .join(' ');
         await this.startStreamAt(
-          toAssetUrl(track.localPath),
+          track.audioUrl,
           {
-            sourceName: '本地',
+            sourceName: track.cloudServerName || '私有云',
             badgeLabel: badge.label,
             badgeTier: badge.tier,
             detailText: detail,
-            activeEngine: 'local',
+            activeEngine: 'cloud',
           },
           seq,
           resumeSec,
@@ -1814,8 +2404,11 @@ class AuraAudioEngine {
           bitDepth: matched.bitDepth,
           lossless: matched.lossless,
         });
+        const localSwitchUrl = store.sidecarOnline
+          ? toLocalAudioStreamUrl(matched.localPath)
+          : toAssetUrl(matched.localPath);
         await this.startStreamAt(
-          toAssetUrl(matched.localPath),
+          localSwitchUrl,
           {
             sourceName: '本地',
             badgeLabel: badge.label,

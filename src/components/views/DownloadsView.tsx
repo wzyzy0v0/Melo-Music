@@ -10,6 +10,7 @@ import {
 } from '@fluentui/react-icons';
 import {
   getCacheInfo,
+  moveFileToTrash,
   openDownloadFolder,
   revealInExplorer,
   scanLocalMusicDirs,
@@ -24,6 +25,7 @@ export const DownloadsView: React.FC = () => {
   const downloadTasks = usePlayerStore((s) => s.downloadTasks);
   const removeDownloadTask = usePlayerStore((s) => s.removeDownloadTask);
   const clearCompletedDownloads = usePlayerStore((s) => s.clearCompletedDownloads);
+  const showToast = usePlayerStore((s) => s.showToast);
 
   const [tab, setTab] = useState<'files' | 'tasks'>(() =>
     downloadTasks.some((t) => t.status === 'downloading') ? 'tasks' : 'files'
@@ -51,6 +53,17 @@ export const DownloadsView: React.FC = () => {
   useEffect(() => {
     loadDownloadedFiles();
   }, []);
+
+  const handleDeleteDownloadedTrack = async (track: Track) => {
+    if (!track.localPath) return;
+    try {
+      await moveFileToTrash(track.localPath);
+      setDownloadedTracks((prev) => prev.filter((t) => t.id !== track.id && t.localPath !== track.localPath));
+      showToast(`已删除文件（移入回收站）：${track.title}`);
+    } catch (err: any) {
+      showToast(err?.message || '删除文件失败');
+    }
+  };
 
   const doneCount = downloadTasks.filter((t) => t.status === 'done').length;
   const activeCount = downloadTasks.filter((t) => t.status === 'downloading').length;
@@ -152,7 +165,10 @@ export const DownloadsView: React.FC = () => {
             </div>
           </div>
         ) : (
-          <TrackTable tracks={downloadedTracks} />
+          <TrackTable
+            tracks={downloadedTracks}
+            onDeleteFile={handleDeleteDownloadedTrack}
+          />
         )
       ) : downloadTasks.length === 0 ? (
         <div className="win-card" style={{ textAlign: 'center', padding: '56px 24px' }}>
@@ -197,17 +213,48 @@ export const DownloadsView: React.FC = () => {
                     {task.track.artist}
                     {task.track.album ? ` - ${task.track.album}` : ''}
                     {task.status === 'downloading'
-                      ? ' · 正在下载…'
+                      ? ` · 下载中 ${Math.round(task.progress ?? 0)}%${
+                          task.totalBytes && task.totalBytes > 0
+                            ? ` (${((task.downloadedBytes || 0) / 1048576).toFixed(1)} / ${(
+                                task.totalBytes / 1048576
+                              ).toFixed(1)} MB)`
+                            : ''
+                        }`
                       : task.status === 'done'
                       ? ' · 已完成'
                       : ` · 失败：${task.error || '请重试'}`}
                   </div>
+                  {task.status === 'downloading' && (
+                    <div
+                      style={{
+                        marginTop: 6,
+                        width: '100%',
+                        maxWidth: 320,
+                        height: 4,
+                        borderRadius: 999,
+                        background: 'var(--win-stroke)',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <div
+                        style={{
+                          height: '100%',
+                          width: `${Math.max(3, Math.min(100, task.progress ?? 0))}%`,
+                          borderRadius: 999,
+                          background: 'var(--win-accent)',
+                          transition: 'width 0.14s linear',
+                        }}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
 
               <div className="win-settings-control">
                 {task.status === 'downloading' && (
-                  <span className="win-status-pill accent">下载中</span>
+                  <span className="win-status-pill accent" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                    {Math.round(task.progress ?? 0)}%
+                  </span>
                 )}
                 {task.status === 'done' && (
                   <>
@@ -226,14 +273,33 @@ export const DownloadsView: React.FC = () => {
                       播放
                     </Button>
                     {task.savedPath && (
-                      <Button
-                        appearance="subtle"
-                        size="small"
-                        icon={<FolderOpen16Regular />}
-                        onClick={() => revealInExplorer(task.savedPath!).catch(() => {})}
-                      >
-                        定位
-                      </Button>
+                      <>
+                        <Button
+                          appearance="subtle"
+                          size="small"
+                          icon={<FolderOpen16Regular />}
+                          onClick={() => revealInExplorer(task.savedPath!).catch(() => {})}
+                        >
+                          定位
+                        </Button>
+                        <Button
+                          appearance="subtle"
+                          size="small"
+                          icon={<Delete16Regular />}
+                          onClick={async () => {
+                            try {
+                              await moveFileToTrash(task.savedPath!);
+                              removeDownloadTask(task.id);
+                              loadDownloadedFiles();
+                              showToast(`已删除文件（移入回收站）：${task.track.title}`);
+                            } catch (err: any) {
+                              showToast(err?.message || '删除文件失败');
+                            }
+                          }}
+                        >
+                          删文件
+                        </Button>
+                      </>
                     )}
                   </>
                 )}

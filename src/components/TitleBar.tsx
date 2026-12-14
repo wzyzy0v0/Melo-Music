@@ -3,12 +3,13 @@ import { Input } from '@fluentui/react-components';
 import {
   Dismiss16Regular,
   Maximize16Regular,
+  PictureInPictureEnter16Regular,
   Search20Regular,
   SquareMultiple16Regular,
   Subtract16Regular,
 } from '@fluentui/react-icons';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { isTauri } from '../services/api';
+import { isTauri, setMiniModeWindow } from '../services/api';
 import { usePlayerStore } from '../store/playerStore';
 import { MeloLogo } from './MeloLogo';
 
@@ -17,6 +18,7 @@ export const TitleBar: React.FC = () => {
   const setSearchQuery = usePlayerStore((s) => s.setSearchQuery);
   const setActiveTab = usePlayerStore((s) => s.setActiveTab);
   const closeToTray = usePlayerStore((s) => s.closeToTray);
+  const setMiniMode = usePlayerStore((s) => s.setMiniMode);
   const [maximized, setMaximized] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -76,7 +78,7 @@ export const TitleBar: React.FC = () => {
           size="small"
           appearance="filled-darker"
           contentBefore={<Search20Regular />}
-          placeholder="搜索本地、网易云、Apple Music 或 LX 音源…"
+          placeholder="搜索本地、网易云、QQ 或 LX 音源… (Ctrl+K 快捷面板)"
           value={searchQuery}
           onChange={(_, data) => setSearchQuery(data.value)}
           onKeyDown={handleSearchKeyDown}
@@ -84,6 +86,17 @@ export const TitleBar: React.FC = () => {
       </div>
 
       <div className="win-titlebar-controls">
+        <button
+          className="win-caption-btn"
+          title="迷你悬浮小窗模式"
+          onClick={() => {
+            setMiniMode(true);
+            setMiniModeWindow(true).catch(() => {});
+          }}
+          aria-label="迷你悬浮小窗"
+        >
+          <PictureInPictureEnter16Regular />
+        </button>
         <button
           className="win-caption-btn"
           title="最小化"

@@ -7,6 +7,7 @@ import {
 import { listen } from '@tauri-apps/api/event';
 import {
   checkSidecarHealth,
+  cloudLibraryApi,
   getSidecarStatus,
   getSmtcStatus,
   getSystemTheme,
@@ -30,6 +31,16 @@ import { TrackContextMenu } from './components/TrackContextMenu';
 import { TermsModal } from './components/TermsModal';
 import { HomeView } from './components/views/HomeView';
 
+const TagEditorModal = lazy(() =>
+  import('./components/TagEditorModal').then((m) => ({ default: m.TagEditorModal }))
+);
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
+const MiniPlayerView = lazy(() =>
+  import('./components/MiniPlayerView').then((m) => ({ default: m.MiniPlayerView }))
+);
+
 const QueueDrawer = lazy(() =>
   import('./components/QueueDrawer').then((m) => ({ default: m.QueueDrawer }))
 );
@@ -50,6 +61,9 @@ const DownloadsView = lazy(() =>
 );
 const CrossPlaylistsView = lazy(() =>
   import('./components/views/CrossPlaylistsView').then((m) => ({ default: m.CrossPlaylistsView }))
+);
+const CloudLibraryView = lazy(() =>
+  import('./components/views/CloudLibraryView').then((m) => ({ default: m.CloudLibraryView }))
 );
 const NeteaseView = lazy(() =>
   import('./components/views/NeteaseView').then((m) => ({ default: m.NeteaseView }))
@@ -85,6 +99,9 @@ export const App: React.FC = () => {
   const fullPlayerOpen = usePlayerStore((s) => s.fullPlayerOpen);
   const queueDrawerOpen = usePlayerStore((s) => s.queueDrawerOpen);
   const playlistPickerTrack = usePlayerStore((s) => s.playlistPickerTrack);
+  const tagEditorTrack = usePlayerStore((s) => s.tagEditorTrack);
+  const commandPaletteOpen = usePlayerStore((s) => s.commandPaletteOpen);
+  const miniMode = usePlayerStore((s) => s.miniMode);
   const lyricCardOpen = usePlayerStore((s) => s.lyricCardOpen);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
@@ -208,6 +225,10 @@ export const App: React.FC = () => {
               }
             })
             .catch(() => {});
+          cloudLibraryApi
+            .listServers()
+            .then((res) => usePlayerStore.getState().setCloudServers(res.servers || []))
+            .catch(() => {});
           return;
         }
         await new Promise((r) => setTimeout(r, delays[i]));
@@ -223,8 +244,14 @@ export const App: React.FC = () => {
     };
     connectSidecar();
 
-    // Global spacebar play/pause shortcut
+    // Global shortcuts: Ctrl+K command palette, Ctrl+F search focus, Space play/pause
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        const st = usePlayerStore.getState();
+        st.setCommandPaletteOpen(!st.commandPaletteOpen);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         window.dispatchEvent(new CustomEvent('melo-focus-search'));
@@ -267,6 +294,8 @@ export const App: React.FC = () => {
         return <DownloadsView />;
       case 'playlists':
         return <CrossPlaylistsView />;
+      case 'cloud':
+        return <CloudLibraryView />;
       case 'netease':
         return <NeteaseView />;
       case 'qq':
@@ -299,24 +328,34 @@ export const App: React.FC = () => {
         className={`aura-shell ${!isTauri() || backdrop === 'none' ? 'no-native-mica' : ''}`}
         data-theme={darkMode ? 'dark' : 'light'}
       >
-        <TitleBar />
+        {miniMode ? (
+          <Suspense fallback={null}>
+            <MiniPlayerView />
+          </Suspense>
+        ) : (
+          <>
+            <TitleBar />
 
-        <div className="win-body">
-          <Sidebar />
-          <main className="win-content-layer">
-            <Suspense fallback={null}>{renderView()}</Suspense>
-          </main>
-        </div>
+            <div className="win-body">
+              <Sidebar />
+              <main className="win-content-layer">
+                <Suspense fallback={null}>{renderView()}</Suspense>
+              </main>
+            </div>
 
-        <PlayerBar />
-        <Suspense fallback={null}>
-          {!windowHidden && queueDrawerOpen && <QueueDrawer />}
-          {!windowHidden && fullPlayerOpen && <ImmersivePlayer />}
-          {!windowHidden && playlistPickerTrack && <PlaylistPickerModal />}
-          {!windowHidden && lyricCardOpen && <LyricCardModal />}
-        </Suspense>
-        <TrackContextMenu />
-        <TermsModal />
+            <PlayerBar />
+            <Suspense fallback={null}>
+              {!windowHidden && queueDrawerOpen && <QueueDrawer />}
+              {!windowHidden && fullPlayerOpen && <ImmersivePlayer />}
+              {!windowHidden && playlistPickerTrack && <PlaylistPickerModal />}
+              {!windowHidden && tagEditorTrack && <TagEditorModal />}
+              {!windowHidden && commandPaletteOpen && <CommandPalette />}
+              {!windowHidden && lyricCardOpen && <LyricCardModal />}
+            </Suspense>
+            <TrackContextMenu />
+            <TermsModal />
+          </>
+        )}
 
         {toastMessage && <div className="win-toast">{toastMessage}</div>}
       </div>

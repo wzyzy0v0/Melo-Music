@@ -18,6 +18,7 @@ async function fetchLrclibExact(title, artist, album, durationSec) {
     title: data.trackName || title,
     artist: data.artistName || artist,
     album: data.albumName || album || '',
+    duration: Number(data.duration || 0),
     synced: Boolean(data.syncedLyrics),
     lrc,
   };
@@ -27,7 +28,7 @@ async function searchLrclib(query) {
   const res = await fetch(
     `https://lrclib.net/api/search?q=${encodeURIComponent(query)}`,
     {
-      headers: { 'User-Agent': 'Melo/0.3.0 (https://github.com/wzyzy0v0/Melo-Music)' },
+      headers: { 'User-Agent': 'Melo/1.1.0 (https://github.com/wzyzy0v0/Melo-Music)' },
     }
   );
   if (!res.ok) return [];
@@ -41,21 +42,67 @@ async function searchLrclib(query) {
       title: x.trackName || '',
       artist: x.artistName || '',
       album: x.albumName || '',
+      duration: Number(x.duration || 0),
       synced: Boolean(x.syncedLyrics),
       lrc: x.syncedLyrics || x.plainLyrics || '',
     }));
 }
 
-async function fetchKugouLyric(title, artist) {
+function normStr(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/[\s\-_()（）【】[\].,·'"!?！？/\\]+/g, '');
+}
+
+function pickBestKugouCandidate(candidates, title, artist, durationMs) {
+  if (!Array.isArray(candidates) || candidates.length === 0) return null;
+  const nTitle = normStr(title);
+  const nArtist = normStr(artist);
+  let best = null;
+  let bestScore = -1e9;
+  for (const c of candidates) {
+    if (!c?.id || !c?.accesskey) continue;
+    let score = Number(c.score || 0) * 0.4;
+    const cTitle = normStr(c.song);
+    const cSinger = normStr(c.singer);
+    if (nTitle && cTitle === nTitle) score += 60;
+    else if (nTitle && (cTitle.includes(nTitle) || nTitle.includes(cTitle))) score += 28;
+    else if (nTitle) score -= 45;
+
+    if (nArtist && cSinger) {
+      if (cSinger === nArtist || cSinger.includes(nArtist) || nArtist.includes(cSinger)) {
+        score += 45;
+      } else {
+        score -= 30;
+      }
+    }
+    const cDur = Number(c.duration || 0);
+    if (durationMs > 10000 && cDur > 10000) {
+      const diffMs = Math.abs(cDur - durationMs);
+      if (diffMs <= 2500) score += 50;
+      else if (diffMs <= 6000) score += 20;
+      else if (diffMs <= 12000) score -= 25;
+      else score -= 90;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = c;
+    }
+  }
+  return bestScore > -10 ? best : null;
+}
+
+async function fetchKugouLyric(title, artist, durationMs = 0) {
   const kw = `${title} ${artist}`.trim();
+  const durParam = durationMs > 10000 ? String(Math.round(durationMs)) : '';
   const searchUrl = `http://lyrics.kugou.com/search?ver=1&man=yes&client=pc&keyword=${encodeURIComponent(
     kw
-  )}&duration=&hash=`;
+  )}&duration=${durParam}&hash=`;
   const sr = await fetch(searchUrl, {
     headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
   });
   const sj = await sr.json();
-  const cand = sj?.candidates?.[0];
+  const cand = pickBestKugouCandidate(sj?.candidates || [], title, artist, durationMs);
   if (!cand || !cand.id || !cand.accesskey) return null;
 
   const dlUrl = `http://lyrics.kugou.com/download?ver=1&client=pc&id=${encodeURIComponent(
@@ -71,6 +118,7 @@ async function fetchKugouLyric(title, artist) {
     id: String(cand.id),
     title: cand.song || title,
     artist: cand.singer || artist,
+    durationMs: Number(cand.duration || 0),
     lrc,
   };
 }
@@ -112,8 +160,9 @@ export function registerExtraLyricsRoutes(app) {
     try {
       const title = String(req.query.title || '').trim();
       const artist = String(req.query.artist || '').trim();
+      const durationMs = Number(req.query.durationMs || 0);
       if (!title) return res.json({ lrc: '' });
-      const item = await fetchKugouLyric(title, artist);
+      const item = await fetchKugouLyric(title, artist, durationMs);
       res.json({ lrc: item?.lrc || '', item });
     } catch (err) {
       res.json({ lrc: '', error: err.message });

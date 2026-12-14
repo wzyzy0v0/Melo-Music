@@ -1,10 +1,11 @@
-export type MusicSource = 'local' | 'netease' | 'qq' | 'apple' | 'lx';
+export type MusicSource = 'local' | 'netease' | 'qq' | 'apple' | 'lx' | 'cloud';
 
 export type NavTab =
   | 'home'
   | 'local'
   | 'downloads'
   | 'playlists'
+  | 'cloud'
   | 'netease'
   | 'qq'
   | 'apple'
@@ -21,6 +22,9 @@ export interface DownloadTask {
   id: string;
   track: Track;
   status: 'downloading' | 'done' | 'error';
+  progress?: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
   format?: string;
   savedPath?: string;
   error?: string;
@@ -70,6 +74,44 @@ export interface VisibleSources {
   qq: boolean;
   apple: boolean;
   lx: boolean;
+  cloud?: boolean;
+}
+
+export interface CloudServerInfo {
+  id: string;
+  name: string;
+  type: 'subsonic' | 'webdav';
+  url: string;
+  username: string;
+  hasPassword: boolean;
+  rootPath: string;
+  createdAt: number;
+}
+
+export interface SmartPlaylistRule {
+  id: string;
+  name: string;
+  preset?: 'lossless' | 'forgotten' | 'topPlayed' | 'recentAdded' | 'custom';
+  losslessOnly?: boolean;
+  artistContains?: string;
+  titleContains?: string;
+  minPlayCount?: number;
+  notPlayedDays?: number;
+  minDurationSec?: number;
+  sourceFilter?: 'all' | 'local' | 'liked';
+  limit?: number;
+}
+
+export interface GlobalHotkeysConfig {
+  enabled: boolean;
+  togglePlay: string;
+  previous: string;
+  next: string;
+  toggleLike: string;
+  toggleLyrics: string;
+  volumeUp: string;
+  volumeDown: string;
+  toggleMini: string;
 }
 
 export type DetailTarget =
@@ -96,7 +138,7 @@ export interface PlaybackMetaBadge {
   badgeTier: 'master' | 'hires' | 'sq' | 'hq' | 'std';
   detailText: string;
   level?: string;
-  activeEngine: 'local' | 'netease' | 'qq' | 'lx' | 'apple';
+  activeEngine: 'local' | 'netease' | 'qq' | 'lx' | 'apple' | 'cloud';
   lxSourceId?: string;
   lxPlatform?: string;
 }
@@ -146,6 +188,9 @@ export interface Track {
   /** Apple Music preview or catalog ID */
   libraryId?: string;
   fee?: number;
+  /** Cloud / NAS server metadata when source === 'cloud' */
+  cloudServerId?: string;
+  cloudServerName?: string;
 }
 
 export interface NeteaseProfile {

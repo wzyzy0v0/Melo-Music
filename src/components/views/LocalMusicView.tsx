@@ -1,21 +1,57 @@
 import React, { useMemo, useState } from 'react';
-import { Button, Input, Tab, TabList } from '@fluentui/react-components';
+import { Button, Dropdown, Input, Option, Tab, TabList } from '@fluentui/react-components';
 import {
   ArrowSync20Regular,
   Delete16Regular,
+  Filter16Regular,
+  Folder20Regular,
   FolderAdd20Regular,
+  FolderProhibited16Regular,
   Pin16Filled,
   Pin16Regular,
   Play20Filled,
   Search20Regular,
+  Sparkle20Regular,
 } from '@fluentui/react-icons';
 import { open } from '@tauri-apps/plugin-dialog';
-import { isTauri, scanLocalMusicDirs } from '../../services/api';
+import { isTauri, moveFileToTrash, scanLocalMusicDirs } from '../../services/api';
 import { audioEngine } from '../../services/audioEngine';
 import { usePlayerStore } from '../../store/playerStore';
+import type { Track } from '../../types/music';
 import { TrackTable } from '../TrackTable';
 
-type LocalTab = 'all' | 'liked' | 'playlists';
+type LocalTab = 'all' | 'folders' | 'dedupe' | 'liked' | 'playlists';
+
+function getParentFolder(filePath?: string): string {
+  if (!filePath) return '未知目录';
+  const norm = filePath.replace(/\//g, '\\');
+  const idx = norm.lastIndexOf('\\');
+  return idx > 0 ? norm.slice(0, idx) : norm;
+}
+
+function getFolderName(dirPath: string): string {
+  const clean = dirPath.replace(/[\\/]+$/, '');
+  const idx = Math.max(clean.lastIndexOf('\\'), clean.lastIndexOf('/'));
+  return idx >= 0 ? clean.slice(idx + 1) : clean;
+}
+
+function normKey(s: string): string {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/[\s\-_()（）【】[\].,·'"!?！？/\\&、]+/g, '');
+}
+
+function scoreTrackQuality(t: Track): number {
+  let score = 0;
+  if (t.lossless) score += 10000;
+  const fmt = (t.format || '').toUpperCase();
+  if (fmt === 'FLAC' || fmt === 'WAV' || fmt === 'ALAC' || fmt === 'AIFF') score += 3000;
+  if (t.bitDepth && t.bitDepth >= 24) score += 2000;
+  if (t.sampleRateHz) score += Math.min(2000, Math.round(t.sampleRateHz / 50));
+  if (t.bitrateKbps) score += Math.min(2000, t.bitrateKbps);
+  if (t.coverUrl) score += 100;
+  return score;
+}
 
 export const LocalMusicView: React.FC = () => {
   const localDirs = usePlayerStore((s) => s.localDirs);
@@ -27,12 +63,86 @@ export const LocalMusicView: React.FC = () => {
   const localPlaylists = usePlayerStore((s) => s.localPlaylists);
   const pinnedPlaylists = usePlayerStore((s) => s.pinnedPlaylists);
   const togglePinPlaylist = usePlayerStore((s) => s.togglePinPlaylist);
+  const localHiddenPaths = usePlayerStore((s) => s.localHiddenPaths);
+  const localBlacklistDirs = usePlayerStore((s) => s.localBlacklistDirs);
+  const setLocalBlacklistDirs = usePlayerStore((s) => s.setLocalBlacklistDirs);
+  const localMinDurationSec = usePlayerStore((s) => s.localMinDurationSec);
+  const setLocalMinDurationSec = usePlayerStore((s) => s.setLocalMinDurationSec);
+  const removeTrackFromLocalList = usePlayerStore((s) => s.removeTrackFromLocalList);
+  const restoreHiddenLocalTracks = usePlayerStore((s) => s.restoreHiddenLocalTracks);
+  const toggleLikedLocalId = usePlayerStore((s) => s.toggleLikedLocalId);
+  const removeTrackFromLocalPlaylist = usePlayerStore((s) => s.removeTrackFromLocalPlaylist);
   const showToast = usePlayerStore((s) => s.showToast);
 
   const [subTab, setSubTab] = useState<LocalTab>('all');
   const [selectedLocalPlId, setSelectedLocalPlId] = useState<string | null>(null);
+  const [selectedFolder, setSelectedFolder] = useState<string>('');
+  const [showFilterBox, setShowFilterBox] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [matchingAll, setMatchingAll] = useState(false);
+  const [cleaningDupes, setCleaningDupes] = useState(false);
   const [filter, setFilter] = useState('');
+
+  // Apply blacklist directories + minimum duration filter
+  const visibleLocalTracks = useMemo(() => {
+    const blackNorm = localBlacklistDirs.map((d) => d.replace(/\//g, '\\').toLowerCase().replace(/\\+$/, ''));
+    const minMs = localMinDurationSec * 1000;
+    return localTracks.filter((t) => {
+      if (minMs > 0 && t.durationMs > 0 && t.durationMs < minMs) return false;
+      if (blackNorm.length > 0 && t.localPath) {
+        const p = t.localPath.replace(/\//g, '\\').toLowerCase();
+        if (blackNorm.some((b) => p === b || p.startsWith(`${b}\\`))) return false;
+      }
+      return true;
+    });
+  }, [localTracks, localBlacklistDirs, localMinDurationSec]);
+
+  const excludedCount = localTracks.length - visibleLocalTracks.length;
+
+  const folderGroups = useMemo(() => {
+    const map = new Map<string, Track[]>();
+    for (const t of visibleLocalTracks) {
+      const dir = getParentFolder(t.localPath);
+      const list = map.get(dir) || [];
+      list.push(t);
+      map.set(dir, list);
+    }
+    return Array.from(map.entries())
+      .map(([dir, tracks]) => ({
+        dir,
+        name: getFolderName(dir),
+        tracks,
+      }))
+      .sort((a, b) => a.dir.localeCompare(b.dir, 'zh-CN'));
+  }, [visibleLocalTracks]);
+
+  const activeFolderGroup =
+    folderGroups.find((g) => g.dir === selectedFolder) || folderGroups[0] || null;
+
+  // Duplicate track detection grouped by normalized title + artist
+  const duplicateGroups = useMemo(() => {
+    const map = new Map<string, Track[]>();
+    for (const t of visibleLocalTracks) {
+      const key = `${normKey(t.title)}__${normKey(t.artist === '未知艺术家' ? '' : t.artist)}`;
+      if (!normKey(t.title)) continue;
+      const list = map.get(key) || [];
+      list.push(t);
+      map.set(key, list);
+    }
+    return Array.from(map.entries())
+      .filter(([, list]) => list.length > 1)
+      .map(([key, list]) => {
+        const sorted = [...list].sort((a, b) => scoreTrackQuality(b) - scoreTrackQuality(a));
+        return {
+          key,
+          title: sorted[0].title,
+          artist: sorted[0].artist,
+          bestId: sorted[0].id,
+          tracks: sorted,
+        };
+      })
+      .sort((a, b) => b.tracks.length - a.tracks.length);
+  }, [visibleLocalTracks]);
 
   const handleScan = async (dirs = localDirs) => {
     if (dirs.length === 0) {
@@ -68,22 +178,100 @@ export const LocalMusicView: React.FC = () => {
     }
   };
 
+  const handleAddBlacklistDir = async (directPath?: string) => {
+    let target = directPath;
+    if (!target) {
+      if (!isTauri()) return;
+      const picked = await open({
+        directory: true,
+        multiple: false,
+        title: '选择要排除的黑名单文件夹（如语音/铃声目录）',
+      });
+      if (typeof picked === 'string' && picked) target = picked;
+    }
+    if (!target) return;
+    const next = Array.from(new Set([...localBlacklistDirs, target]));
+    setLocalBlacklistDirs(next);
+    showToast(`已将目录加入黑名单：${getFolderName(target)}`);
+  };
+
   const handleRemoveDir = async (dir: string) => {
     const next = localDirs.filter((d) => d !== dir);
     setLocalDirs(next);
     await handleScan(next);
   };
 
+  const handleBatchSmartMatch = async () => {
+    const missing = visibleLocalTracks.filter(
+      (t) => !t.coverUrl || !t.album || t.album === '本地音乐'
+    );
+    if (missing.length === 0) {
+      showToast('所有本地歌曲都已有封面与专辑信息');
+      return;
+    }
+    setMatchingAll(true);
+    let okCount = 0;
+    try {
+      const batch = missing.slice(0, 30);
+      for (const t of batch) {
+        const r = await audioEngine.smartMatchLocalTrackMeta(t, false).catch(() => ({
+          matched: false,
+          track: t,
+          message: '',
+        }));
+        if (r.matched) okCount++;
+      }
+      showToast(`智能匹配完成：已补全 ${okCount} / ${batch.length} 首封面与专辑`);
+    } finally {
+      setMatchingAll(false);
+    }
+  };
+
+  const handleTrashDuplicate = async (t: Track) => {
+    if (!t.localPath) {
+      removeTrackFromLocalList(t);
+      return;
+    }
+    try {
+      await moveFileToTrash(t.localPath);
+      removeTrackFromLocalList(t);
+      showToast(`已将重复文件移入回收站：${t.title}`);
+    } catch (err: any) {
+      showToast(err?.message || '移入回收站失败');
+    }
+  };
+
+  const handleCleanAllRedundant = async () => {
+    const redundant = duplicateGroups.flatMap((g) => g.tracks.slice(1));
+    if (redundant.length === 0) return;
+    setCleaningDupes(true);
+    let ok = 0;
+    try {
+      for (const t of redundant) {
+        if (t.localPath) {
+          try {
+            await moveFileToTrash(t.localPath);
+            removeTrackFromLocalList(t);
+            ok++;
+          } catch {}
+        }
+      }
+      showToast(`去重完成：已将 ${ok} 个低音质重复文件安全移入回收站`);
+    } finally {
+      setCleaningDupes(false);
+    }
+  };
+
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    if (!q) return localTracks;
-    return localTracks.filter(
+    if (!q) return visibleLocalTracks;
+    return visibleLocalTracks.filter(
       (t) =>
         t.title.toLowerCase().includes(q) ||
         t.artist.toLowerCase().includes(q) ||
         t.album.toLowerCase().includes(q)
     );
-  }, [localTracks, filter]);
+  }, [visibleLocalTracks, filter]);
 
   const likedTracks = useMemo(() => {
     const pool = new Map<string, (typeof localTracks)[number]>();
@@ -101,7 +289,7 @@ export const LocalMusicView: React.FC = () => {
     <div>
       <div className="win-page-header">
         <h1 className="win-page-title">本地音乐</h1>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <Button appearance="primary" icon={<FolderAdd20Regular />} onClick={handleAddFolder}>
             添加文件夹
           </Button>
@@ -113,21 +301,121 @@ export const LocalMusicView: React.FC = () => {
           >
             {scanning ? '扫描中…' : '重新扫描'}
           </Button>
+          <Button
+            appearance={showFilterBox || excludedCount > 0 ? 'primary' : 'secondary'}
+            icon={<Filter16Regular />}
+            onClick={() => setShowFilterBox((v) => !v)}
+          >
+            过滤规则{excludedCount > 0 ? ` (已滤 ${excludedCount})` : ''}
+          </Button>
           {filtered.length > 0 && subTab === 'all' && (
+            <>
+              <Button
+                appearance="secondary"
+                icon={<Sparkle20Regular />}
+                disabled={matchingAll}
+                onClick={handleBatchSmartMatch}
+              >
+                {matchingAll ? '匹配中…' : '智能补全封面'}
+              </Button>
+              <Button
+                appearance="subtle"
+                icon={<Play20Filled />}
+                onClick={() => audioEngine.playTrack(filtered[0], filtered)}
+              >
+                播放全部
+              </Button>
+            </>
+          )}
+          {localHiddenPaths.length > 0 && subTab === 'all' && (
             <Button
               appearance="subtle"
-              icon={<Play20Filled />}
-              onClick={() => audioEngine.playTrack(filtered[0], filtered)}
+              onClick={async () => {
+                restoreHiddenLocalTracks();
+                await handleScan();
+                showToast('已恢复隐藏的本地歌曲');
+              }}
             >
-              播放全部
+              恢复移除 ({localHiddenPaths.length})
             </Button>
           )}
         </div>
       </div>
 
+      {showFilterBox && (
+        <div className="win-card" style={{ marginBottom: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginBottom: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 13, fontWeight: 500 }}>最短时长过滤：</span>
+              <Dropdown
+                size="small"
+                value={localMinDurationSec === 0 ? '不过滤' : `跳过小于 ${localMinDurationSec} 秒`}
+                selectedOptions={[String(localMinDurationSec)]}
+                onOptionSelect={(_, d) => setLocalMinDurationSec(Number(d.optionValue || 0))}
+                style={{ minWidth: 150 }}
+              >
+                <Option value="0">不过滤</Option>
+                <Option value="15">跳过小于 15 秒</Option>
+                <Option value="30">跳过小于 30 秒</Option>
+                <Option value="60">跳过小于 60 秒</Option>
+              </Dropdown>
+            </div>
+
+            <Button
+              appearance="secondary"
+              size="small"
+              icon={<FolderProhibited16Regular />}
+              onClick={() => handleAddBlacklistDir()}
+            >
+              添加黑名单目录
+            </Button>
+          </div>
+
+          {localBlacklistDirs.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {localBlacklistDirs.map((dir) => (
+                <div
+                  key={dir}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '3px 9px',
+                    borderRadius: 6,
+                    background: 'rgba(232, 93, 104, 0.14)',
+                    color: 'var(--win-text-primary)',
+                    fontSize: 12,
+                  }}
+                >
+                  <span>排除：{dir}</span>
+                  <button
+                    onClick={() => setLocalBlacklistDirs(localBlacklistDirs.filter((d) => d !== dir))}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'inherit',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      padding: 0,
+                    }}
+                    title="移除黑名单"
+                  >
+                    <Delete16Regular />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       <div style={{ marginBottom: 14 }}>
         <TabList selectedValue={subTab} onTabSelect={(_, d) => setSubTab(d.value as LocalTab)}>
-          <Tab value="all">全部本地 ({localTracks.length})</Tab>
+          <Tab value="all">全部本地 ({visibleLocalTracks.length})</Tab>
+          <Tab value="folders">按文件夹 ({folderGroups.length})</Tab>
+          <Tab value="dedupe">
+            曲库去重{duplicateGroups.length > 0 ? ` (${duplicateGroups.length} 组)` : ''}
+          </Tab>
           <Tab value="liked">我的收藏 ({likedTracks.length})</Tab>
           <Tab value="playlists">跨源歌单 ({localPlaylists.length})</Tab>
         </TabList>
@@ -185,12 +473,237 @@ export const LocalMusicView: React.FC = () => {
           <TrackTable
             tracks={filtered}
             emptyText={localDirs.length === 0 ? '点击「添加文件夹」扫描本地音乐' : '无匹配歌曲'}
+            removeLabel="从本地列表移除"
+            onRemoveTrack={(t) => {
+              removeTrackFromLocalList(t);
+              showToast(`已从列表移除：${t.title}`);
+            }}
           />
         </>
       )}
 
+      {subTab === 'folders' && (
+        folderGroups.length === 0 ? (
+          <div className="win-card" style={{ color: 'var(--win-text-secondary)', fontSize: 13 }}>
+            暂无本地文件夹，请先点击「添加文件夹」扫描
+          </div>
+        ) : (
+          <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: 16, alignItems: 'start' }}>
+            <div className="win-card" style={{ padding: 8, maxHeight: '66vh', overflowY: 'auto' }}>
+              {folderGroups.map((g) => {
+                const active = activeFolderGroup?.dir === g.dir;
+                return (
+                  <div
+                    key={g.dir}
+                    onClick={() => setSelectedFolder(g.dir)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      cursor: 'pointer',
+                      background: active ? 'var(--win-nav-active)' : 'transparent',
+                      marginBottom: 2,
+                    }}
+                    title={g.dir}
+                  >
+                    <Folder20Regular style={{ flexShrink: 0, color: active ? 'var(--win-accent)' : undefined }} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="win-ellipsis" style={{ fontSize: 13, fontWeight: active ? 600 : 400 }}>
+                        {g.name}
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--win-text-secondary)' }}>
+                        {g.tracks.length} 首
+                      </div>
+                    </div>
+                    <button
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        color: 'var(--win-text-secondary)',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        padding: 3,
+                      }}
+                      title="将该目录加入黑名单过滤"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleAddBlacklistDir(g.dir);
+                      }}
+                    >
+                      <FolderProhibited16Regular />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div>
+              {activeFolderGroup && (
+                <>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      marginBottom: 10,
+                      gap: 10,
+                    }}
+                  >
+                    <div className="win-ellipsis" style={{ fontSize: 12.5, color: 'var(--win-text-secondary)' }}>
+                      {activeFolderGroup.dir}
+                    </div>
+                    <Button
+                      appearance="subtle"
+                      size="small"
+                      icon={<Play20Filled />}
+                      onClick={() =>
+                        audioEngine.playTrack(activeFolderGroup.tracks[0], activeFolderGroup.tracks)
+                      }
+                    >
+                      播放该目录
+                    </Button>
+                  </div>
+                  <TrackTable
+                    tracks={activeFolderGroup.tracks}
+                    removeLabel="从本地列表移除"
+                    onRemoveTrack={(t) => {
+                      removeTrackFromLocalList(t);
+                      showToast(`已从列表移除：${t.title}`);
+                    }}
+                  />
+                </>
+              )}
+            </div>
+          </div>
+        )
+      )}
+
+      {subTab === 'dedupe' && (
+        duplicateGroups.length === 0 ? (
+          <div className="win-card" style={{ textAlign: 'center', padding: '44px 20px' }}>
+            <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 6 }}>本地曲库很干净，没有检测到重复歌曲</div>
+            <div style={{ fontSize: 12.5, color: 'var(--win-text-secondary)' }}>
+              系统会自动按歌名和歌手比对，找出同一首歌的不同码率或重复副本
+            </div>
+          </div>
+        ) : (
+          <div>
+            <div
+              className="win-card"
+              style={{
+                marginBottom: 14,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ fontSize: 13 }}>
+                共发现 <strong>{duplicateGroups.length}</strong> 组重复曲目，系统已自动按「无损 &gt; 高采样 &gt; 高码率」标出推荐保留版本
+              </div>
+              <Button
+                appearance="primary"
+                size="small"
+                icon={<Delete16Regular />}
+                disabled={cleaningDupes}
+                onClick={handleCleanAllRedundant}
+              >
+                {cleaningDupes ? '清理中…' : '一键将多余低音质移入回收站'}
+              </Button>
+            </div>
+
+            <div className="win-settings-stack">
+              {duplicateGroups.map((g) => (
+                <div key={g.key} className="win-card" style={{ padding: '12px 14px' }}>
+                  <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 8 }}>
+                    {g.title} — <span style={{ fontWeight: 400, opacity: 0.78 }}>{g.artist}</span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {g.tracks.map((t, i) => {
+                      const isBest = t.id === g.bestId;
+                      return (
+                        <div
+                          key={`${t.id}_${i}`}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
+                            padding: '6px 10px',
+                            borderRadius: 8,
+                            background: isBest ? 'rgba(96, 205, 255, 0.1)' : 'var(--win-nav-hover)',
+                          }}
+                        >
+                          <span
+                            className={`win-status-pill ${isBest ? 'accent' : ''}`}
+                            style={{ flexShrink: 0 }}
+                          >
+                            {isBest ? '推荐保留' : '重复项'}
+                          </span>
+                          <span style={{ fontSize: 12, fontWeight: 600, flexShrink: 0 }}>
+                            {t.format || 'AUDIO'}
+                            {t.bitrateKbps ? ` · ${t.bitrateKbps}kbps` : ''}
+                            {t.sampleRateHz ? ` · ${(t.sampleRateHz / 1000).toFixed(1)}kHz` : ''}
+                          </span>
+                          <span
+                            className="win-ellipsis"
+                            style={{ flex: 1, fontSize: 11.5, color: 'var(--win-text-secondary)' }}
+                            title={t.localPath}
+                          >
+                            {t.localPath}
+                          </span>
+                          <Button
+                            appearance="subtle"
+                            size="small"
+                            onClick={() => audioEngine.playTrack(t, g.tracks)}
+                          >
+                            试听
+                          </Button>
+                          {!isBest && (
+                            <>
+                              <Button
+                                appearance="subtle"
+                                size="small"
+                                onClick={() => {
+                                  removeTrackFromLocalList(t);
+                                  showToast('已从列表移除');
+                                }}
+                              >
+                                仅移出列表
+                              </Button>
+                              <Button
+                                appearance="secondary"
+                                size="small"
+                                icon={<Delete16Regular />}
+                                onClick={() => handleTrashDuplicate(t)}
+                              >
+                                移入回收站
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )
+      )}
+
       {subTab === 'liked' && (
-        <TrackTable tracks={likedTracks} emptyText="点击歌曲行的红心即可收藏到这里" />
+        <TrackTable
+          tracks={likedTracks}
+          emptyText="点击歌曲行的红心即可收藏到这里"
+          removeLabel="从收藏列表移除"
+          onRemoveTrack={(t) => {
+            toggleLikedLocalId(t.id);
+            showToast(`已移出我的收藏：${t.title}`);
+          }}
+        />
       )}
 
       {subTab === 'playlists' && (
@@ -236,7 +749,15 @@ export const LocalMusicView: React.FC = () => {
               })()}
             </div>
             {selectedLocalPl && (
-              <TrackTable tracks={selectedLocalPl.tracks} emptyText="歌单为空" />
+              <TrackTable
+                tracks={selectedLocalPl.tracks}
+                emptyText="歌单为空"
+                removeLabel="从歌单移除"
+                onRemoveTrack={(t) => {
+                  removeTrackFromLocalPlaylist(selectedLocalPl.id, t.id);
+                  showToast(`已从「${selectedLocalPl.name}」移除：${t.title}`);
+                }}
+              />
             )}
           </div>
         )

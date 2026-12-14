@@ -9,10 +9,12 @@ import {
 import type {
   AppleMusicStatus,
   BackdropMode,
+  CloudServerInfo,
   CrossPlaylist,
   DetailTarget,
   DownloadTask,
   ExternalMediaState,
+  GlobalHotkeysConfig,
   LastFmConfig,
   ListeningStats,
   LxSourceInfo,
@@ -25,6 +27,7 @@ import type {
   PlaybackMetaBadge,
   PlaylistSummary,
   QqProfile,
+  SmartPlaylistRule,
   SmtcStatus,
   Track,
   VisibleSources,
@@ -88,6 +91,21 @@ interface PersistedPrefs {
   discordClientId: string;
   lastFm: LastFmConfig;
   listeningStats: ListeningStats;
+  cacheMaxBytes: number;
+  audioCacheEnabled: boolean;
+  loudnessNormalization: boolean;
+  audioOutputDeviceId: string;
+  trackLyricOffsets: Record<string, number>;
+  localHiddenPaths: string[];
+  localBlacklistDirs: string[];
+  localMinDurationSec: number;
+  smartPlaylists: SmartPlaylistRule[];
+  globalHotkeys: GlobalHotkeysConfig;
+  playerSpectrumEnabled: boolean;
+  localTrackMetaOverrides: Record<
+    string,
+    { title?: string; artist?: string; album?: string; coverUrl?: string }
+  >;
 }
 
 const DEFAULT_VISIBLE_SOURCES: VisibleSources = {
@@ -95,7 +113,26 @@ const DEFAULT_VISIBLE_SOURCES: VisibleSources = {
   qq: true,
   apple: true,
   lx: true,
+  cloud: true,
 };
+
+export const DEFAULT_GLOBAL_HOTKEYS: GlobalHotkeysConfig = {
+  enabled: false,
+  togglePlay: 'Ctrl+Alt+P',
+  previous: 'Ctrl+Alt+Left',
+  next: 'Ctrl+Alt+Right',
+  toggleLike: 'Ctrl+Alt+L',
+  toggleLyrics: 'Ctrl+Alt+D',
+  volumeUp: 'Ctrl+Alt+Up',
+  volumeDown: 'Ctrl+Alt+Down',
+  toggleMini: 'Ctrl+Alt+M',
+};
+
+export const DEFAULT_SMART_PLAYLISTS: SmartPlaylistRule[] = [
+  { id: 'sp_lossless', name: '全部无损 FLAC / Hi-Res', preset: 'lossless', losslessOnly: true, sourceFilter: 'local' },
+  { id: 'sp_top', name: '最近常听 Top 30', preset: 'topPlayed', minPlayCount: 2, limit: 30, sourceFilter: 'all' },
+  { id: 'sp_forgotten', name: '常听但 30 天未播', preset: 'forgotten', minPlayCount: 2, notPlayedDays: 30, sourceFilter: 'all' },
+];
 
 const DEFAULT_LYRIC_PROVIDERS: LyricProviderId[] = ['local', 'netease', 'qq', 'lrclib', 'kugou'];
 
@@ -325,8 +362,36 @@ export interface PlayerStore {
   backdrop: BackdropMode;
   sidecarOnline: boolean;
   toastMessage: string | null;
-  contextMenu: { x: number; y: number; track: Track; queue?: Track[] } | null;
+  contextMenu: {
+    x: number;
+    y: number;
+    track: Track;
+    queue?: Track[];
+    removeLabel?: string;
+    onRemove?: () => void;
+  } | null;
   playlistPickerTrack: Track | null;
+  tagEditorTrack: Track | null;
+  commandPaletteOpen: boolean;
+  miniMode: boolean;
+  cacheMaxBytes: number;
+  audioCacheEnabled: boolean;
+  loudnessNormalization: boolean;
+  audioOutputDeviceId: string;
+  trackLyricOffsets: Record<string, number>;
+  localHiddenPaths: string[];
+  localBlacklistDirs: string[];
+  localMinDurationSec: number;
+  smartPlaylists: SmartPlaylistRule[];
+  globalHotkeys: GlobalHotkeysConfig;
+  playerSpectrumEnabled: boolean;
+  cloudServers: CloudServerInfo[];
+  localTrackMetaOverrides: Record<
+    string,
+    { title?: string; artist?: string; album?: string; coverUrl?: string }
+  >;
+  sleepTimerEndAt: number | null;
+  sleepTimerAfterTrack: boolean;
   termsAccepted: boolean;
   termsModalOpen: boolean;
   autoScanLocal: boolean;
@@ -415,9 +480,42 @@ export interface PlayerStore {
   setBackdrop: (mode: BackdropMode) => void;
   setSidecarOnline: (online: boolean) => void;
   showToast: (msg: string) => void;
-  openContextMenu: (x: number, y: number, track: Track, queue?: Track[]) => void;
+  openContextMenu: (
+    x: number,
+    y: number,
+    track: Track,
+    queue?: Track[],
+    opts?: { removeLabel?: string; onRemove?: () => void }
+  ) => void;
   closeContextMenu: () => void;
   openPlaylistPicker: (track: Track | null) => void;
+  openTagEditor: (track: Track | null) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
+  setMiniMode: (enabled: boolean) => void;
+  setCacheMaxBytes: (bytes: number) => void;
+  setAudioCacheEnabled: (enabled: boolean) => void;
+  setLoudnessNormalization: (enabled: boolean) => void;
+  setAudioOutputDeviceId: (deviceId: string) => void;
+  setTrackLyricOffset: (trackId: string, offsetMs: number) => void;
+  setSleepTimer: (minutes: number | null, afterTrack?: boolean) => void;
+  clearSleepTimer: () => void;
+  removeTrackFromQueue: (trackId: string) => void;
+  removeTrackFromLocalList: (track: Track) => void;
+  restoreHiddenLocalTracks: () => void;
+  setLocalBlacklistDirs: (dirs: string[]) => void;
+  setLocalMinDurationSec: (sec: number) => void;
+  addSmartPlaylist: (rule: SmartPlaylistRule) => void;
+  deleteSmartPlaylist: (id: string) => void;
+  setGlobalHotkeys: (patch: Partial<GlobalHotkeysConfig>) => void;
+  setPlayerSpectrumEnabled: (enabled: boolean) => void;
+  setCloudServers: (servers: CloudServerInfo[]) => void;
+  exportBackupData: () => string;
+  importBackupData: (rawJson: string) => { playlists: number; likes: number; smarts: number };
+  updateLocalTrack: (updated: Track) => void;
+  setLocalTrackMetaOverride: (
+    trackId: string,
+    patch: { title?: string; artist?: string; album?: string; coverUrl?: string }
+  ) => void;
   acceptTerms: () => void;
   setTermsModalOpen: (open: boolean) => void;
   setAutoScanLocal: (v: boolean) => void;
@@ -532,6 +630,27 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   toastMessage: null,
   contextMenu: null,
   playlistPickerTrack: null,
+  tagEditorTrack: null,
+  commandPaletteOpen: false,
+  miniMode: false,
+  cacheMaxBytes: initialPrefs.cacheMaxBytes ?? 2 * 1024 * 1024 * 1024,
+  audioCacheEnabled: initialPrefs.audioCacheEnabled ?? true,
+  loudnessNormalization: initialPrefs.loudnessNormalization ?? true,
+  audioOutputDeviceId: initialPrefs.audioOutputDeviceId ?? 'default',
+  trackLyricOffsets: initialPrefs.trackLyricOffsets ?? {},
+  localHiddenPaths: initialPrefs.localHiddenPaths ?? [],
+  localBlacklistDirs: initialPrefs.localBlacklistDirs ?? [],
+  localMinDurationSec: initialPrefs.localMinDurationSec ?? 0,
+  smartPlaylists:
+    Array.isArray(initialPrefs.smartPlaylists) && initialPrefs.smartPlaylists.length > 0
+      ? initialPrefs.smartPlaylists
+      : DEFAULT_SMART_PLAYLISTS,
+  globalHotkeys: { ...DEFAULT_GLOBAL_HOTKEYS, ...(initialPrefs.globalHotkeys || {}) },
+  playerSpectrumEnabled: initialPrefs.playerSpectrumEnabled ?? false,
+  cloudServers: [],
+  localTrackMetaOverrides: initialPrefs.localTrackMetaOverrides ?? {},
+  sleepTimerEndAt: null,
+  sleepTimerAfterTrack: false,
   termsAccepted: initialPrefs.termsAccepted ?? false,
   termsModalOpen: !(initialPrefs.termsAccepted ?? false),
   autoScanLocal: initialPrefs.autoScanLocal ?? true,
@@ -653,9 +772,219 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     set({ toastMessage: msg });
     toastTimer = window.setTimeout(() => set({ toastMessage: null }), 3200);
   },
-  openContextMenu: (x, y, track, queue) => set({ contextMenu: { x, y, track, queue } }),
+  openContextMenu: (x, y, track, queue, opts) =>
+    set({
+      contextMenu: {
+        x,
+        y,
+        track,
+        queue,
+        removeLabel: opts?.removeLabel,
+        onRemove: opts?.onRemove,
+      },
+    }),
   closeContextMenu: () => set({ contextMenu: null }),
   openPlaylistPicker: (playlistPickerTrack) => set({ playlistPickerTrack }),
+  openTagEditor: (tagEditorTrack) => set({ tagEditorTrack }),
+  setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+  setMiniMode: (miniMode) => set({ miniMode }),
+  setCacheMaxBytes: (cacheMaxBytes) => {
+    const safe = Math.max(0, Math.floor(cacheMaxBytes));
+    savePrefs({ cacheMaxBytes: safe });
+    set({ cacheMaxBytes: safe });
+  },
+  setAudioCacheEnabled: (audioCacheEnabled) => {
+    savePrefs({ audioCacheEnabled });
+    set({ audioCacheEnabled });
+  },
+  setLoudnessNormalization: (loudnessNormalization) => {
+    savePrefs({ loudnessNormalization });
+    set({ loudnessNormalization });
+  },
+  setAudioOutputDeviceId: (audioOutputDeviceId) => {
+    savePrefs({ audioOutputDeviceId });
+    set({ audioOutputDeviceId });
+  },
+  setTrackLyricOffset: (trackId, offsetMs) => {
+    const clamped = Math.max(-15000, Math.min(15000, Math.round(offsetMs)));
+    const next = { ...get().trackLyricOffsets };
+    if (clamped === 0) {
+      delete next[trackId];
+    } else {
+      next[trackId] = clamped;
+    }
+    savePrefs({ trackLyricOffsets: next });
+    set({ trackLyricOffsets: next });
+  },
+  setSleepTimer: (minutes, afterTrack = false) => {
+    if (afterTrack) {
+      set({ sleepTimerEndAt: null, sleepTimerAfterTrack: true });
+      return;
+    }
+    if (minutes && minutes > 0) {
+      set({ sleepTimerEndAt: Date.now() + minutes * 60 * 1000, sleepTimerAfterTrack: false });
+    } else {
+      set({ sleepTimerEndAt: null, sleepTimerAfterTrack: false });
+    }
+  },
+  clearSleepTimer: () => set({ sleepTimerEndAt: null, sleepTimerAfterTrack: false }),
+  removeTrackFromQueue: (trackId) =>
+    set((s) => {
+      const idx = s.queue.findIndex((t) => t.id === trackId);
+      if (idx < 0) return s;
+      const nextQueue = s.queue.filter((t) => t.id !== trackId);
+      let nextIdx = s.currentIndex;
+      if (idx < s.currentIndex) nextIdx = Math.max(0, s.currentIndex - 1);
+      else if (idx === s.currentIndex) nextIdx = Math.min(nextIdx, nextQueue.length - 1);
+      return { queue: nextQueue, currentIndex: nextIdx };
+    }),
+  removeTrackFromLocalList: (track) => {
+    const pathKey = track.localPath || track.id;
+    const nextHidden = Array.from(new Set([...get().localHiddenPaths, pathKey]));
+    savePrefs({ localHiddenPaths: nextHidden });
+    set((s) => ({
+      localHiddenPaths: nextHidden,
+      localTracks: s.localTracks.filter((t) => t.id !== track.id && t.localPath !== pathKey),
+    }));
+  },
+  restoreHiddenLocalTracks: () => {
+    savePrefs({ localHiddenPaths: [] });
+    set({ localHiddenPaths: [] });
+  },
+  setLocalBlacklistDirs: (localBlacklistDirs) => {
+    savePrefs({ localBlacklistDirs });
+    set({ localBlacklistDirs });
+  },
+  setLocalMinDurationSec: (localMinDurationSec) => {
+    const safe = Math.max(0, Math.min(600, Math.floor(localMinDurationSec)));
+    savePrefs({ localMinDurationSec: safe });
+    set({ localMinDurationSec: safe });
+  },
+  addSmartPlaylist: (rule) => {
+    const prev = get().smartPlaylists.filter((r) => r.id !== rule.id);
+    const next = [rule, ...prev];
+    savePrefs({ smartPlaylists: next });
+    set({ smartPlaylists: next });
+  },
+  deleteSmartPlaylist: (id) => {
+    const next = get().smartPlaylists.filter((r) => r.id !== id);
+    savePrefs({ smartPlaylists: next });
+    set({ smartPlaylists: next });
+  },
+  setGlobalHotkeys: (patch) => {
+    const next = { ...get().globalHotkeys, ...patch };
+    savePrefs({ globalHotkeys: next });
+    set({ globalHotkeys: next });
+  },
+  setPlayerSpectrumEnabled: (playerSpectrumEnabled) => {
+    savePrefs({ playerSpectrumEnabled });
+    set({ playerSpectrumEnabled });
+  },
+  setCloudServers: (cloudServers) => set({ cloudServers }),
+  exportBackupData: () => {
+    const s = get();
+    const payload = {
+      app: 'Melo',
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      data: {
+        localPlaylists: s.localPlaylists,
+        smartPlaylists: s.smartPlaylists,
+        likedTrackIds: s.likedTrackIds,
+        pinnedPlaylists: s.pinnedPlaylists,
+        trackLyricOffsets: s.trackLyricOffsets,
+        localBlacklistDirs: s.localBlacklistDirs,
+        localMinDurationSec: s.localMinDurationSec,
+        localTrackMetaOverrides: s.localTrackMetaOverrides,
+        globalHotkeys: s.globalHotkeys,
+        desktopLyrics: s.desktopLyrics,
+        transitionMode: s.transitionMode,
+        flowMixProfile: s.flowMixProfile,
+        crossfadeSeconds: s.crossfadeSeconds,
+        loudnessNormalization: s.loudnessNormalization,
+        cacheMaxBytes: s.cacheMaxBytes,
+        audioCacheEnabled: s.audioCacheEnabled,
+        playerSpectrumEnabled: s.playerSpectrumEnabled,
+        darkMode: s.darkMode,
+        backdrop: s.backdrop,
+      },
+    };
+    return JSON.stringify(payload, null, 2);
+  },
+  importBackupData: (rawJson) => {
+    const parsed = JSON.parse(rawJson);
+    const d = parsed?.data || parsed;
+    if (!d || typeof d !== 'object') {
+      throw new Error('备份文件格式无效');
+    }
+    const patch: Partial<PersistedPrefs> = {};
+    if (Array.isArray(d.localPlaylists)) patch.localPlaylists = d.localPlaylists;
+    if (Array.isArray(d.smartPlaylists)) patch.smartPlaylists = d.smartPlaylists;
+    if (Array.isArray(d.likedTrackIds)) patch.likedTrackIds = d.likedTrackIds;
+    if (Array.isArray(d.pinnedPlaylists)) patch.pinnedPlaylists = d.pinnedPlaylists;
+    if (d.trackLyricOffsets && typeof d.trackLyricOffsets === 'object') {
+      patch.trackLyricOffsets = d.trackLyricOffsets;
+    }
+    if (Array.isArray(d.localBlacklistDirs)) patch.localBlacklistDirs = d.localBlacklistDirs;
+    if (typeof d.localMinDurationSec === 'number') patch.localMinDurationSec = d.localMinDurationSec;
+    if (d.localTrackMetaOverrides && typeof d.localTrackMetaOverrides === 'object') {
+      patch.localTrackMetaOverrides = d.localTrackMetaOverrides;
+    }
+    if (d.globalHotkeys && typeof d.globalHotkeys === 'object') {
+      patch.globalHotkeys = { ...DEFAULT_GLOBAL_HOTKEYS, ...d.globalHotkeys };
+    }
+    if (typeof d.loudnessNormalization === 'boolean') {
+      patch.loudnessNormalization = d.loudnessNormalization;
+    }
+    if (typeof d.cacheMaxBytes === 'number') patch.cacheMaxBytes = d.cacheMaxBytes;
+    if (typeof d.audioCacheEnabled === 'boolean') patch.audioCacheEnabled = d.audioCacheEnabled;
+    if (typeof d.playerSpectrumEnabled === 'boolean') {
+      patch.playerSpectrumEnabled = d.playerSpectrumEnabled;
+    }
+    savePrefs(patch);
+    set(patch as Partial<PlayerStore>);
+    return {
+      playlists: Array.isArray(patch.localPlaylists) ? patch.localPlaylists.length : 0,
+      likes: Array.isArray(patch.likedTrackIds) ? patch.likedTrackIds.length : 0,
+      smarts: Array.isArray(patch.smartPlaylists) ? patch.smartPlaylists.length : 0,
+    };
+  },
+  updateLocalTrack: (updated) =>
+    set((s) => {
+      const patchList = (list: Track[]) =>
+        list.map((t) => (t.id === updated.id ? { ...t, ...updated } : t));
+      const cur = s.currentTrack?.id === updated.id ? { ...s.currentTrack, ...updated } : s.currentTrack;
+      return {
+        localTracks: patchList(s.localTracks),
+        queue: patchList(s.queue),
+        recentTracks: patchList(s.recentTracks),
+        currentTrack: cur,
+      };
+    }),
+  setLocalTrackMetaOverride: (trackId, patch) => {
+    const prev = get().localTrackMetaOverrides;
+    const merged = { ...(prev[trackId] || {}), ...patch };
+    const next = { ...prev, [trackId]: merged };
+    savePrefs({ localTrackMetaOverrides: next });
+    set((s) => {
+      const apply = (t: Track) =>
+        t.id === trackId
+          ? {
+              ...t,
+              title: merged.title || t.title,
+              artist: merged.artist || t.artist,
+              album: merged.album || t.album,
+              coverUrl: merged.coverUrl || t.coverUrl,
+            }
+          : t;
+      return {
+        localTrackMetaOverrides: next,
+        localTracks: s.localTracks.map(apply),
+        queue: s.queue.map(apply),
+        currentTrack: s.currentTrack ? apply(s.currentTrack) : null,
+      };
+    });
+  },
   acceptTerms: () => {
     savePrefs({ termsAccepted: true });
     set({ termsAccepted: true, termsModalOpen: false });
@@ -1128,7 +1457,24 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     savePrefs({ localDirs });
     set({ localDirs });
   },
-  setLocalTracks: (localTracks) => set({ localTracks }),
+  setLocalTracks: (localTracks) => {
+    const hidden = new Set(get().localHiddenPaths);
+    const overrides = get().localTrackMetaOverrides;
+    const cleaned = localTracks
+      .filter((t) => !hidden.has(t.localPath || t.id) && !hidden.has(t.id))
+      .map((t) => {
+        const ov = overrides[t.id];
+        if (!ov) return t;
+        return {
+          ...t,
+          title: ov.title || t.title,
+          artist: ov.artist || t.artist,
+          album: (t.album && t.album !== '本地音乐' ? t.album : ov.album) || t.album,
+          coverUrl: t.coverUrl || ov.coverUrl || '',
+        };
+      });
+    set({ localTracks: cleaned });
+  },
   pushRecentTrack: (track) => {
     const prev = get().recentTracks.filter((t) => t.id !== track.id);
     const next = [track, ...prev].slice(0, 24);

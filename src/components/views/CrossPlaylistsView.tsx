@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Button, Input, Spinner, Textarea } from '@fluentui/react-components';
+import { Button, Checkbox, Dropdown, Input, Option, Spinner, Textarea } from '@fluentui/react-components';
 import {
   Add20Regular,
   ArrowDownload20Regular,
+  ArrowExportUp20Regular,
   ArrowRepeatAll20Regular,
   ArrowShuffle20Regular,
   ArrowSortDownLines20Regular,
@@ -13,12 +14,16 @@ import {
   MusicNote220Regular,
   Pin20Filled,
   Pin20Regular,
+  Sparkle20Regular,
 } from '@fluentui/react-icons';
-import { playlistImportApi } from '../../services/api';
+import { save } from '@tauri-apps/plugin-dialog';
+import { isTauri, playlistImportApi, writeTextFileNative } from '../../services/api';
 import { audioEngine } from '../../services/audioEngine';
 import { usePlayerStore } from '../../store/playerStore';
-import type { CrossPlaylist, Track } from '../../types/music';
+import type { CrossPlaylist, SmartPlaylistRule, Track } from '../../types/music';
+import { buildM3u8Content, evaluateSmartPlaylist } from '../../utils/smartPlaylists';
 import { formatMs } from '../PlayerBar';
+import { TrackTable } from '../TrackTable';
 
 const SOURCE_LABELS: Record<string, string> = {
   local: '本地',
@@ -30,6 +35,13 @@ const SOURCE_LABELS: Record<string, string> = {
 
 export const CrossPlaylistsView: React.FC = () => {
   const localPlaylists = usePlayerStore((s) => s.localPlaylists);
+  const smartPlaylists = usePlayerStore((s) => s.smartPlaylists);
+  const addSmartPlaylist = usePlayerStore((s) => s.addSmartPlaylist);
+  const deleteSmartPlaylist = usePlayerStore((s) => s.deleteSmartPlaylist);
+  const localTracks = usePlayerStore((s) => s.localTracks);
+  const recentTracks = usePlayerStore((s) => s.recentTracks);
+  const likedTrackIds = usePlayerStore((s) => s.likedTrackIds);
+  const listeningStats = usePlayerStore((s) => s.listeningStats);
   const pinnedPlaylists = usePlayerStore((s) => s.pinnedPlaylists);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const createLocalPlaylist = usePlayerStore((s) => s.createLocalPlaylist);
@@ -43,6 +55,7 @@ export const CrossPlaylistsView: React.FC = () => {
   const showToast = usePlayerStore((s) => s.showToast);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedSmartId, setSelectedSmartId] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importInput, setImportInput] = useState('');
   const [importName, setImportName] = useState('');
@@ -52,8 +65,89 @@ export const CrossPlaylistsView: React.FC = () => {
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
 
+  const [smartCreating, setSmartCreating] = useState(false);
+  const [spName, setSpName] = useState('');
+  const [spSource, setSpSource] = useState<'all' | 'local' | 'liked'>('all');
+  const [spLossless, setSpLossless] = useState(false);
+  const [spArtist, setSpArtist] = useState('');
+  const [spMinPlay, setSpMinPlay] = useState('');
+  const [spNotDays, setSpNotDays] = useState('');
+
   const [renaming, setRenaming] = useState(false);
   const [renameText, setRenameText] = useState('');
+
+  const smartEvaluated = useMemo(() => {
+    const map = new Map<string, Track[]>();
+    for (const r of smartPlaylists) {
+      map.set(
+        r.id,
+        evaluateSmartPlaylist(r, {
+          localTracks,
+          recentTracks,
+          localPlaylists,
+          likedTrackIds,
+          listeningStats,
+        })
+      );
+    }
+    return map;
+  }, [smartPlaylists, localTracks, recentTracks, localPlaylists, likedTrackIds, listeningStats]);
+
+  const selectedSmartRule: SmartPlaylistRule | null = useMemo(
+    () => smartPlaylists.find((r) => r.id === selectedSmartId) || null,
+    [smartPlaylists, selectedSmartId]
+  );
+
+  const handleExportM3u8 = async (name: string, tracks: Track[]) => {
+    const content = buildM3u8Content(name, tracks);
+    if (!isTauri()) {
+      const blob = new Blob([content], { type: 'audio/x-mpegurl;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${name}.m3u8`;
+      a.click();
+      return;
+    }
+    try {
+      const target = await save({
+        title: '导出 M3U8 歌单',
+        defaultPath: `${name.replace(/[<>:"/\\|?*]/g, '_')}.m3u8`,
+        filters: [{ name: 'M3U8 播放列表', extensions: ['m3u8'] }],
+      });
+      if (!target) return;
+      await writeTextFileNative(target, content);
+      showToast(`已导出歌单：${name}.m3u8`);
+    } catch (err: any) {
+      showToast(err?.message || '导出失败');
+    }
+  };
+
+  const handleCreateSmart = () => {
+    const trimmed = spName.trim();
+    if (!trimmed) {
+      showToast('请输入智能歌单名称');
+      return;
+    }
+    const rule: SmartPlaylistRule = {
+      id: `sp_${Date.now()}`,
+      name: trimmed,
+      preset: 'custom',
+      sourceFilter: spSource,
+      losslessOnly: spLossless || undefined,
+      artistContains: spArtist.trim() || undefined,
+      minPlayCount: Number(spMinPlay) > 0 ? Number(spMinPlay) : undefined,
+      notPlayedDays: Number(spNotDays) > 0 ? Number(spNotDays) : undefined,
+    };
+    addSmartPlaylist(rule);
+    setSpName('');
+    setSpArtist('');
+    setSpMinPlay('');
+    setSpNotDays('');
+    setSpLossless(false);
+    setSmartCreating(false);
+    setSelectedSmartId(rule.id);
+    showToast(`已创建智能歌单「${trimmed}」`);
+  };
 
   const selectedPlaylist: CrossPlaylist | null = useMemo(
     () => localPlaylists.find((p) => p.id === selectedId) || null,
@@ -123,6 +217,72 @@ export const CrossPlaylistsView: React.FC = () => {
     const target = tracks[idx];
     if (target) audioEngine.playTrack(target, tracks);
   };
+
+  if (selectedSmartRule) {
+    const matchedTracks = smartEvaluated.get(selectedSmartRule.id) || [];
+    return (
+      <div className="win-page">
+        <div style={{ marginBottom: 14, display: 'flex', alignItems: 'center', gap: 10 }}>
+          <Button
+            appearance="subtle"
+            size="small"
+            icon={<ChevronLeft20Regular />}
+            onClick={() => setSelectedSmartId(null)}
+          >
+            返回歌单
+          </Button>
+        </div>
+
+        <div className="win-card" style={{ marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Sparkle20Regular style={{ color: 'var(--win-accent)' }} />
+              <h2 style={{ margin: 0, fontSize: 22 }}>{selectedSmartRule.name}</h2>
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--win-text-secondary)', marginTop: 4 }}>
+              智能动态歌单 · 当前实时匹配 {matchedTracks.length} 首歌曲
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {matchedTracks.length > 0 && (
+              <>
+                <Button
+                  appearance="primary"
+                  size="small"
+                  icon={<ArrowRepeatAll20Regular />}
+                  onClick={() => handlePlayTrack(matchedTracks, 0)}
+                >
+                  播放全部
+                </Button>
+                <Button
+                  appearance="secondary"
+                  size="small"
+                  icon={<ArrowExportUp20Regular />}
+                  onClick={() => handleExportM3u8(selectedSmartRule.name, matchedTracks)}
+                >
+                  导出 M3U8
+                </Button>
+              </>
+            )}
+            <Button
+              appearance="subtle"
+              size="small"
+              icon={<Delete20Regular />}
+              onClick={() => {
+                deleteSmartPlaylist(selectedSmartRule.id);
+                setSelectedSmartId(null);
+                showToast(`已删除智能歌单「${selectedSmartRule.name}」`);
+              }}
+            >
+              删除规则
+            </Button>
+          </div>
+        </div>
+
+        <TrackTable tracks={matchedTracks} emptyText="暂无符合该规则的歌曲，听歌或扫描本地库后会自动更新" />
+      </div>
+    );
+  }
 
   if (selectedPlaylist) {
     const isPinned = pinnedPlaylists.some(
@@ -332,6 +492,15 @@ export const CrossPlaylistsView: React.FC = () => {
                   </button>
                 )}
                 <button
+                  style={pillBtnStyle}
+                  disabled={selectedPlaylist.tracks.length === 0}
+                  title="导出 M3U8 歌单文件"
+                  onClick={() => handleExportM3u8(selectedPlaylist.name, selectedPlaylist.tracks)}
+                >
+                  <ArrowExportUp20Regular />
+                  <span>导出 M3U8</span>
+                </button>
+                <button
                   style={{ ...pillBtnStyle, width: 38, padding: 0 }}
                   title="重命名"
                   onClick={() => {
@@ -460,12 +629,75 @@ export const CrossPlaylistsView: React.FC = () => {
             onClick={() => {
               setCreating((v) => !v);
               setImportOpen(false);
+              setSmartCreating(false);
             }}
           >
             新建歌单
           </Button>
+          <Button
+            appearance="secondary"
+            size="small"
+            icon={<Sparkle20Regular />}
+            onClick={() => {
+              setSmartCreating((v) => !v);
+              setImportOpen(false);
+              setCreating(false);
+            }}
+          >
+            新建智能歌单
+          </Button>
         </div>
       </div>
+
+      {smartCreating && (
+        <div className="win-card" style={{ marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ fontWeight: 600, fontSize: 14 }}>创建智能动态歌单（按规则实时自动更新）</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10 }}>
+            <Input
+              placeholder="规则名称（如：林俊杰无损合集）"
+              value={spName}
+              onChange={(_, d) => setSpName(d.value)}
+            />
+            <Dropdown
+              value={spSource === 'local' ? '仅本地曲库' : spSource === 'liked' ? '仅我的收藏' : '全部曲库与听歌记录'}
+              selectedOptions={[spSource]}
+              onOptionSelect={(_, d) => setSpSource((d.optionValue as 'all' | 'local' | 'liked') || 'all')}
+            >
+              <Option value="all">全部曲库与听歌记录</Option>
+              <Option value="local">仅本地曲库</Option>
+              <Option value="liked">仅我的收藏</Option>
+            </Dropdown>
+            <Input
+              placeholder="包含歌手关键词（可选）"
+              value={spArtist}
+              onChange={(_, d) => setSpArtist(d.value)}
+            />
+            <Input
+              placeholder="最少播放次数（可选，如 3）"
+              value={spMinPlay}
+              onChange={(_, d) => setSpMinPlay(d.value)}
+            />
+            <Input
+              placeholder="超过 N 天未播（可选，如 30）"
+              value={spNotDays}
+              onChange={(_, d) => setSpNotDays(d.value)}
+            />
+            <Checkbox
+              checked={spLossless}
+              label="仅包含无损音频 (FLAC / WAV / Hi-Res)"
+              onChange={(_, d) => setSpLossless(Boolean(d.checked))}
+            />
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Button appearance="primary" size="small" onClick={handleCreateSmart}>
+              创建规则
+            </Button>
+            <Button appearance="subtle" size="small" onClick={() => setSmartCreating(false)}>
+              取消
+            </Button>
+          </div>
+        </div>
+      )}
 
       {importOpen && (
         <div className="win-card" style={{ marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -513,6 +745,63 @@ export const CrossPlaylistsView: React.FC = () => {
           <Button appearance="subtle" onClick={() => setCreating(false)}>
             取消
           </Button>
+        </div>
+      )}
+
+      {smartPlaylists.length > 0 && (
+        <div style={{ marginBottom: 22 }}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--win-text-secondary)', marginBottom: 10 }}>
+            智能动态歌单（随曲库与听歌记录自动更新）
+          </div>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+              gap: 10,
+            }}
+          >
+            {smartPlaylists.map((rule) => {
+              const count = (smartEvaluated.get(rule.id) || []).length;
+              return (
+                <div
+                  key={rule.id}
+                  className="win-card"
+                  style={{
+                    padding: '12px 14px',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 12,
+                  }}
+                  onClick={() => setSelectedSmartId(rule.id)}
+                >
+                  <div
+                    style={{
+                      width: 40,
+                      height: 40,
+                      borderRadius: 10,
+                      background: 'rgba(96, 205, 255, 0.14)',
+                      color: 'var(--win-accent)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Sparkle20Regular />
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="win-ellipsis" style={{ fontWeight: 600, fontSize: 13.5 }}>
+                      {rule.name}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--win-text-secondary)', marginTop: 2 }}>
+                      自动匹配 {count} 首
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 

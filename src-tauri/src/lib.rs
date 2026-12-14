@@ -1,7 +1,9 @@
 mod apple_music;
+mod audio_devices;
 mod desktop_lyrics;
 mod discord_rpc;
 mod external_smtc;
+mod global_hotkeys;
 mod local_library;
 mod lyrics_fx;
 mod qq_music;
@@ -12,9 +14,11 @@ mod taskbar_thumb;
 mod theme;
 
 use apple_music::AppleBridgeStore;
+use audio_devices::AudioOutputDevice;
 use desktop_lyrics::{DesktopLyricsConfig, DesktopLyricsManager, SyncLyricLine};
 use discord_rpc::DiscordRpcManager;
 use external_smtc::ExternalSmtcWatcher;
+use global_hotkeys::{GlobalHotkeyManager, HotkeyApplyResult, HotkeyBinding};
 use local_library::LocalTrack;
 use sidecar::{SidecarManager, SidecarStatus};
 use smtc::{SmtcManager, SmtcStatus, SmtcTrackMetadata};
@@ -32,6 +36,7 @@ struct AppState {
     desktop_lyrics: DesktopLyricsManager,
     external_smtc: ExternalSmtcWatcher,
     discord_rpc: DiscordRpcManager,
+    global_hotkeys: GlobalHotkeyManager,
     apple: AppleBridgeStore,
     cover_cache_dir: PathBuf,
     sidecar: SidecarManager,
@@ -40,6 +45,7 @@ struct AppState {
     tray_toggle_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     tray_lyrics_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     tray_lyrics_lock_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    mini_restore_bounds: Mutex<Option<(i32, i32, u32, u32)>>,
 }
 
 #[cfg(target_os = "windows")]
@@ -392,7 +398,51 @@ fn get_local_lyrics(audio_path: String) -> Option<String> {
 }
 
 #[tauri::command]
-async fn download_audio_file(url: String, filename: String) -> Result<String, String> {
+async fn write_local_track_tags(
+    state: State<'_, AppState>,
+    audio_path: String,
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    cover_source: Option<String>,
+) -> Result<LocalTrack, String> {
+    let cover_bytes = if let Some(src) = cover_source.filter(|s| !s.trim().is_empty()) {
+        let trimmed = src.trim().to_string();
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            let client = reqwest::Client::builder()
+                .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .map_err(|e| e.to_string())?;
+            let resp = client.get(&trimmed).send().await.map_err(|e| e.to_string())?;
+            if !resp.status().is_success() {
+                return Err(format!("下载封面失败: HTTP {}", resp.status()));
+            }
+            Some(resp.bytes().await.map_err(|e| e.to_string())?.to_vec())
+        } else {
+            Some(local_library::decode_cover_base64_or_file(&trimmed)?)
+        }
+    } else {
+        None
+    };
+
+    let cache_dir = state.cover_cache_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        local_library::write_local_tags(&audio_path, title, artist, album, cover_bytes, &cache_dir)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn download_audio_file(
+    app: AppHandle,
+    task_id: Option<String>,
+    url: String,
+    filename: String,
+) -> Result<String, String> {
+    use tokio::io::AsyncWriteExt;
+
     let music_dir = std::env::var("USERPROFILE")
         .map(|p| PathBuf::from(p).join("Music").join("MeloMusic"))
         .unwrap_or_else(|_| std::env::temp_dir().join("MeloMusic"));
@@ -415,18 +465,57 @@ async fn download_audio_file(url: String, filename: String) -> Result<String, St
 
     let client = reqwest::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-        .timeout(std::time::Duration::from_secs(120))
+        .timeout(std::time::Duration::from_secs(180))
         .build()
         .map_err(|e| e.to_string())?;
 
-    let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
+    let mut resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("下载失败: HTTP {}", resp.status()));
     }
-    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-    tokio::fs::write(&target, &bytes)
+    let total_bytes = resp.content_length().unwrap_or(0);
+    let mut file = tokio::fs::File::create(&target)
         .await
         .map_err(|e| e.to_string())?;
+    let mut downloaded: u64 = 0;
+    let mut last_emit = std::time::Instant::now() - std::time::Duration::from_millis(200);
+
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+        downloaded += chunk.len() as u64;
+        if let Some(ref tid) = task_id {
+            if last_emit.elapsed() >= std::time::Duration::from_millis(80) {
+                last_emit = std::time::Instant::now();
+                let percent = if total_bytes > 0 {
+                    ((downloaded as f64 / total_bytes as f64) * 100.0).min(99.0) as u32
+                } else {
+                    0
+                };
+                let _ = app.emit(
+                    "download-progress",
+                    serde_json::json!({
+                        "taskId": tid,
+                        "downloadedBytes": downloaded,
+                        "totalBytes": total_bytes,
+                        "percent": percent,
+                    }),
+                );
+            }
+        }
+    }
+    file.flush().await.map_err(|e| e.to_string())?;
+
+    if let Some(ref tid) = task_id {
+        let _ = app.emit(
+            "download-progress",
+            serde_json::json!({
+                "taskId": tid,
+                "downloadedBytes": downloaded,
+                "totalBytes": if total_bytes > 0 { total_bytes } else { downloaded },
+                "percent": 100,
+            }),
+        );
+    }
 
     Ok(target.to_string_lossy().to_string())
 }
@@ -503,6 +592,148 @@ fn clear_cover_cache(app: AppHandle) -> Result<(), String> {
         if dir.exists() {
             let _ = std::fs::remove_dir_all(&dir);
             let _ = std::fs::create_dir_all(&dir);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn prune_cover_cache(app: AppHandle, max_bytes: u64) -> Result<(), String> {
+    if max_bytes == 0 {
+        return Ok(());
+    }
+    let cover_limit = (max_bytes / 10).max(64 * 1024 * 1024);
+    let app_data_dir = app
+        .path()
+        .app_local_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("AuraMusic"));
+    let mut entries: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut total: u64 = 0;
+    for sub in ["smtc_covers", "local_covers"] {
+        let dir = app_data_dir.join(sub);
+        if dir.exists() {
+            for entry in walkdir::WalkDir::new(dir).into_iter().filter_map(|e| e.ok()) {
+                if entry.path().is_file() {
+                    if let Ok(meta) = entry.metadata() {
+                        let sz = meta.len();
+                        let mtime = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                        total += sz;
+                        entries.push((entry.path().to_path_buf(), sz, mtime));
+                    }
+                }
+            }
+        }
+    }
+    if total <= cover_limit {
+        return Ok(());
+    }
+    entries.sort_by_key(|e| e.2);
+    for (p, sz, _) in entries {
+        if total <= cover_limit {
+            break;
+        }
+        if std::fs::remove_file(p).is_ok() {
+            total = total.saturating_sub(sz);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn list_audio_output_devices() -> Vec<AudioOutputDevice> {
+    audio_devices::list_audio_output_devices()
+}
+
+#[tauri::command]
+fn set_audio_output_device(device_id: String) -> Result<(), String> {
+    audio_devices::set_default_audio_output_device(&device_id)
+}
+
+#[tauri::command]
+fn set_global_hotkeys(
+    state: State<'_, AppState>,
+    enabled: bool,
+    bindings: Vec<HotkeyBinding>,
+) -> HotkeyApplyResult {
+    state.global_hotkeys.update(enabled, bindings)
+}
+
+#[tauri::command]
+fn move_file_to_trash(path: String) -> Result<(), String> {
+    let p = PathBuf::from(&path);
+    if !p.exists() {
+        return Err("文件不存在".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::Shell::{
+            SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_SILENT, FO_DELETE,
+            SHFILEOPSTRUCTW,
+        };
+        let mut wide: Vec<u16> = p.as_os_str().encode_wide().collect();
+        wide.push(0);
+        wide.push(0); // Double null-terminated as required by SHFileOperationW
+        let mut op = SHFILEOPSTRUCTW {
+            hwnd: HWND(std::ptr::null_mut()),
+            wFunc: FO_DELETE,
+            pFrom: PCWSTR(wide.as_ptr()),
+            pTo: PCWSTR::null(),
+            fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT).0 as u16,
+            fAnyOperationsAborted: Default::default(),
+            hNameMappings: std::ptr::null_mut(),
+            lpszProgressTitle: PCWSTR::null(),
+        };
+        let rc = unsafe { SHFileOperationW(&mut op) };
+        if rc != 0 {
+            return Err(format!("移入回收站失败 (错误码 {})", rc));
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::fs::remove_file(&p).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn write_text_file(path: String, content: String) -> Result<(), String> {
+    std::fs::write(&path, content.as_bytes()).map_err(|e| format!("写入文件失败: {}", e))
+}
+
+#[tauri::command]
+fn read_text_file(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| format!("读取文件失败: {}", e))
+}
+
+#[tauri::command]
+fn set_mini_mode(app: AppHandle, state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+    if enabled {
+        let _ = window.unmaximize();
+        if let (Ok(pos), Ok(size)) = (window.outer_position(), window.inner_size()) {
+            if let Ok(mut guard) = state.mini_restore_bounds.lock() {
+                if guard.is_none() {
+                    *guard = Some((pos.x, pos.y, size.width, size.height));
+                }
+            }
+        }
+        let _ = window.set_min_size(Some(tauri::LogicalSize::new(300.0, 96.0)));
+        let _ = window.set_size(tauri::LogicalSize::new(360.0, 126.0));
+        let _ = window.set_always_on_top(true);
+    } else {
+        let _ = window.set_always_on_top(false);
+        let _ = window.set_min_size(Some(tauri::LogicalSize::new(980.0, 660.0)));
+        let saved = state.mini_restore_bounds.lock().ok().and_then(|mut g| g.take());
+        if let Some((x, y, w, h)) = saved {
+            let _ = window.set_size(tauri::PhysicalSize::new(w.max(980), h.max(660)));
+            let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+        } else {
+            let _ = window.set_size(tauri::LogicalSize::new(1280.0, 820.0));
         }
     }
     Ok(())
@@ -662,6 +893,7 @@ pub fn run() {
             let desktop_lyrics = DesktopLyricsManager::new(app.handle().clone());
             let external_smtc = ExternalSmtcWatcher::new(app.handle().clone());
             let discord_rpc = DiscordRpcManager::new();
+            let global_hotkeys = GlobalHotkeyManager::new(app.handle().clone());
             let sidecar = SidecarManager::spawn(&app_data_dir);
 
             let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
@@ -756,6 +988,7 @@ pub fn run() {
                 desktop_lyrics,
                 external_smtc,
                 discord_rpc,
+                global_hotkeys,
                 apple: AppleBridgeStore::default(),
                 cover_cache_dir: local_cover_cache,
                 sidecar,
@@ -764,6 +997,7 @@ pub fn run() {
                 tray_toggle_item: Mutex::new(Some(toggle_item)),
                 tray_lyrics_item: Mutex::new(Some(lyrics_toggle_item)),
                 tray_lyrics_lock_item: Mutex::new(Some(lyrics_lock_item)),
+                mini_restore_bounds: Mutex::new(None),
             });
 
             if let Some(window) = app.get_webview_window("main") {
@@ -803,6 +1037,7 @@ pub fn run() {
                             state.smtc.clear();
                             state.desktop_lyrics.shutdown();
                             state.discord_rpc.clear();
+                            state.global_hotkeys.shutdown();
                             state.sidecar.shutdown();
                             taskbar_thumb::cleanup();
                             for (label, win) in window.app_handle().webview_windows() {
@@ -857,11 +1092,20 @@ pub fn run() {
             smtc_get_status,
             scan_local_music,
             get_local_lyrics,
+            write_local_track_tags,
             download_audio_file,
             reveal_in_explorer,
             open_download_folder,
             get_cache_info,
             clear_cover_cache,
+            prune_cover_cache,
+            set_mini_mode,
+            list_audio_output_devices,
+            set_audio_output_device,
+            set_global_hotkeys,
+            move_file_to_trash,
+            write_text_file,
+            read_text_file,
             open_apple_music_window,
             hide_apple_music_window,
             reset_apple_music_window,

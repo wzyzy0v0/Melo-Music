@@ -24,28 +24,35 @@ import {
   TextQuote20Regular,
   Window20Regular,
 } from '@fluentui/react-icons';
+import { open, save } from '@tauri-apps/plugin-dialog';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   appleApi,
   automixAiApi,
+  cacheApi,
   clearCoverCache,
   getCacheInfo,
   getSmtcStatus,
   isTauri,
   openDownloadFolder,
+  pruneCoverCache,
   quitApp,
+  readTextFileNative,
   setCloseToTray as syncCloseToTray,
   setWindowBackdrop,
   syncSmtcMetadata,
+  writeTextFileNative,
+  type AudioCacheStats,
   type AutomixAiStatus,
 } from '../../services/api';
-import { usePlayerStore } from '../../store/playerStore';
+import { DEFAULT_GLOBAL_HOTKEYS, usePlayerStore } from '../../store/playerStore';
 import { audioEngine } from '../../services/audioEngine';
-import type { BackdropMode } from '../../types/music';
+import type { BackdropMode, GlobalHotkeysConfig } from '../../types/music';
+import { formatKeyboardShortcutEvent } from '../../utils/smartPlaylists';
 import { MeloLogo } from '../MeloLogo';
 import { DesktopLyricsView } from './DesktopLyricsView';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 
 const OPEN_SOURCE_CREDITS: Array<{ name: string; url: string }> = [
   { name: 'Tauri 2', url: 'https://github.com/tauri-apps/tauri' },
@@ -236,7 +243,20 @@ export const SettingsView: React.FC = () => {
   const setTermsModalOpen = usePlayerStore((s) => s.setTermsModalOpen);
   const githubRepo = usePlayerStore((s) => s.githubRepo);
   const setGithubRepo = usePlayerStore((s) => s.setGithubRepo);
+  const cacheMaxBytes = usePlayerStore((s) => s.cacheMaxBytes);
+  const setCacheMaxBytes = usePlayerStore((s) => s.setCacheMaxBytes);
+  const audioCacheEnabled = usePlayerStore((s) => s.audioCacheEnabled);
+  const setAudioCacheEnabled = usePlayerStore((s) => s.setAudioCacheEnabled);
+  const loudnessNormalization = usePlayerStore((s) => s.loudnessNormalization);
+  const setLoudnessNormalization = usePlayerStore((s) => s.setLoudnessNormalization);
+  const audioOutputDeviceId = usePlayerStore((s) => s.audioOutputDeviceId);
+  const globalHotkeys = usePlayerStore((s) => s.globalHotkeys);
+  const setGlobalHotkeys = usePlayerStore((s) => s.setGlobalHotkeys);
+  const exportBackupData = usePlayerStore((s) => s.exportBackupData);
+  const importBackupData = usePlayerStore((s) => s.importBackupData);
   const showToast = usePlayerStore((s) => s.showToast);
+
+  const [recordingHotkey, setRecordingHotkey] = useState<keyof Omit<GlobalHotkeysConfig, 'enabled'> | null>(null);
 
   const [settingsTab, setSettingsTab] = useState<'general' | 'lyrics' | 'about'>('general');
   const [transitionOpen, setTransitionOpen] = useState(transitionMode !== 'off');
@@ -248,6 +268,10 @@ export const SettingsView: React.FC = () => {
     cacheFiles: 0,
     downloadDir: 'Music\\MeloMusic',
   });
+  const [audioCacheStats, setAudioCacheStats] = useState<AudioCacheStats | null>(null);
+  const [outputDevices, setOutputDevices] = useState<
+    Array<{ deviceId: string; label: string; isDefault?: boolean }>
+  >([]);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [checkingAi, setCheckingAi] = useState(false);
   const [aiStatus, setAiStatus] = useState<AutomixAiStatus | null>(null);
@@ -259,6 +283,102 @@ export const SettingsView: React.FC = () => {
 
   const refreshCache = () => {
     getCacheInfo().then(setCacheInfo).catch(() => {});
+    cacheApi.stats().then(setAudioCacheStats).catch(() => {});
+  };
+
+  const handleChangeCacheLimit = async (nextBytes: number) => {
+    setCacheMaxBytes(nextBytes);
+    try {
+      const updated = await cacheApi.setConfig({ maxBytes: nextBytes, audioCacheEnabled });
+      setAudioCacheStats(updated);
+      if (nextBytes > 0) {
+        await pruneCoverCache(nextBytes);
+      }
+      refreshCache();
+      showToast(
+        nextBytes === 0
+          ? '缓存上限已设为不限制'
+          : `缓存上限已调整为 ${nextBytes >= 1073741824 ? `${nextBytes / 1073741824} GB` : `${Math.round(nextBytes / 1048576)} MB`}`
+      );
+    } catch {
+      showToast('已保存缓存上限设置');
+    }
+  };
+
+  const handleToggleAudioCache = async (enabled: boolean) => {
+    setAudioCacheEnabled(enabled);
+    try {
+      const updated = await cacheApi.setConfig({ maxBytes: cacheMaxBytes, audioCacheEnabled: enabled });
+      setAudioCacheStats(updated);
+    } catch {}
+  };
+
+  const handleClearAudioCache = async () => {
+    try {
+      await cacheApi.clearAudioCache();
+      refreshCache();
+      showToast('已清理音频缓存');
+    } catch {
+      showToast('清理音频缓存失败');
+    }
+  };
+
+  const handleExportBackup = async () => {
+    const content = exportBackupData();
+    const defaultName = `Melo-Backup-${new Date().toISOString().slice(0, 10)}.json`;
+    if (!isTauri()) {
+      const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = defaultName;
+      a.click();
+      showToast('已导出备份文件');
+      return;
+    }
+    try {
+      const path = await save({
+        title: '导出 Melo 备份文件',
+        defaultPath: defaultName,
+        filters: [{ name: 'JSON 备份文件', extensions: ['json'] }],
+      });
+      if (!path) return;
+      await writeTextFileNative(path, content);
+      showToast('已导出完整歌单与设置备份');
+    } catch (err: any) {
+      showToast(err?.message || '导出备份失败');
+    }
+  };
+
+  const handleImportBackup = async () => {
+    if (!isTauri()) {
+      showToast('请在桌面端导入备份文件');
+      return;
+    }
+    try {
+      const selected = await open({
+        multiple: false,
+        title: '选择 Melo 备份文件 (.json)',
+        filters: [{ name: 'JSON 备份文件', extensions: ['json'] }],
+      });
+      if (typeof selected !== 'string' || !selected) return;
+      const raw = await readTextFileNative(selected);
+      const res = importBackupData(raw);
+      audioEngine.syncGlobalHotkeys();
+      showToast(`已恢复备份：${res.playlists} 个歌单、${res.smarts} 个智能歌单、${res.likes} 首收藏`);
+    } catch (err: any) {
+      showToast(err?.message || '导入备份失败');
+    }
+  };
+
+  const updateHotkeyField = (patch: Partial<GlobalHotkeysConfig>) => {
+    setGlobalHotkeys(patch);
+    window.setTimeout(() => {
+      audioEngine.syncGlobalHotkeys().then((res) => {
+        if (res && res.failed.length > 0) {
+          showToast(`部分快捷键格式无效：${res.failed.join(', ')}`);
+        }
+      });
+    }, 30);
   };
 
   const refreshAiStatus = async (manual = false) => {
@@ -286,6 +406,7 @@ export const SettingsView: React.FC = () => {
     getSmtcStatus().then(setSmtcStatus).catch(() => {});
     refreshCache();
     refreshAiStatus();
+    audioEngine.listAudioOutputDevices().then(setOutputDevices).catch(() => {});
     appleApi
       .getConfig()
       .then((cfg) => {
@@ -707,6 +828,15 @@ export const SettingsView: React.FC = () => {
                     />
                   }
                 />
+                <SettingsSubRow
+                  title="显示私有云 / NAS (WebDAV & Subsonic)"
+                  control={
+                    <Switch
+                      checked={visibleSources.cloud !== false}
+                      onChange={(_, d) => setSourceVisible('cloud', d.checked)}
+                    />
+                  }
+                />
               </SettingsExpander>
             </div>
           </section>
@@ -1065,6 +1195,68 @@ export const SettingsView: React.FC = () => {
                 }
               />
 
+              <SettingsCard
+                icon={<Speaker220Regular />}
+                title="响度均衡（自动音量平衡）"
+                control={
+                  <Switch
+                    checked={loudnessNormalization}
+                    onChange={(_, d) => setLoudnessNormalization(d.checked)}
+                  />
+                }
+              />
+
+              {outputDevices.length > 0 && (
+                <SettingsCard
+                  icon={<Speaker220Regular />}
+                  title="音频输出设备"
+                  control={
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                      <Dropdown
+                        size="small"
+                        value={
+                          outputDevices.find((d) => d.deviceId === audioOutputDeviceId)?.label ||
+                          outputDevices.find((d) => d.isDefault)?.label ||
+                          outputDevices[0]?.label ||
+                          '系统默认输出设备'
+                        }
+                        selectedOptions={[
+                          outputDevices.some((d) => d.deviceId === audioOutputDeviceId)
+                            ? audioOutputDeviceId
+                            : outputDevices.find((d) => d.isDefault)?.deviceId ||
+                              outputDevices[0]?.deviceId ||
+                              'default',
+                        ]}
+                        onOptionSelect={(_, d) => {
+                          const id = d.optionValue || 'default';
+                          audioEngine.setOutputDevice(id);
+                          showToast('已切换音频输出设备');
+                        }}
+                        style={{ minWidth: 240 }}
+                      >
+                        {outputDevices.map((d) => (
+                          <Option key={d.deviceId} value={d.deviceId}>
+                            {d.label}
+                          </Option>
+                        ))}
+                      </Dropdown>
+                      <Button
+                        appearance="subtle"
+                        size="small"
+                        icon={<ArrowClockwise16Regular />}
+                        title="刷新音频设备列表"
+                        onClick={() => {
+                          audioEngine.listAudioOutputDevices().then((list) => {
+                            setOutputDevices(list);
+                            showToast(`已刷新，检测到 ${list.length} 个音频输出设备`);
+                          });
+                        }}
+                      />
+                    </div>
+                  }
+                />
+              )}
+
               <SettingsExpander
                 icon={<TextQuote20Regular />}
                 title="歌词匹配与显示"
@@ -1121,6 +1313,63 @@ export const SettingsView: React.FC = () => {
               />
               <SettingsCard
                 icon={<MusicNote220Regular />}
+                title="缓存上限"
+                description="音频、封面与 AI 分轨缓存超出上限后自动清理最早文件"
+                control={
+                  <Dropdown
+                    size="small"
+                    value={
+                      cacheMaxBytes === 0
+                        ? '不限制'
+                        : cacheMaxBytes >= 1073741824
+                        ? `${Math.round(cacheMaxBytes / 1073741824)} GB`
+                        : `${Math.round(cacheMaxBytes / 1048576)} MB`
+                    }
+                    selectedOptions={[String(cacheMaxBytes)]}
+                    onOptionSelect={(_, d) => handleChangeCacheLimit(Number(d.optionValue || 0))}
+                    style={{ minWidth: 140 }}
+                  >
+                    <Option value={String(512 * 1024 * 1024)}>512 MB</Option>
+                    <Option value={String(1024 * 1024 * 1024)}>1 GB</Option>
+                    <Option value={String(2 * 1024 * 1024 * 1024)}>2 GB</Option>
+                    <Option value={String(5 * 1024 * 1024 * 1024)}>5 GB</Option>
+                    <Option value={String(10 * 1024 * 1024 * 1024)}>10 GB</Option>
+                    <Option value="0">不限制</Option>
+                  </Dropdown>
+                }
+              />
+              <SettingsCard
+                icon={<MusicNote220Regular />}
+                title="在线听歌自动缓存音频"
+                description={
+                  audioCacheStats
+                    ? `已缓存 ${audioCacheStats.audioFiles} 首 · ${(
+                        audioCacheStats.audioBytes /
+                        (1024 * 1024)
+                      ).toFixed(1)} MB`
+                    : '重复听同一首歌秒开，断网也可播放'
+                }
+                control={
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                    <Switch
+                      checked={audioCacheEnabled}
+                      onChange={(_, d) => handleToggleAudioCache(d.checked)}
+                    />
+                    {(audioCacheStats?.audioFiles || 0) > 0 && (
+                      <Button
+                        appearance="secondary"
+                        size="small"
+                        icon={<Delete16Regular />}
+                        onClick={handleClearAudioCache}
+                      >
+                        清理
+                      </Button>
+                    )}
+                  </div>
+                }
+              />
+              <SettingsCard
+                icon={<MusicNote220Regular />}
                 title="高清封面缓存"
                 description={`${cacheInfo.cacheFiles} 个文件 · ${(cacheInfo.cacheBytes / (1024 * 1024)).toFixed(2)} MB`}
                 control={
@@ -1134,6 +1383,21 @@ export const SettingsView: React.FC = () => {
                   </Button>
                 }
               />
+              <SettingsCard
+                icon={<Folder20Regular />}
+                title="数据备份与换机迁移"
+                description="导出或恢复全部跨源歌单、智能歌单、收藏、歌词微调偏移与偏好设置"
+                control={
+                  <div style={{ display: 'inline-flex', gap: 8 }}>
+                    <Button appearance="secondary" size="small" onClick={handleExportBackup}>
+                      导出备份
+                    </Button>
+                    <Button appearance="secondary" size="small" onClick={handleImportBackup}>
+                      导入恢复
+                    </Button>
+                  </div>
+                }
+              />
             </div>
           </section>
 
@@ -1141,6 +1405,92 @@ export const SettingsView: React.FC = () => {
           <section className="win-settings-section">
             <h2 className="win-settings-section-title">系统集成与高级</h2>
             <div className="win-settings-stack">
+              <SettingsExpander
+                icon={<Keyboard20Regular />}
+                title="全局自定义快捷键"
+                description={globalHotkeys.enabled ? '已启用，缩到托盘也能盲操切歌' : '未启用'}
+                headerControl={
+                  <Switch
+                    checked={globalHotkeys.enabled}
+                    onChange={(_, d) => {
+                      updateHotkeyField({ enabled: d.checked });
+                      showToast(d.checked ? '已开启全局快捷键' : '已关闭全局快捷键');
+                    }}
+                  />
+                }
+              >
+                {(
+                  [
+                    ['togglePlay', '播放 / 暂停'],
+                    ['previous', '上一首'],
+                    ['next', '下一首'],
+                    ['toggleLike', '喜欢 / 取消喜欢'],
+                    ['toggleLyrics', '开关状态栏 / 桌面歌词'],
+                    ['volumeUp', '增大音量'],
+                    ['volumeDown', '减小音量'],
+                    ['toggleMini', '切换迷你悬浮小窗'],
+                  ] as Array<[keyof Omit<GlobalHotkeysConfig, 'enabled'>, string]>
+                ).map(([field, label]) => {
+                  const isRec = recordingHotkey === field;
+                  return (
+                    <SettingsSubRow
+                      key={field}
+                      title={label}
+                      control={
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <Button
+                            appearance={isRec ? 'primary' : 'secondary'}
+                            size="small"
+                            style={{ minWidth: 132, fontFamily: 'monospace' }}
+                            onClick={() => setRecordingHotkey(isRec ? null : field)}
+                            onKeyDown={(e) => {
+                              if (!isRec) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              if (e.key === 'Escape') {
+                                setRecordingHotkey(null);
+                                return;
+                              }
+                              const formatted = formatKeyboardShortcutEvent(e);
+                              if (formatted) {
+                                updateHotkeyField({ [field]: formatted });
+                                setRecordingHotkey(null);
+                                showToast(`${label} 已设为 ${formatted}`);
+                              }
+                            }}
+                          >
+                            {isRec ? '请按组合键…' : globalHotkeys[field] || '未设置'}
+                          </Button>
+                          {globalHotkeys[field] && (
+                            <Button
+                              appearance="subtle"
+                              size="small"
+                              onClick={() => updateHotkeyField({ [field]: '' })}
+                            >
+                              清除
+                            </Button>
+                          )}
+                        </div>
+                      }
+                    />
+                  );
+                })}
+                <SettingsSubRow
+                  title="恢复默认全局快捷键"
+                  control={
+                    <Button
+                      appearance="subtle"
+                      size="small"
+                      onClick={() => {
+                        updateHotkeyField({ ...DEFAULT_GLOBAL_HOTKEYS, enabled: globalHotkeys.enabled });
+                        showToast('已恢复默认全局快捷键');
+                      }}
+                    >
+                      恢复默认
+                    </Button>
+                  }
+                />
+              </SettingsExpander>
               <SettingsCard
                 icon={<Desktop20Regular />}
                 title="关闭窗口时最小化到托盘"

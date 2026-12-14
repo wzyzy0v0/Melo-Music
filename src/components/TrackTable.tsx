@@ -4,6 +4,7 @@ import {
   AddSquareMultiple16Regular,
   ArrowDownload16Regular,
   CheckmarkCircle16Regular,
+  Delete16Regular,
   FolderOpen16Regular,
   Heart16Filled,
   Heart16Regular,
@@ -21,11 +22,17 @@ import { formatMs } from './PlayerBar';
 interface TrackTableProps {
   tracks: Track[];
   emptyText?: string;
+  onRemoveTrack?: (track: Track) => void;
+  removeLabel?: string;
+  onDeleteFile?: (track: Track) => void;
 }
 
 export const TrackTable: React.FC<TrackTableProps> = ({
   tracks,
   emptyText = '暂无曲目',
+  onRemoveTrack,
+  removeLabel,
+  onDeleteFile,
 }) => {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
@@ -235,7 +242,15 @@ export const TrackTable: React.FC<TrackTableProps> = ({
             onContextMenu={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              openContextMenu(e.clientX, e.clientY, track, tracks);
+              const rmAction = onDeleteFile || onRemoveTrack;
+              const rmLabel = onDeleteFile ? '删除本地文件（移入回收站）' : removeLabel || '从列表移除';
+              openContextMenu(
+                e.clientX,
+                e.clientY,
+                track,
+                tracks,
+                rmAction ? { removeLabel: rmLabel, onRemove: () => rmAction(track) } : undefined
+              );
             }}
           >
             <div
@@ -364,6 +379,16 @@ export const TrackTable: React.FC<TrackTableProps> = ({
               >
                 <Next16Regular />
               </button>
+              {onDeleteFile && (
+                <button
+                  className="win-row-icon-btn"
+                  title="删除本地文件（移入回收站）"
+                  style={{ color: '#d84e5a' }}
+                  onClick={() => onDeleteFile(track)}
+                >
+                  <Delete16Regular />
+                </button>
+              )}
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 5 }}>
@@ -371,6 +396,8 @@ export const TrackTable: React.FC<TrackTableProps> = ({
               <span className={`win-source-tag ${track.source}`}>
                 {track.source === 'local'
                   ? track.format || '本地'
+                  : track.source === 'cloud'
+                  ? track.format || '私有云'
                   : track.source === 'netease'
                   ? '网易云'
                   : track.source === 'qq'

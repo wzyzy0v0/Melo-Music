@@ -1,7 +1,9 @@
+use base64::Engine as _;
+use lofty::config::WriteOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
-use lofty::picture::MimeType;
+use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::probe::Probe;
-use lofty::tag::{Accessor, ItemKey};
+use lofty::tag::{Accessor, ItemKey, Tag};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -30,6 +32,17 @@ pub struct LocalTrack {
 }
 
 fn is_audio_file(path: &Path) -> bool {
+    if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+        // Skip macOS AppleDouble metadata files (._*) and hidden dotfiles
+        if name.starts_with("._") || name.starts_with('.') {
+            return false;
+        }
+    }
+    if let Ok(meta) = std::fs::metadata(path) {
+        if meta.len() < 1024 {
+            return false;
+        }
+    }
     path.extension()
         .and_then(|s| s.to_str())
         .map(|ext| AUDIO_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
@@ -229,4 +242,79 @@ pub fn read_local_lyrics(audio_path: &str) -> Option<String> {
         }
     }
     None
+}
+
+pub fn write_local_tags(
+    audio_path: &str,
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    cover_bytes: Option<Vec<u8>>,
+    cover_cache_dir: &Path,
+) -> Result<LocalTrack, String> {
+    let path = Path::new(audio_path);
+    if !path.exists() {
+        return Err("本地音频文件不存在".to_string());
+    }
+
+    let mut tagged = Probe::open(path)
+        .map_err(|e| format!("打开音频失败: {}", e))?
+        .read()
+        .map_err(|e| format!("读取音频标签失败: {}", e))?;
+
+    let tag_type = tagged.primary_tag_type();
+    if tagged.primary_tag().is_none() {
+        tagged.insert_tag(Tag::new(tag_type));
+    }
+    let tag = tagged
+        .primary_tag_mut()
+        .ok_or_else(|| "当前音频格式暂不支持写入标签".to_string())?;
+
+    if let Some(t) = title {
+        let v = t.trim();
+        if !v.is_empty() {
+            tag.set_title(v.to_string());
+        }
+    }
+    if let Some(a) = artist {
+        let v = a.trim();
+        if !v.is_empty() {
+            tag.set_artist(v.to_string());
+        }
+    }
+    if let Some(al) = album {
+        let v = al.trim();
+        if !v.is_empty() {
+            tag.set_album(v.to_string());
+        }
+    }
+
+    if let Some(bytes) = cover_bytes {
+        if bytes.len() > 256 {
+            let mut cursor = std::io::Cursor::new(bytes);
+            let mut pic = Picture::from_reader(&mut cursor)
+                .map_err(|e| format!("识别封面图片格式失败: {}", e))?;
+            pic.set_pic_type(PictureType::CoverFront);
+            tag.remove_picture_type(PictureType::CoverFront);
+            tag.push_picture(pic);
+        }
+    }
+
+    tagged
+        .save_to_path(path, WriteOptions::default())
+        .map_err(|e| format!("写入音频标签失败: {}", e))?;
+
+    let _ = std::fs::create_dir_all(cover_cache_dir);
+    parse_audio_file(path, cover_cache_dir).ok_or_else(|| "重新解析音频失败".to_string())
+}
+
+pub fn decode_cover_base64_or_file(cover_input: &str) -> Result<Vec<u8>, String> {
+    let trimmed = cover_input.trim();
+    if let Some(idx) = trimmed.find("base64,") {
+        let b64 = &trimmed[idx + 7..];
+        return base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| format!("封面 Base64 解码失败: {}", e));
+    }
+    std::fs::read(trimmed).map_err(|e| format!("读取封面文件失败: {}", e))
 }

@@ -1,11 +1,41 @@
+import { listen } from '@tauri-apps/api/event';
 import {
   downloadAudioFile,
+  isTauri,
   lxApi,
   neteaseApi,
   revealInExplorer,
 } from './api';
 import { usePlayerStore } from '../store/playerStore';
 import type { Track } from '../types/music';
+
+let progressListenerAttached = false;
+
+function ensureDownloadProgressListener() {
+  if (progressListenerAttached || !isTauri()) return;
+  progressListenerAttached = true;
+  listen<{
+    taskId: string;
+    downloadedBytes: number;
+    totalBytes: number;
+    percent: number;
+  }>('download-progress', (event) => {
+    const p = event.payload;
+    if (!p?.taskId) return;
+    usePlayerStore.setState((s) => ({
+      downloadTasks: s.downloadTasks.map((t) =>
+        t.id === p.taskId && t.status === 'downloading'
+          ? {
+              ...t,
+              progress: p.percent,
+              downloadedBytes: p.downloadedBytes,
+              totalBytes: p.totalBytes,
+            }
+          : t
+      ),
+    }));
+  }).catch(() => {});
+}
 
 export async function toggleLikeTrack(track: Track) {
   const store = usePlayerStore.getState();
@@ -49,11 +79,15 @@ export async function downloadTrackToLocal(track: Track) {
     return;
   }
 
+  ensureDownloadProgressListener();
   const taskId = `dl_${track.id}`;
   store.upsertDownloadTask({
     id: taskId,
     track,
     status: 'downloading',
+    progress: 0,
+    downloadedBytes: 0,
+    totalBytes: 0,
     createdAt: Date.now(),
   });
   store.showToast(`开始下载：${track.title}`);
@@ -107,11 +141,12 @@ export async function downloadTrackToLocal(track: Track) {
     }
 
     const filename = `${track.artist} - ${track.title}.${ext}`;
-    const savedPath = await downloadAudioFile(url, filename);
+    const savedPath = await downloadAudioFile(url, filename, taskId);
     store.upsertDownloadTask({
       id: taskId,
       track: { ...track, localPath: savedPath, format: ext.toUpperCase() },
       status: 'done',
+      progress: 100,
       format: ext.toUpperCase(),
       savedPath,
       createdAt: Date.now(),

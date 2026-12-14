@@ -343,21 +343,48 @@ async function detectEnvironment() {
   };
 }
 
+function getStemCacheLimitBytes() {
+  try {
+    const cfgPath = path.join(BASE_DIR, 'cache-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+      const maxBytes = Number(parsed?.maxBytes);
+      if (maxBytes === 0) return 0; // Unlimited
+      if (Number.isFinite(maxBytes) && maxBytes > 0) {
+        return Math.max(180 * 1024 * 1024, Math.floor(maxBytes * 0.25));
+      }
+    }
+  } catch {}
+  return 512 * 1024 * 1024;
+}
+
 function pruneOldCache() {
   if (!fs.existsSync(STEMS_CACHE_DIR)) return;
+  const maxBytes = getStemCacheLimitBytes();
+  if (maxBytes === 0) return; // User set unlimited cache
   const dirs = fs
     .readdirSync(STEMS_CACHE_DIR, { withFileTypes: true })
     .filter((d) => d.isDirectory())
     .map((d) => {
       const full = path.join(STEMS_CACHE_DIR, d.name);
-      return { full, mtime: fs.statSync(full).mtimeMs };
+      let size = 0;
+      try {
+        for (const f of fs.readdirSync(full)) {
+          try { size += fs.statSync(path.join(full, f)).size; } catch {}
+        }
+      } catch {}
+      return { full, size, mtime: fs.statSync(full).mtimeMs };
     })
     .sort((a, b) => b.mtime - a.mtime);
 
-  for (let i = MAX_CACHED_STEMS; i < dirs.length; i++) {
-    try {
-      fs.rmSync(dirs[i].full, { recursive: true, force: true });
-    } catch {}
+  let used = 0;
+  for (let i = 0; i < dirs.length; i++) {
+    used += dirs[i].size;
+    if (used > maxBytes && i >= MAX_CACHED_STEMS) {
+      try {
+        fs.rmSync(dirs[i].full, { recursive: true, force: true });
+      } catch {}
+    }
   }
 }
 

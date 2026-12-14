@@ -44,6 +44,7 @@ export const Sidebar: React.FC = () => {
   const localPlaylists = usePlayerStore((s) => s.localPlaylists);
   const downloadTasks = usePlayerStore((s) => s.downloadTasks);
   const activeDownloadsCount = downloadTasks.filter((t) => t.status === 'downloading').length;
+  const cloudServers = usePlayerStore((s) => s.cloudServers);
   const visibleSources = usePlayerStore((s) => s.visibleSources);
   const sidebarOnlineCollapsed = usePlayerStore((s) => s.sidebarOnlineCollapsed);
   const setSidebarOnlineCollapsed = usePlayerStore((s) => s.setSidebarOnlineCollapsed);
@@ -100,9 +101,16 @@ export const Sidebar: React.FC = () => {
       icon: <PlugConnected20Regular />,
       status: activeLxReady ? 'online' : 'offline',
     },
+    {
+      sourceKey: 'cloud',
+      id: 'cloud',
+      label: cloudServers.length > 0 ? `私有云 · ${cloudServers.length} 台` : '私有云 / NAS',
+      icon: <Cloud20Regular />,
+      status: cloudServers.length > 0 ? 'online' : 'offline',
+    },
   ];
 
-  const onlineNav = allOnlineNav.filter((item) => visibleSources[item.sourceKey]);
+  const onlineNav = allOnlineNav.filter((item) => visibleSources[item.sourceKey] !== false);
 
   const renderItem = (item: NavEntry) => (
     <button

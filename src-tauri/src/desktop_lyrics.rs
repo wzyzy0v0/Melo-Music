@@ -565,7 +565,7 @@ mod win32_impl {
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowExW,
         FindWindowW, GetClassNameW, GetForegroundWindow, GetMessageW, GetSystemMetrics,
         GetWindowLongPtrW, GetWindowRect, IsWindowVisible, KillTimer, PostMessageW,
-        PostQuitMessage, RegisterClassExW, SetParent, SetTimer, SetWindowLongPtrW, SetWindowPos,
+        GetParent, PostQuitMessage, RegisterClassExW, SetParent, SetTimer, SetWindowLongPtrW, SetWindowPos,
         ShowWindow, TranslateMessage, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW,
         GWLP_HWNDPARENT, GWLP_USERDATA, GWL_EXSTYLE, GWL_STYLE, HTCAPTION, HTCLIENT, HWND_BOTTOM,
         HWND_NOTOPMOST, HWND_TOPMOST, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED,
@@ -1206,21 +1206,39 @@ mod win32_impl {
                 if is_taskbar {
                     let tray = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null())
                         .unwrap_or(HWND(std::ptr::null_mut()));
+                    let mut attached_ok = false;
                     if !tray.0.is_null() {
                         if !self.attached_to_taskbar || self.attached_taskbar_hwnd != tray.0 as isize {
                             let mut st = GetWindowLongPtrW(self.hwnd, GWL_STYLE) as u32;
                             st = (st & !WS_POPUP.0) | WS_CHILD.0;
                             SetWindowLongPtrW(self.hwnd, GWL_STYLE, st as isize);
                             let _ = SetParent(self.hwnd, tray);
+                        }
+                        // Verify Windows actually accepted Shell_TrayWnd as parent (WS_EX_LAYERED child can fail on Win11)
+                        let actual_parent = GetParent(self.hwnd).unwrap_or(HWND(std::ptr::null_mut()));
+                        if actual_parent == tray {
                             self.attached_to_taskbar = true;
                             self.attached_taskbar_hwnd = tray.0 as isize;
+                            attached_ok = true;
+                            let mut tr = RECT::default();
+                            if GetWindowRect(tray, &mut tr).is_ok() {
+                                self.last_tray_rect = tr;
+                                dst_x = screen_x - tr.left;
+                                dst_y = screen_y - tr.top;
+                            }
+                        } else {
+                            // Revert cleanly to top-level popup using screen coordinates so it never jumps to (14, 2)
+                            let mut st = GetWindowLongPtrW(self.hwnd, GWL_STYLE) as u32;
+                            st = (st & !WS_CHILD.0) | WS_POPUP.0;
+                            SetWindowLongPtrW(self.hwnd, GWL_STYLE, st as isize);
+                            let _ = SetParent(self.hwnd, HWND(std::ptr::null_mut()));
+                            self.attached_to_taskbar = false;
+                            self.attached_taskbar_hwnd = 0;
                         }
-                        let mut tr = RECT::default();
-                        if GetWindowRect(tray, &mut tr).is_ok() {
-                            self.last_tray_rect = tr;
-                            dst_x = screen_x - tr.left;
-                            dst_y = screen_y - tr.top;
-                        }
+                    }
+                    if !attached_ok {
+                        dst_x = screen_x;
+                        dst_y = screen_y;
                     }
                 } else if self.attached_to_taskbar {
                     let _ = SetParent(self.hwnd, HWND(std::ptr::null_mut()));

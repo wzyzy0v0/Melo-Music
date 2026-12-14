@@ -2,6 +2,7 @@ import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import type {
   AppleMusicStatus,
   BackdropMode,
+  CloudServerInfo,
   LxSourceInfo,
   LyricBundle,
   NeteaseProfile,
@@ -22,6 +23,13 @@ export function toAssetUrl(filePath?: string | null): string {
     return filePath;
   }
   return isTauri() ? convertFileSrc(filePath) : filePath;
+}
+
+/** Stream local audio files over local HTTP with full 206 Range + CORS support (avoids asset.localhost freeze) */
+export function toLocalAudioStreamUrl(filePath?: string | null): string {
+  if (!filePath) return '';
+  if (/^https?:\/\//i.test(filePath)) return filePath;
+  return `${SIDECAR_BASE}/api/local-audio?path=${encodeURIComponent(filePath)}`;
 }
 
 async function sidecarFetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -110,9 +118,54 @@ export async function getLocalLyrics(audioPath: string): Promise<string | null> 
   return invoke<string | null>('get_local_lyrics', { audioPath });
 }
 
-export async function downloadAudioFile(url: string, filename: string): Promise<string> {
+export async function writeLocalTrackTags(payload: {
+  audioPath: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  coverSource?: string;
+}): Promise<Track> {
+  if (!isTauri()) throw new Error('仅桌面端支持写入音频标签');
+  const item = await invoke<{
+    id: string;
+    path: string;
+    title: string;
+    artist: string;
+    album: string;
+    durationMs: number;
+    format: string;
+    bitrateKbps?: number;
+    sampleRateHz?: number;
+    bitDepth?: number;
+    lossless: boolean;
+    coverPath?: string;
+  }>('write_local_track_tags', payload);
+
+  return {
+    id: item.id,
+    source: 'local',
+    title: item.title,
+    artist: item.artist,
+    album: item.album,
+    durationMs: item.durationMs,
+    localPath: item.path,
+    localCoverPath: item.coverPath,
+    coverUrl: item.coverPath ? `${toAssetUrl(item.coverPath)}?t=${Date.now()}` : '',
+    format: item.format,
+    bitrateKbps: item.bitrateKbps,
+    sampleRateHz: item.sampleRateHz,
+    bitDepth: item.bitDepth,
+    lossless: item.lossless,
+  };
+}
+
+export async function downloadAudioFile(
+  url: string,
+  filename: string,
+  taskId?: string
+): Promise<string> {
   if (!isTauri()) throw new Error('仅桌面端支持下载到本地');
-  return invoke<string>('download_audio_file', { url, filename });
+  return invoke<string>('download_audio_file', { url, filename, taskId: taskId || null });
 }
 
 export async function revealInExplorer(path: string): Promise<void> {
@@ -166,6 +219,59 @@ export async function getCacheInfo(): Promise<{
 export async function clearCoverCache(): Promise<void> {
   if (!isTauri()) return;
   await invoke('clear_cover_cache');
+}
+
+export async function pruneCoverCache(maxBytes: number): Promise<void> {
+  if (!isTauri()) return;
+  await invoke('prune_cover_cache', { maxBytes: Math.max(0, Math.floor(maxBytes)) });
+}
+
+export interface NativeAudioOutputDevice {
+  id: string;
+  name: string;
+  isDefault: boolean;
+}
+
+export async function listNativeAudioOutputDevices(): Promise<NativeAudioOutputDevice[]> {
+  if (!isTauri()) return [];
+  try {
+    return await invoke<NativeAudioOutputDevice[]>('list_audio_output_devices');
+  } catch {
+    return [];
+  }
+}
+
+export async function setNativeAudioOutputDevice(deviceId: string): Promise<void> {
+  if (!isTauri()) return;
+  await invoke('set_audio_output_device', { deviceId });
+}
+
+export async function setMiniModeWindow(enabled: boolean): Promise<void> {
+  if (!isTauri()) return;
+  await invoke('set_mini_mode', { enabled });
+}
+
+export async function setGlobalHotkeysNative(
+  enabled: boolean,
+  bindings: Array<{ action: string; shortcut: string }>
+): Promise<{ registered: string[]; failed: string[] }> {
+  if (!isTauri()) return { registered: [], failed: [] };
+  return invoke('set_global_hotkeys', { enabled, bindings });
+}
+
+export async function moveFileToTrash(path: string): Promise<void> {
+  if (!isTauri()) throw new Error('仅桌面端支持移入回收站');
+  await invoke('move_file_to_trash', { path });
+}
+
+export async function writeTextFileNative(path: string, content: string): Promise<void> {
+  if (!isTauri()) throw new Error('仅桌面端支持写入文件');
+  await invoke('write_text_file', { path, content });
+}
+
+export async function readTextFileNative(path: string): Promise<string> {
+  if (!isTauri()) throw new Error('仅桌面端支持读取文件');
+  return invoke<string>('read_text_file', { path });
 }
 
 export async function syncSmtcMetadata(payload: {
@@ -705,11 +811,86 @@ export const extraLyricsApi = {
       }>;
     }>(`/api/lyrics/lrclib?${qs.toString()}`);
   },
-  kugou: (title: string, artist = '') =>
-    sidecarFetch<{
+  kugou: (title: string, artist = '', durationMs = 0) => {
+    const qs = new URLSearchParams({ title, artist });
+    if (durationMs > 10000) qs.set('durationMs', String(Math.round(durationMs)));
+    return sidecarFetch<{
       lrc: string;
-      item?: { id: string; title: string; artist: string; lrc: string } | null;
-    }>(`/api/lyrics/kugou?title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`),
+      item?: { id: string; title: string; artist: string; durationMs?: number; lrc: string } | null;
+    }>(`/api/lyrics/kugou?${qs.toString()}`);
+  },
+};
+
+export interface AudioCacheStats {
+  ok: boolean;
+  maxBytes: number;
+  audioCacheEnabled: boolean;
+  audioBytes: number;
+  audioFiles: number;
+  audioCacheDir: string;
+}
+
+export const cacheApi = {
+  stats: () => sidecarFetch<AudioCacheStats>('/api/cache/stats'),
+  setConfig: (payload: { maxBytes?: number; audioCacheEnabled?: boolean }) =>
+    sidecarFetch<AudioCacheStats>('/api/cache/config', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  clearAudioCache: () =>
+    sidecarFetch<{ ok: boolean }>('/api/cache/clear', { method: 'POST' }),
+  hasAudioCache: (key: string) =>
+    sidecarFetch<{ cached: boolean }>(`/api/cache/has?key=${encodeURIComponent(key)}`),
+};
+
+/* ==================== Private Cloud (WebDAV / Navidrome / Subsonic) ==================== */
+
+export const cloudLibraryApi = {
+  listServers: () => sidecarFetch<{ servers: CloudServerInfo[] }>('/api/cloud/servers'),
+  saveServer: (payload: {
+    id?: string;
+    name: string;
+    type: 'subsonic' | 'webdav';
+    url: string;
+    username?: string;
+    password?: string;
+    rootPath?: string;
+  }) =>
+    sidecarFetch<{ ok: boolean; server: CloudServerInfo; servers: CloudServerInfo[] }>(
+      '/api/cloud/servers',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  deleteServer: (id: string) =>
+    sidecarFetch<{ ok: boolean; servers: CloudServerInfo[] }>(
+      `/api/cloud/servers/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+  testConnection: (payload: {
+    serverId?: string;
+    type?: 'subsonic' | 'webdav';
+    url?: string;
+    username?: string;
+    password?: string;
+    rootPath?: string;
+  }) =>
+    sidecarFetch<{ ok: boolean; message?: string; error?: string }>('/api/cloud/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  browse: (serverId: string, relPath = '', q = '') => {
+    const qs = new URLSearchParams({ serverId });
+    if (relPath) qs.set('path', relPath);
+    if (q) qs.set('q', q);
+    return sidecarFetch<{
+      type: 'webdav' | 'subsonic';
+      dirs: Array<{ name: string; path: string }>;
+      tracks: Track[];
+      currentPath: string;
+    }>(`/api/cloud/browse?${qs.toString()}`);
+  },
 };
 
 export const lastFmApi = {
