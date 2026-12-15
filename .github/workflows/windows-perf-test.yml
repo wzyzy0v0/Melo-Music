@@ -153,18 +153,26 @@ jobs:
               if ($p.MainWindowHandle -ne 0) { $hwnd = $p.MainWindowHandle; break }
             }
             if ($hwnd -eq 0) { Save-Shot "perf-$tag-install-nowindow"; throw 'installer window never appeared' }
-            Start-Sleep -Seconds 3
+            Start-Sleep -Seconds 6
             Save-Shot "perf-$tag-install-1-terms"
-            Click-Frac $hwnd 0.116 0.78 'terms-checkbox'
-            Click-Frac $hwnd 0.78 0.87 'terms-accept'
-            Start-Sleep -Seconds 2
-            Save-Shot "perf-$tag-install-2-ready"
             $meloExe = Join-Path $env:INSTALL_DIR 'Melo.exe'
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
-            foreach ($fy in @(0.66, 0.62, 0.70, 0.58, 0.74)) {
+            # GUI 点击偶发不生效（run 49488191950 v1.2.0 协议勾选未中），整套序列最多重试 2 轮；
+            # 在已推进的页面上重复点击落点为空白区，相对安全。
+            foreach ($attempt in @(1, 2)) {
               if (Test-Path $meloExe) { break }
-              Click-Frac $hwnd 0.50 $fy "install-button-$fy"
-              Start-Sleep -Seconds 5
+              Log "Install GUI attempt $attempt"
+              Click-Frac $hwnd 0.50 0.05 'installer-titlebar-focus'
+              Click-Frac $hwnd 0.116 0.78 'terms-checkbox'
+              Start-Sleep -Seconds 1
+              Click-Frac $hwnd 0.78 0.87 'terms-accept'
+              Start-Sleep -Seconds 4
+              Save-Shot "perf-$tag-install-2-ready-a$attempt"
+              foreach ($fy in @(0.66, 0.66, 0.62, 0.70)) {
+                if (Test-Path $meloExe) { break }
+                Click-Frac $hwnd 0.50 $fy "install-button-$fy"
+                Start-Sleep -Seconds 5
+              }
             }
             $ok = $false
             for ($i = 0; $i -lt 36; $i++) {
@@ -414,6 +422,16 @@ jobs:
               Save-Shot "perf-$tag-post-agree"
               $v.alive_after_agree = [bool](Get-Process -Id $l1.pid -ErrorAction SilentlyContinue)
               Log "PERF|version=$tag|metric=disclaimer_agree_attempt|alive_after=$($v.alive_after_agree)"
+              # 强杀会丢同意状态（run 49488191950 实测 launch3 弹窗复现），等落盘后优雅关闭
+              Start-Sleep -Seconds 10
+              $p1 = Get-Process -Id $l1.pid -ErrorAction SilentlyContinue
+              if ($p1) { $p1.CloseMainWindow() | Out-Null }
+              for ($i = 0; $i -lt 10; $i++) {
+                if (-not (Get-Process -Id $l1.pid -ErrorAction SilentlyContinue)) { break }
+                Start-Sleep -Seconds 1
+              }
+              $v.graceful_exit_after_agree = -not [bool](Get-Process -Id $l1.pid -ErrorAction SilentlyContinue)
+              Log "Graceful exit after agree: $($v.graceful_exit_after_agree)"
               Kill-MeloTree; Start-Sleep -Seconds 5
 
               $l2 = Measure-Launch $tag 'launch2-warm'
