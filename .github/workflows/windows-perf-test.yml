@@ -198,6 +198,14 @@ jobs:
             }
             $sw.Stop()
             $alive = [bool](Get-Process -Id $proc.Id -ErrorAction SilentlyContinue)
+            $rectStr = ''
+            $pp = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+            if ($pp -and $pp.MainWindowHandle -ne 0) {
+              $wr = New-Object Win32P+RECT
+              [Win32P]::GetWindowRect($pp.MainWindowHandle, [ref]$wr) | Out-Null
+              $rectStr = "($($wr.Left),$($wr.Top))-($($wr.Right),$($wr.Bottom))"
+            }
+            Log "Window rect ($label): $rectStr"
             $r = [ordered]@{
               label = $label; pid = $proc.Id; alive = $alive; title = $title
               t_window_ms = if ($null -ne $tWindow) { [math]::Round($tWindow) } else { $null }
@@ -385,6 +393,27 @@ jobs:
               $l1 = Measure-Launch $tag 'launch1-first-after-install-clean-profile'
               $v.launches += $l1
               Save-Shot "perf-$tag-launch1"
+              # 首启有免责声明弹窗挡主界面（run 49487423259 截图实测，1024x768）：
+              # 等 UI 就绪后勾选 (247,594) -> 同意并继续 (760,594)，后续启动测真实主界面空闲态。
+              Log 'Waiting 8s for first-run UI, then agreeing disclaimer...'
+              Start-Sleep -Seconds 8
+              Save-Shot "perf-$tag-disclaimer"
+              $hwnd1 = (Get-Process -Id $l1.pid -ErrorAction SilentlyContinue).MainWindowHandle
+              if ($hwnd1) {
+                [Win32P]::SetForegroundWindow($hwnd1) | Out-Null
+                foreach ($pt in @(@(247, 594, 'disclaimer-checkbox'), @(760, 594, 'disclaimer-agree'))) {
+                  Log "Click $($pt[2]) at abs ($($pt[0]),$($pt[1]))"
+                  [Win32P]::SetCursorPos([int]$pt[0], [int]$pt[1]) | Out-Null
+                  Start-Sleep -Milliseconds 300
+                  [Win32P]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
+                  Start-Sleep -Milliseconds 80
+                  [Win32P]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
+                  Start-Sleep -Seconds 2
+                }
+              }
+              Save-Shot "perf-$tag-post-agree"
+              $v.alive_after_agree = [bool](Get-Process -Id $l1.pid -ErrorAction SilentlyContinue)
+              Log "PERF|version=$tag|metric=disclaimer_agree_attempt|alive_after=$($v.alive_after_agree)"
               Kill-MeloTree; Start-Sleep -Seconds 5
 
               $l2 = Measure-Launch $tag 'launch2-warm'
