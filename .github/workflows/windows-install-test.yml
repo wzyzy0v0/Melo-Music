@@ -1,0 +1,214 @@
+name: Windows Install Test
+
+# 用 GitHub Actions 的 Windows 机器测最新 Release 安装包能不能装、能启动、能卸干净。
+# 注意：Melo 安装器是自研 Tauri GUI 程序，没有静默安装参数
+# （installer/src-tauri/src/main.rs 只认 --uninstall，且也是 GUI），
+# 所以这里用窗口坐标点击自动化：勾协议 -> 同意并继续 -> 立即安装。
+# 若界面改版导致点不中，步骤会 FAIL 并上传截图 artifact 供排查。
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  install-test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      INSTALL_DIR: 'C:\Program Files\Melo'
+      SIDECAR_PORT: '41920'
+    steps:
+      - name: Download latest Release installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ 'User-Agent' = 'melo-install-test' }
+          if ('${{ github.event_name }}' -eq 'release') {
+            $rel = Invoke-RestMethod -Headers $headers -Uri 'https://api.github.com/repos/${{ github.repository }}/releases/tags/${{ github.event.release.tag_name }}'
+          } else {
+            $rel = Invoke-RestMethod -Headers $headers -Uri 'https://api.github.com/repos/${{ github.repository }}/releases/latest'
+          }
+          $asset = $rel.assets | Where-Object { $_.name -like 'Melo-Setup-*-x64.exe' } | Select-Object -First 1
+          if (-not $asset) { Write-Host "FAIL: no Melo-Setup-*-x64.exe asset in release $($rel.tag_name)"; exit 1 }
+          Write-Host "Release: $($rel.tag_name)  Asset: $($asset.name)  Size: $($asset.size)"
+          Invoke-WebRequest -Headers $headers -Uri $asset.browser_download_url -OutFile "$env:RUNNER_TEMP\setup.exe"
+          $f = Get-Item "$env:RUNNER_TEMP\setup.exe"
+          if ($f.Length -ne $asset.size) { Write-Host "FAIL: size mismatch $($f.Length) vs $($asset.size)"; exit 1 }
+          Write-Host "PASS: installer downloaded, size matches"
+
+      - name: Install via GUI automation (no silent mode exists)
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class Win32 {
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
+            public struct RECT { public int Left, Top, Right, Bottom; }
+          }
+          "@
+          function Click-Frac($hwnd, $fx, $fy, $label) {
+            $r = New-Object Win32+RECT
+            [Win32]::GetWindowRect($hwnd, [ref]$r) | Out-Null
+            $x = [int]($r.Left + ($r.Right - $r.Left) * $fx)
+            $y = [int]($r.Top + ($r.Bottom - $r.Top) * $fy)
+            Write-Host "Click $label at ($x,$y) window=($($r.Left),$($r.Top))-($($r.Right),$($r.Bottom))"
+            [Win32]::SetForegroundWindow($hwnd) | Out-Null
+            Start-Sleep -Milliseconds 300
+            [Win32]::SetCursorPos($x, $y) | Out-Null
+            [Win32]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
+            Start-Sleep -Milliseconds 80
+            [Win32]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
+            Start-Sleep -Milliseconds 600
+          }
+          function Save-Shot($name) {
+            try {
+              Add-Type -AssemblyName System.Drawing
+              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height)
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+              $bmp.Save("$env:RUNNER_TEMP\$name.png")
+              Write-Host "Screenshot saved: $name.png"
+            } catch { Write-Host "Screenshot failed: $_" }
+          }
+          $proc = Start-Process "$env:RUNNER_TEMP\setup.exe" -PassThru
+          $hwnd = [IntPtr]::Zero
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 1
+            $p = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+            if (-not $p) { Write-Host "FAIL: installer exited early"; exit 1 }
+            if ($p.MainWindowHandle -ne 0) { $hwnd = $p.MainWindowHandle; break }
+          }
+          if ($hwnd -eq 0) { Write-Host "FAIL: installer window never appeared"; Save-Shot 'install-nowindow'; exit 1 }
+          Start-Sleep -Seconds 3
+          Save-Shot 'install-1-terms'
+          # 协议弹窗：勾选同意（左下）-> 同意并继续（右下）
+          Click-Frac $hwnd 0.12 0.86 'terms-checkbox'
+          Click-Frac $hwnd 0.78 0.93 'terms-accept'
+          Start-Sleep -Seconds 1
+          Save-Shot 'install-2-ready'
+          # 立即安装（窗口中部主按钮），点不中就换几个高度重试
+          $meloExe = Join-Path $env:INSTALL_DIR 'Melo.exe'
+          foreach ($fy in @(0.60, 0.55, 0.65, 0.50, 0.70)) {
+            if (Test-Path $meloExe) { break }
+            Click-Frac $hwnd 0.50 $fy "install-button-$fy"
+            Start-Sleep -Seconds 5
+          }
+          $ok = $false
+          for ($i = 0; $i -lt 36; $i++) {
+            if (Test-Path $meloExe) { $ok = $true; break }
+            Start-Sleep -Seconds 5
+          }
+          Save-Shot 'install-3-done'
+          if (-not $ok) { Write-Host "FAIL: Melo.exe not found after install clicks"; exit 1 }
+          Write-Host "PASS: Melo.exe landed at $meloExe"
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+
+      - name: Verify installed files
+        shell: pwsh
+        run: |
+          $fail = 0
+          foreach ($rel in @('Melo.exe', 'Uninstall.exe', 'runtime\node.exe')) {
+            $p = Join-Path $env:INSTALL_DIR $rel
+            if (Test-Path $p) { Write-Host "PASS: $rel exists ($((Get-Item $p).Length) bytes)" }
+            else { Write-Host "FAIL: $rel missing"; $fail = 1 }
+          }
+          $reg = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Melo'
+          if (Test-Path $reg) {
+            $v = Get-ItemProperty $reg
+            Write-Host "PASS: uninstall registry entry, DisplayVersion=$($v.DisplayVersion)"
+          } else { Write-Host "FAIL: uninstall registry entry missing"; $fail = 1 }
+          exit $fail
+
+      - name: Launch Melo and check process + sidecar port
+        shell: pwsh
+        run: |
+          $meloExe = Join-Path $env:INSTALL_DIR 'Melo.exe'
+          $proc = Start-Process $meloExe -PassThru
+          Start-Sleep -Seconds 15
+          $alive = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+          if ($alive) { Write-Host "PASS: Melo process alive (pid $($proc.Id))" }
+          else { Write-Host "FAIL: Melo exited within 15s"; exit 1 }
+          $conn = Get-NetTCPConnection -LocalPort $env:SIDECAR_PORT -State Listen -ErrorAction SilentlyContinue
+          if ($conn) { Write-Host "PASS: sidecar listening on $($env:SIDECAR_PORT)" }
+          else { Write-Host "FAIL: nothing listening on sidecar port $($env:SIDECAR_PORT)" }
+          Stop-Process -Name 'Melo' -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.ExecutablePath -like '*\Melo\runtime\node.exe' } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          if (-not $conn) { exit 1 }
+
+      - name: Uninstall via GUI automation and verify clean
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class Win32U {
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
+            public struct RECT { public int Left, Top, Right, Bottom; }
+          }
+          "@
+          function Click-FracU($hwnd, $fx, $fy, $label) {
+            $r = New-Object Win32U+RECT
+            [Win32U]::GetWindowRect($hwnd, [ref]$r) | Out-Null
+            $x = [int]($r.Left + ($r.Right - $r.Left) * $fx)
+            $y = [int]($r.Top + ($r.Bottom - $r.Top) * $fy)
+            Write-Host "Click $label at ($x,$y)"
+            [Win32U]::SetForegroundWindow($hwnd) | Out-Null
+            Start-Sleep -Milliseconds 300
+            [Win32U]::SetCursorPos($x, $y) | Out-Null
+            [Win32U]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
+            Start-Sleep -Milliseconds 80
+            [Win32U]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
+            Start-Sleep -Milliseconds 600
+          }
+          $uninst = Join-Path $env:INSTALL_DIR 'Uninstall.exe'
+          $proc = Start-Process $uninst -ArgumentList '--uninstall' -PassThru
+          $hwnd = [IntPtr]::Zero
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 1
+            $p = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+            if (-not $p) { break }
+            if ($p.MainWindowHandle -ne 0) { $hwnd = $p.MainWindowHandle; break }
+          }
+          if ($hwnd -eq 0) { Write-Host "FAIL: uninstaller window never appeared"; exit 1 }
+          Start-Sleep -Seconds 3
+          # 确认卸载按钮（底部左侧主按钮），几个高度重试
+          foreach ($fy in @(0.72, 0.68, 0.76, 0.64)) {
+            if (-not (Test-Path (Join-Path $env:INSTALL_DIR 'Melo.exe'))) { break }
+            Click-FracU $hwnd 0.38 $fy "uninstall-button-$fy"
+            Start-Sleep -Seconds 5
+          }
+          $gone = $false
+          for ($i = 0; $i -lt 24; $i++) {
+            if (-not (Test-Path (Join-Path $env:INSTALL_DIR 'Melo.exe'))) { $gone = $true; break }
+            Start-Sleep -Seconds 5
+          }
+          if (-not $gone) { Write-Host "FAIL: Melo.exe still present after uninstall"; exit 1 }
+          Write-Host "PASS: Melo.exe removed"
+          $reg = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Melo'
+          if (Test-Path $reg) { Write-Host "FAIL: uninstall registry entry remains"; exit 1 }
+          Write-Host "PASS: registry entry removed, uninstall clean"
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-test-screenshots
+          path: ${{ runner.temp }}/*.png
+          if-no-files-found: ignore
