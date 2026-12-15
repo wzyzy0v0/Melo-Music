@@ -29,329 +29,323 @@ jobs:
           $script:ResultFile = "$env:RUNNER_TEMP\perf-results.json"
           $script:LogFile = "$env:RUNNER_TEMP\perf.log"
           function Log($msg) {
-            Write-Host $msg
-            Add-Content -Path $script:LogFile -Value $msg -Encoding utf8
+          Write-Host $msg
+          Add-Content -Path $script:LogFile -Value $msg -Encoding utf8
           }
           function Save-Results {
-            $script:Results | ConvertTo-Json -Depth 10 | Set-Content -Path $script:ResultFile -Encoding utf8
+          $script:Results | ConvertTo-Json -Depth 10 | Set-Content -Path $script:ResultFile -Encoding utf8
           }
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type @"
           using System;
           using System.Runtime.InteropServices;
           public class Win32P {
-            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
-            [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool repaint);
-            public struct RECT { public int Left, Top, Right, Bottom; }
+          [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+          [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+          [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+          [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
+          [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool repaint);
+          public struct RECT { public int Left, Top, Right, Bottom; }
           }
           "@
           function Save-Shot($name) {
-            try {
-              Add-Type -AssemblyName System.Drawing
-              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-              $bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height)
-              $g = [System.Drawing.Graphics]::FromImage($bmp)
-              $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-              $bmp.Save("$env:RUNNER_TEMP\$name.png")
-              Log "Screenshot saved: $name.png"
-            } catch { Log "Screenshot failed ($name): $_" }
+          try {
+          Add-Type -AssemblyName System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height)
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$env:RUNNER_TEMP\$name.png")
+          Log "Screenshot saved: $name.png"
+          } catch { Log "Screenshot failed ($name): $_" }
           }
           function Click-Frac($hwnd, $fx, $fy, $label) {
-            $r = New-Object Win32P+RECT
-            [Win32P]::GetWindowRect($hwnd, [ref]$r) | Out-Null
-            $x = [int]($r.Left + ($r.Right - $r.Left) * $fx)
-            $y = [int]($r.Top + ($r.Bottom - $r.Top) * $fy)
-            Log "Click $label at ($x,$y) window=($($r.Left),$($r.Top))-($($r.Right),$($r.Bottom))"
-            [Win32P]::SetForegroundWindow($hwnd) | Out-Null
-            Start-Sleep -Milliseconds 300
-            [Win32P]::SetCursorPos($x, $y) | Out-Null
-            [Win32P]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
-            Start-Sleep -Milliseconds 80
-            [Win32P]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
-            Start-Sleep -Milliseconds 600
+          $r = New-Object Win32P+RECT
+          [Win32P]::GetWindowRect($hwnd, [ref]$r) | Out-Null
+          $x = [int]($r.Left + ($r.Right - $r.Left) * $fx)
+          $y = [int]($r.Top + ($r.Bottom - $r.Top) * $fy)
+          Log "Click $label at ($x,$y) window=($($r.Left),$($r.Top))-($($r.Right),$($r.Bottom))"
+          [Win32P]::SetForegroundWindow($hwnd) | Out-Null
+          Start-Sleep -Milliseconds 300
+          [Win32P]::SetCursorPos($x, $y) | Out-Null
+          [Win32P]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
+          Start-Sleep -Milliseconds 80
+          [Win32P]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
+          Start-Sleep -Milliseconds 600
           }
           function Get-TreePids($rootPid) {
-            $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
-            $ids = @([int]$rootPid)
-            $frontier = @([int]$rootPid)
-            while ($frontier.Count -gt 0) {
-              $next = @()
-              foreach ($p in $all) {
-                if (($frontier -contains [int]$p.ParentProcessId) -and ($ids -notcontains [int]$p.ProcessId)) {
-                  $ids += [int]$p.ProcessId
-                  $next += [int]$p.ProcessId
-                }
-              }
-              $frontier = $next
-            }
-            # sidecar node 若父进程链已断，按路径补入
-            foreach ($p in $all) {
-              if ($p.ExecutablePath -like '*\Melo\runtime\node.exe' -and ($ids -notcontains [int]$p.ProcessId)) {
-                $ids += [int]$p.ProcessId
-              }
-            }
-            return $ids
+          $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+          $ids = @([int]$rootPid)
+          $frontier = @([int]$rootPid)
+          while ($frontier.Count -gt 0) {
+          $next = @()
+          foreach ($p in $all) {
+          if (($frontier -contains [int]$p.ParentProcessId) -and ($ids -notcontains [int]$p.ProcessId)) {
+          $ids += [int]$p.ProcessId
+          $next += [int]$p.ProcessId
+          }
+          }
+          $frontier = $next
+          }
+          foreach ($p in $all) {
+          if ($p.ExecutablePath -like '*\Melo\runtime\node.exe' -and ($ids -notcontains [int]$p.ProcessId)) {
+          $ids += [int]$p.ProcessId
+          }
+          }
+          return $ids
           }
           function Kill-MeloTree {
-            Get-Process -Name 'Melo' -ErrorAction SilentlyContinue | ForEach-Object {
-              foreach ($id in @(Get-TreePids $_.Id)) {
-                Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
-              }
-            }
-            Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
-              Where-Object { $_.ExecutablePath -like '*\Melo\runtime\node.exe' } |
-              ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-            Start-Sleep -Seconds 2
+          Get-Process -Name 'Melo' -ErrorAction SilentlyContinue | ForEach-Object {
+          foreach ($id in @(Get-TreePids $_.Id)) {
+          Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
+          }
+          }
+          Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+          Where-Object { $_.ExecutablePath -like '*\Melo\runtime\node.exe' } |
+          ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          Start-Sleep -Seconds 2
           }
           function Clean-Profile {
-            $removed = @()
-            foreach ($base in @($env:APPDATA, $env:LOCALAPPDATA)) {
-              if (-not $base -or -not (Test-Path $base)) { continue }
-              Get-ChildItem $base -Directory -ErrorAction SilentlyContinue |
-                Where-Object { $_.Name -like '*melo*' } |
-                ForEach-Object {
-                  Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
-                  $removed += $_.FullName
-                }
-            }
-            Log "Profile cleaned, removed: $($removed -join '; ')"
-            return $removed
+          $removed = @()
+          foreach ($base in @($env:APPDATA, $env:LOCALAPPDATA)) {
+          if (-not $base -or -not (Test-Path $base)) { continue }
+          Get-ChildItem $base -Directory -ErrorAction SilentlyContinue |
+          Where-Object { $_.Name -like '*melo*' } |
+          ForEach-Object {
+          Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+          $removed += $_.FullName
+          }
+          }
+          Log "Profile cleaned, removed: $($removed -join '; ')"
+          return $removed
           }
           function Test-Port($port) {
-            $client = New-Object System.Net.Sockets.TcpClient
-            try {
-              $iar = $client.BeginConnect('127.0.0.1', [int]$port, $null, $null)
-              if ($iar.AsyncWaitHandle.WaitOne(30)) {
-                $client.EndConnect($iar)
-                return $true
-              }
-              return $false
-            } catch { return $false } finally { $client.Close() }
+          $client = New-Object System.Net.Sockets.TcpClient
+          try {
+          $iar = $client.BeginConnect('127.0.0.1', [int]$port, $null, $null)
+          if ($iar.AsyncWaitHandle.WaitOne(30)) {
+          $client.EndConnect($iar)
+          return $true
+          }
+          return $false
+          } catch { return $false } finally { $client.Close() }
           }
           function Download-Installer($tag) {
-            $headers = @{ 'User-Agent' = 'melo-perf-test'; 'Authorization' = "Bearer $env:GH_TOKEN" }
-            $rel = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag"
-            $asset = $rel.assets | Where-Object { $_.name -like 'Melo-Setup-*-x64.exe' } | Select-Object -First 1
-            if (-not $asset) { throw "no Melo-Setup-*-x64.exe asset in release $tag" }
-            $out = "$env:RUNNER_TEMP\setup-$tag.exe"
-            Invoke-WebRequest -Headers @{ 'User-Agent' = 'melo-perf-test' } -Uri $asset.browser_download_url -OutFile $out
-            $f = Get-Item $out
-            if ($f.Length -ne $asset.size) { throw "size mismatch $($f.Length) vs $($asset.size)" }
-            Log "PERF|version=$tag|metric=installer|asset=$($asset.name)|bytes=$($asset.size)"
-            return @{ path = $out; asset = $asset.name; bytes = [int64]$asset.size }
+          $headers = @{ 'User-Agent' = 'melo-perf-test'; 'Authorization' = "Bearer $env:GH_TOKEN" }
+          $rel = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag"
+          $asset = $rel.assets | Where-Object { $_.name -like 'Melo-Setup-*-x64.exe' } | Select-Object -First 1
+          if (-not $asset) { throw "no Melo-Setup-*-x64.exe asset in release $tag" }
+          $out = "$env:RUNNER_TEMP\setup-$tag.exe"
+          Invoke-WebRequest -Headers @{ 'User-Agent' = 'melo-perf-test' } -Uri $asset.browser_download_url -OutFile $out
+          $f = Get-Item $out
+          if ($f.Length -ne $asset.size) { throw "size mismatch $($f.Length) vs $($asset.size)" }
+          Log "PERF|version=$tag|metric=installer|asset=$($asset.name)|bytes=$($asset.size)"
+          return @{ path = $out; asset = $asset.name; bytes = [int64]$asset.size }
           }
           function Install-Gui($tag, $setupPath) {
-            $proc = Start-Process $setupPath -PassThru
-            $hwnd = [IntPtr]::Zero
-            for ($i = 0; $i -lt 60; $i++) {
-              Start-Sleep -Seconds 1
-              $p = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
-              if (-not $p) { throw 'installer exited early' }
-              if ($p.MainWindowHandle -ne 0) { $hwnd = $p.MainWindowHandle; break }
-            }
-            if ($hwnd -eq 0) { Save-Shot "perf-$tag-install-nowindow"; throw 'installer window never appeared' }
-            Start-Sleep -Seconds 6
-            Save-Shot "perf-$tag-install-1-terms"
-            $meloExe = Join-Path $env:INSTALL_DIR 'Melo.exe'
-            $sw = [System.Diagnostics.Stopwatch]::StartNew()
-            # GUI 点击偶发不生效（run 49488191950 v1.2.0 协议勾选未中），整套序列最多重试 2 轮；
-            # 在已推进的页面上重复点击落点为空白区，相对安全。
-            foreach ($attempt in @(1, 2)) {
-              if (Test-Path $meloExe) { break }
-              Log "Install GUI attempt $attempt"
-              Click-Frac $hwnd 0.50 0.05 'installer-titlebar-focus'
-              Click-Frac $hwnd 0.116 0.78 'terms-checkbox'
-              Start-Sleep -Seconds 1
-              Click-Frac $hwnd 0.78 0.87 'terms-accept'
-              Start-Sleep -Seconds 4
-              Save-Shot "perf-$tag-install-2-ready-a$attempt"
-              foreach ($fy in @(0.66, 0.66, 0.62, 0.70)) {
-                if (Test-Path $meloExe) { break }
-                Click-Frac $hwnd 0.50 $fy "install-button-$fy"
-                Start-Sleep -Seconds 5
-              }
-            }
-            $ok = $false
-            for ($i = 0; $i -lt 36; $i++) {
-              $ready = (Test-Path $meloExe) -and (Test-Path (Join-Path $env:INSTALL_DIR 'Uninstall.exe')) -and (Test-Path (Join-Path $env:INSTALL_DIR 'runtime\node.exe'))
-              if ($ready) { $ok = $true; break }
-              Start-Sleep -Seconds 5
-            }
-            $sw.Stop()
-            Save-Shot "perf-$tag-install-3-done"
-            if (-not $ok) { throw 'Melo.exe / Uninstall.exe / runtime\node.exe not all present after install clicks' }
-            Start-Sleep -Seconds 3
-            $autoLaunched = [bool](Get-Process -Name 'Melo' -ErrorAction SilentlyContinue)
-            Log "PERF|version=$tag|metric=install|seconds=$([math]::Round($sw.Elapsed.TotalSeconds,1))|auto_launched=$autoLaunched"
-            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-            return @{ seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1); auto_launched = $autoLaunched }
+          $proc = Start-Process $setupPath -PassThru
+          $hwnd = [IntPtr]::Zero
+          for ($i = 0; $i -lt 60; $i++) {
+          Start-Sleep -Seconds 1
+          $p = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+          if (-not $p) { throw 'installer exited early' }
+          if ($p.MainWindowHandle -ne 0) { $hwnd = $p.MainWindowHandle; break }
+          }
+          if ($hwnd -eq 0) { Save-Shot "perf-$tag-install-nowindow"; throw 'installer window never appeared' }
+          Start-Sleep -Seconds 6
+          $meloExe = Join-Path $env:INSTALL_DIR 'Melo.exe'
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          foreach ($attempt in @(1, 2)) {
+          if (Test-Path $meloExe) { break }
+          Log "Install GUI attempt $attempt"
+          Click-Frac $hwnd 0.50 0.05 'installer-titlebar-focus'
+          Click-Frac $hwnd 0.116 0.78 'terms-checkbox'
+          Start-Sleep -Seconds 1
+          Click-Frac $hwnd 0.78 0.87 'terms-accept'
+          Start-Sleep -Seconds 4
+          Save-Shot "perf-$tag-install-2-ready-a$attempt"
+          foreach ($fy in @(0.66, 0.66, 0.62, 0.70)) {
+          if (Test-Path $meloExe) { break }
+          Click-Frac $hwnd 0.50 $fy "install-button-$fy"
+          Start-Sleep -Seconds 5
+          }
+          }
+          $ok = $false
+          for ($i = 0; $i -lt 36; $i++) {
+          $ready = (Test-Path $meloExe) -and (Test-Path (Join-Path $env:INSTALL_DIR 'Uninstall.exe')) -and (Test-Path (Join-Path $env:INSTALL_DIR 'runtime\node.exe'))
+          if ($ready) { $ok = $true; break }
+          Start-Sleep -Seconds 5
+          }
+          $sw.Stop()
+          Save-Shot "perf-$tag-install-3-done"
+          if (-not $ok) { throw 'Melo.exe / Uninstall.exe / runtime\node.exe not all present after install clicks' }
+          Start-Sleep -Seconds 3
+          $autoLaunched = [bool](Get-Process -Name 'Melo' -ErrorAction SilentlyContinue)
+          Log "PERF|version=$tag|metric=install|seconds=$([math]::Round($sw.Elapsed.TotalSeconds,1))|auto_launched=$autoLaunched"
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          return @{ seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1); auto_launched = $autoLaunched }
           }
           function Measure-Launch($tag, $label) {
-            $meloExe = Join-Path $env:INSTALL_DIR 'Melo.exe'
-            $sw = [System.Diagnostics.Stopwatch]::StartNew()
-            $proc = Start-Process $meloExe -WorkingDirectory $env:INSTALL_DIR -PassThru
-            $tWindow = $null; $tTitle = $null; $tPort = $null; $title = ''
-            while ($sw.Elapsed.TotalSeconds -lt 60) {
-              $p = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
-              if (-not $p) { break }
-              if ($null -eq $tWindow -and $p.MainWindowHandle -ne 0) { $tWindow = $sw.Elapsed.TotalMilliseconds }
-              if ($null -eq $tTitle -and $p.MainWindowTitle) { $tTitle = $sw.Elapsed.TotalMilliseconds; $title = $p.MainWindowTitle }
-              if ($null -eq $tPort -and (Test-Port $env:SIDECAR_PORT)) { $tPort = $sw.Elapsed.TotalMilliseconds }
-              if ($null -ne $tWindow -and $null -ne $tTitle -and $null -ne $tPort) { break }
-              if ($null -ne $tWindow -and $sw.Elapsed.TotalMilliseconds -gt ($tWindow + 20000)) { break }
-              Start-Sleep -Milliseconds 50
-            }
-            $sw.Stop()
-            $alive = [bool](Get-Process -Id $proc.Id -ErrorAction SilentlyContinue)
-            $rectStr = ''
-            $pp = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
-            if ($pp -and $pp.MainWindowHandle -ne 0) {
-              $wr = New-Object Win32P+RECT
-              [Win32P]::GetWindowRect($pp.MainWindowHandle, [ref]$wr) | Out-Null
-              $rectStr = "($($wr.Left),$($wr.Top))-($($wr.Right),$($wr.Bottom))"
-            }
-            Log "Window rect ($label): $rectStr"
-            $r = [ordered]@{
-              label = $label; pid = $proc.Id; alive = $alive; title = $title
-              t_window_ms = if ($null -ne $tWindow) { [math]::Round($tWindow) } else { $null }
-              t_title_ms = if ($null -ne $tTitle) { [math]::Round($tTitle) } else { $null }
-              t_sidecar_port_ms = if ($null -ne $tPort) { [math]::Round($tPort) } else { $null }
-            }
-            Log "PERF|version=$tag|metric=launch|label=$label|t_window_ms=$($r.t_window_ms)|t_title_ms=$($r.t_title_ms)|t_sidecar_port_ms=$($r.t_sidecar_port_ms)|title=$title|alive=$alive"
-            return $r
+          $meloExe = Join-Path $env:INSTALL_DIR 'Melo.exe'
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          $proc = Start-Process $meloExe -WorkingDirectory $env:INSTALL_DIR -PassThru
+          $tWindow = $null; $tTitle = $null; $tPort = $null; $title = ''
+          while ($sw.Elapsed.TotalSeconds -lt 60) {
+          $p = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+          if (-not $p) { break }
+          if ($null -eq $tWindow -and $p.MainWindowHandle -ne 0) { $tWindow = $sw.Elapsed.TotalMilliseconds }
+          if ($null -eq $tTitle -and $p.MainWindowTitle) { $tTitle = $sw.Elapsed.TotalMilliseconds; $title = $p.MainWindowTitle }
+          if ($null -eq $tPort -and (Test-Port $env:SIDECAR_PORT)) { $tPort = $sw.Elapsed.TotalMilliseconds }
+          if ($null -ne $tWindow -and $null -ne $tTitle -and $null -ne $tPort) { break }
+          if ($null -ne $tWindow -and $sw.Elapsed.TotalMilliseconds -gt ($tWindow + 20000)) { break }
+          Start-Sleep -Milliseconds 50
+          }
+          $sw.Stop()
+          $alive = [bool](Get-Process -Id $proc.Id -ErrorAction SilentlyContinue)
+          $rectStr = ''
+          $pp = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+          if ($pp -and $pp.MainWindowHandle -ne 0) {
+          $wr = New-Object Win32P+RECT
+          [Win32P]::GetWindowRect($pp.MainWindowHandle, [ref]$wr) | Out-Null
+          $rectStr = "($($wr.Left),$($wr.Top))-($($wr.Right),$($wr.Bottom))"
+          }
+          Log "Window rect ($label): $rectStr"
+          $r = [ordered]@{
+          label = $label; pid = $proc.Id; alive = $alive; title = $title
+          t_window_ms = if ($null -ne $tWindow) { [math]::Round($tWindow) } else { $null }
+          t_title_ms = if ($null -ne $tTitle) { [math]::Round($tTitle) } else { $null }
+          t_sidecar_port_ms = if ($null -ne $tPort) { [math]::Round($tPort) } else { $null }
+          }
+          Log "PERF|$tag|launch|$label|t_window_ms=$($r.t_window_ms)|t_title_ms=$($r.t_title_ms)|t_sidecar_ms=$($r.t_sidecar_port_ms)|title=$title|alive=$alive"
+          return $r
           }
           function Get-CpuSnapshot($rootPid) {
-            $snap = @{}
-            foreach ($id in @(Get-TreePids $rootPid)) {
-              $p = Get-Process -Id $id -ErrorAction SilentlyContinue
-              if ($p) {
-                try { $snap[$id] = @{ name = $p.ProcessName; cpu_s = $p.TotalProcessorTime.TotalSeconds } } catch {}
-              }
-            }
-            return $snap
+          $snap = @{}
+          foreach ($id in @(Get-TreePids $rootPid)) {
+          $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+          if ($p) {
+          try { $snap[$id] = @{ name = $p.ProcessName; cpu_s = $p.TotalProcessorTime.TotalSeconds } } catch {}
+          }
+          }
+          return $snap
           }
           function Sample-Period($tag, $label, $rootPid, $seconds, $hwnd) {
-            $cpu0 = Get-CpuSnapshot $rootPid
-            $sw = [System.Diagnostics.Stopwatch]::StartNew()
-            $samples = @()
-            $acted = @{}
-            while ($sw.Elapsed.TotalSeconds -lt $seconds) {
-              if ($hwnd -and $hwnd -ne [IntPtr]::Zero) {
-                $t = [int]$sw.Elapsed.TotalSeconds
-                if (($t -eq 2 -or $t -eq 5 -or $t -eq 8) -and -not $acted[$t]) {
-                  $acted[$t] = $true
-                  $r = New-Object Win32P+RECT
-                  [Win32P]::GetWindowRect($hwnd, [ref]$r) | Out-Null
-                  $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
-                  if ($t -eq 5) { [Win32P]::MoveWindow($hwnd, $r.Left, $r.Top, $w, $h, $true) | Out-Null }
-                  else { [Win32P]::MoveWindow($hwnd, $r.Left, $r.Top, [int]($w * 0.85), [int]($h * 0.85), $true) | Out-Null }
-                  Click-Frac $hwnd 0.50 0.02 "titlebar-$t"
-                  Log "Interaction action at ${t}s (resize + titlebar click)"
-                }
-              }
-              $cats = @{ Melo = 0.0; WebView2 = 0.0; node = 0.0; other = 0.0 }
-              $priv = 0.0; $count = 0
-              foreach ($id in @(Get-TreePids $rootPid)) {
-                $p = Get-Process -Id $id -ErrorAction SilentlyContinue
-                if (-not $p) { continue }
-                $mb = $p.WorkingSet64 / 1MB
-                $priv += $p.PrivateMemorySize64 / 1MB
-                $count++
-                switch ($p.ProcessName) {
-                  'Melo' { $cats.Melo += $mb }
-                  'msedgewebview2' { $cats.WebView2 += $mb }
-                  'node' { $cats.node += $mb }
-                  default { $cats.other += $mb }
-                }
-              }
-              $total = $cats.Melo + $cats.WebView2 + $cats.node + $cats.other
-              $samples += @{ total = $total; Melo = $cats.Melo; WebView2 = $cats.WebView2; node = $cats.node; other = $cats.other; private = $priv; procs = $count }
-              Start-Sleep -Seconds 2
-            }
-            $sw.Stop()
-            $cpu1 = Get-CpuSnapshot $rootPid
-            $cpuDelta = 0.0; $cpuByName = @{}
-            foreach ($id in $cpu1.Keys) {
-              if ($cpu0.ContainsKey($id)) {
-                $d = $cpu1[$id].cpu_s - $cpu0[$id].cpu_s
-                if ($d -lt 0) { $d = 0 }
-                $cpuDelta += $d
-                $n = $cpu1[$id].name
-                if (-not $cpuByName.ContainsKey($n)) { $cpuByName[$n] = 0.0 }
-                $cpuByName[$n] += $d
-              }
-            }
-            $elapsed = $sw.Elapsed.TotalSeconds
-            $cores = [int]$env:NUMBER_OF_PROCESSORS
-            function Stat($key) {
-              $vals = @($samples | ForEach-Object { $_[$key] })
-              return [ordered]@{
-                avg_mb = [math]::Round(($vals | Measure-Object -Average).Average, 1)
-                peak_mb = [math]::Round(($vals | Measure-Object -Maximum).Maximum, 1)
-                last_mb = [math]::Round($vals[-1], 1)
-              }
-            }
-            $r = [ordered]@{
-              label = $label; seconds = [math]::Round($elapsed, 1); samples = $samples.Count
-              proc_count_last = $samples[-1].procs
-              working_set = [ordered]@{ total = Stat 'total'; Melo = Stat 'Melo'; WebView2 = Stat 'WebView2'; node = Stat 'node'; other = Stat 'other' }
-              private_total = Stat 'private'
-              cpu_delta_s = [math]::Round($cpuDelta, 2)
-              cpu_pct_one_core = [math]::Round($cpuDelta / $elapsed * 100, 2)
-              cpu_pct_machine = [math]::Round($cpuDelta / $elapsed / $cores * 100, 2)
-              cpu_by_name_s = $cpuByName
-            }
-            Log "PERF|version=$tag|metric=sample|label=$label|seconds=$($r.seconds)|ws_total_avg_mb=$($r.working_set.total.avg_mb)|ws_total_peak_mb=$($r.working_set.total.peak_mb)|ws_Melo_avg_mb=$($r.working_set.Melo.avg_mb)|ws_WebView2_avg_mb=$($r.working_set.WebView2.avg_mb)|ws_node_avg_mb=$($r.working_set.node.avg_mb)|ws_other_avg_mb=$($r.working_set.other.avg_mb)|private_avg_mb=$($r.private_total.avg_mb)|procs=$($r.proc_count_last)|cpu_pct_one_core=$($r.cpu_pct_one_core)|cpu_pct_machine=$($r.cpu_pct_machine)"
-            return $r
+          $cpu0 = Get-CpuSnapshot $rootPid
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          $samples = @()
+          $acted = @{}
+          while ($sw.Elapsed.TotalSeconds -lt $seconds) {
+          if ($hwnd -and $hwnd -ne [IntPtr]::Zero) {
+          $t = [int]$sw.Elapsed.TotalSeconds
+          if (($t -eq 2 -or $t -eq 5 -or $t -eq 8) -and -not $acted[$t]) {
+          $acted[$t] = $true
+          $r = New-Object Win32P+RECT
+          [Win32P]::GetWindowRect($hwnd, [ref]$r) | Out-Null
+          $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
+          if ($t -eq 5) { [Win32P]::MoveWindow($hwnd, $r.Left, $r.Top, $w, $h, $true) | Out-Null }
+          else { [Win32P]::MoveWindow($hwnd, $r.Left, $r.Top, [int]($w * 0.85), [int]($h * 0.85), $true) | Out-Null }
+          Click-Frac $hwnd 0.50 0.02 "titlebar-$t"
+          }
+          }
+          $cats = @{ Melo = 0.0; WebView2 = 0.0; node = 0.0; other = 0.0 }
+          $priv = 0.0; $count = 0
+          foreach ($id in @(Get-TreePids $rootPid)) {
+          $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+          if (-not $p) { continue }
+          $mb = $p.WorkingSet64 / 1MB
+          $priv += $p.PrivateMemorySize64 / 1MB
+          $count++
+          switch ($p.ProcessName) {
+          'Melo' { $cats.Melo += $mb }
+          'msedgewebview2' { $cats.WebView2 += $mb }
+          'node' { $cats.node += $mb }
+          default { $cats.other += $mb }
+          }
+          }
+          $total = $cats.Melo + $cats.WebView2 + $cats.node + $cats.other
+          $samples += @{ total = $total; Melo = $cats.Melo; WebView2 = $cats.WebView2; node = $cats.node; other = $cats.other; private = $priv; procs = $count }
+          Start-Sleep -Seconds 2
+          }
+          $sw.Stop()
+          $cpu1 = Get-CpuSnapshot $rootPid
+          $cpuDelta = 0.0; $cpuByName = @{}
+          foreach ($id in $cpu1.Keys) {
+          if ($cpu0.ContainsKey($id)) {
+          $d = $cpu1[$id].cpu_s - $cpu0[$id].cpu_s
+          if ($d -lt 0) { $d = 0 }
+          $cpuDelta += $d
+          $n = $cpu1[$id].name
+          if (-not $cpuByName.ContainsKey($n)) { $cpuByName[$n] = 0.0 }
+          $cpuByName[$n] += $d
+          }
+          }
+          $elapsed = $sw.Elapsed.TotalSeconds
+          $cores = [int]$env:NUMBER_OF_PROCESSORS
+          function Stat($key) {
+          $vals = @($samples | ForEach-Object { $_[$key] })
+          return [ordered]@{
+          avg_mb = [math]::Round(($vals | Measure-Object -Average).Average, 1)
+          peak_mb = [math]::Round(($vals | Measure-Object -Maximum).Maximum, 1)
+          last_mb = [math]::Round($vals[-1], 1)
+          }
+          }
+          $r = [ordered]@{
+          label = $label; seconds = [math]::Round($elapsed, 1); samples = $samples.Count
+          proc_count_last = $samples[-1].procs
+          working_set = [ordered]@{ total = Stat 'total'; Melo = Stat 'Melo'; WebView2 = Stat 'WebView2'; node = Stat 'node'; other = Stat 'other' }
+          private_total = Stat 'private'
+          cpu_delta_s = [math]::Round($cpuDelta, 2)
+          cpu_pct_one_core = [math]::Round($cpuDelta / $elapsed * 100, 2)
+          cpu_pct_machine = [math]::Round($cpuDelta / $elapsed / $cores * 100, 2)
+          cpu_by_name_s = $cpuByName
+          }
+          Log "PERF|$tag|sample|$label|s=$($r.seconds)|ws_avg=$($r.working_set.total.avg_mb)|ws_peak=$($r.working_set.total.peak_mb)|Melo=$($r.working_set.Melo.avg_mb)|WebView2=$($r.working_set.WebView2.avg_mb)|node=$($r.working_set.node.avg_mb)|other=$($r.working_set.other.avg_mb)|priv=$($r.private_total.avg_mb)|procs=$($r.proc_count_last)|cpu1core%=$($r.cpu_pct_one_core)|cpuMachine%=$($r.cpu_pct_machine)"
+          return $r
           }
           function Uninstall-Melo($tag) {
-            Kill-MeloTree
-            $meloExe = Join-Path $env:INSTALL_DIR 'Melo.exe'
-            if (-not (Test-Path $meloExe)) { return 'already-gone' }
-            $method = 'gui'
-            try {
-              $uninst = Join-Path $env:INSTALL_DIR 'Uninstall.exe'
-              $proc = Start-Process $uninst -ArgumentList '--uninstall' -PassThru
-              $hwnd = [IntPtr]::Zero
-              for ($i = 0; $i -lt 30; $i++) {
-                Start-Sleep -Seconds 1
-                $p = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
-                if (-not $p) { break }
-                if ($p.MainWindowHandle -ne 0) { $hwnd = $p.MainWindowHandle; break }
-              }
-              if ($hwnd -ne 0) {
-                Start-Sleep -Seconds 3
-                Save-Shot "perf-$tag-uninstall-1"
-                foreach ($fy in @(0.77, 0.73, 0.81, 0.69)) {
-                  if (-not (Test-Path $meloExe)) { break }
-                  Click-Frac $hwnd 0.42 $fy "uninstall-button-$fy"
-                  Start-Sleep -Seconds 5
-                }
-                for ($i = 0; $i -lt 12; $i++) {
-                  if (-not (Test-Path $meloExe)) { break }
-                  Start-Sleep -Seconds 5
-                }
-                Save-Shot "perf-$tag-uninstall-2"
-              }
-              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-            } catch { Log "GUI uninstall error: $_" }
-            if (Test-Path $meloExe) {
-              $method = 'manual-fallback'
-              Log "GUI uninstall did not remove Melo.exe, falling back to manual removal"
-              Kill-MeloTree
-              Remove-Item $env:INSTALL_DIR -Recurse -Force -ErrorAction SilentlyContinue
-              Remove-Item 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Melo' -Recurse -Force -ErrorAction SilentlyContinue
-            }
-            $gone = -not (Test-Path $meloExe)
-            Log "PERF|version=$tag|metric=uninstall|method=$method|melo_exe_gone=$gone"
-            if (-not $gone) { throw 'Melo.exe still present after uninstall + manual fallback' }
-            return $method
+          Kill-MeloTree
+          $meloExe = Join-Path $env:INSTALL_DIR 'Melo.exe'
+          if (-not (Test-Path $meloExe)) { return 'already-gone' }
+          $method = 'gui'
+          try {
+          $uninst = Join-Path $env:INSTALL_DIR 'Uninstall.exe'
+          $proc = Start-Process $uninst -ArgumentList '--uninstall' -PassThru
+          $hwnd = [IntPtr]::Zero
+          for ($i = 0; $i -lt 30; $i++) {
+          Start-Sleep -Seconds 1
+          $p = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+          if (-not $p) { break }
+          if ($p.MainWindowHandle -ne 0) { $hwnd = $p.MainWindowHandle; break }
+          }
+          if ($hwnd -ne 0) {
+          Start-Sleep -Seconds 3
+          Save-Shot "perf-$tag-uninstall-1"
+          foreach ($fy in @(0.77, 0.73, 0.81, 0.69)) {
+          if (-not (Test-Path $meloExe)) { break }
+          Click-Frac $hwnd 0.42 $fy "uninstall-button-$fy"
+          Start-Sleep -Seconds 5
+          }
+          for ($i = 0; $i -lt 12; $i++) {
+          if (-not (Test-Path $meloExe)) { break }
+          Start-Sleep -Seconds 5
+          }
+          Save-Shot "perf-$tag-uninstall-2"
+          }
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          } catch { Log "GUI uninstall error: $_" }
+          if (Test-Path $meloExe) {
+          $method = 'manual-fallback'
+          Log "GUI uninstall did not remove Melo.exe, falling back to manual removal"
+          Kill-MeloTree
+          Remove-Item $env:INSTALL_DIR -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Melo' -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          $gone = -not (Test-Path $meloExe)
+          Log "PERF|version=$tag|metric=uninstall|method=$method|melo_exe_gone=$gone"
+          if (-not $gone) { throw 'Melo.exe still present after uninstall + manual fallback' }
+          return $method
           }
 
-          # ---- runner specs ----
           $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
           $cs = Get-CimInstance Win32_ComputerSystem
           $os = Get-CimInstance Win32_OperatingSystem
@@ -359,114 +353,110 @@ jobs:
           $snd = @(Get-CimInstance Win32_SoundDevice -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
           $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $script:Results = [ordered]@{
-            started_utc = (Get-Date).ToUniversalTime().ToString('o')
-            runner = [ordered]@{
-              image_os = $env:ImageOS; image_version = $env:ImageVersion
-              cpu = $cpu.Name; cores = $cpu.NumberOfCores; logical = $cpu.NumberOfLogicalProcessors
-              number_of_processors_env = $env:NUMBER_OF_PROCESSORS
-              ram_gb = [math]::Round($cs.TotalPhysicalMemory / 1GB, 1)
-              os = $os.Caption; os_build = $os.BuildNumber
-              gpu = $gpu; sound_devices = $snd
-              screen = "$($screen.Width)x$($screen.Height)"
-            }
-            versions = @()
+          started_utc = (Get-Date).ToUniversalTime().ToString('o')
+          runner = [ordered]@{
+          image_os = $env:ImageOS; image_version = $env:ImageVersion
+          cpu = $cpu.Name; cores = $cpu.NumberOfCores; logical = $cpu.NumberOfLogicalProcessors
+          number_of_processors_env = $env:NUMBER_OF_PROCESSORS
+          ram_gb = [math]::Round($cs.TotalPhysicalMemory / 1GB, 1)
+          os = $os.Caption; os_build = $os.BuildNumber
+          gpu = $gpu; sound_devices = $snd
+          screen = "$($screen.Width)x$($screen.Height)"
           }
-          Log "RUNNER|image=$($env:ImageOS) $($env:ImageVersion)|cpu=$($cpu.Name)|cores=$($cpu.NumberOfCores)|logical=$($cpu.NumberOfLogicalProcessors)|ram_gb=$($script:Results.runner.ram_gb)|os=$($os.Caption) build $($os.BuildNumber)|gpu=$($gpu -join ';')|sound=$($snd -join ';')|screen=$($screen.Width)x$($screen.Height)"
+          versions = @()
+          }
+          Log "RUNNER|image=$($env:ImageOS) $($env:ImageVersion)|cpu=$($cpu.Name)|cores=$($cpu.NumberOfCores)|logical=$($cpu.NumberOfLogicalProcessors)|ram_gb=$($script:Results.runner.ram_gb)|os=$($os.Caption) $($os.BuildNumber)|gpu=$($gpu -join ';')|sound=$($snd -join ';')|screen=$($screen.Width)x$($screen.Height)"
           Save-Results
 
           $failures = 0
           foreach ($tag in @('v1.2.0', 'v1.1.1')) {
-            $v = [ordered]@{ tag = $tag; error = $null; launches = @(); samples = @() }
-            try {
-              Kill-MeloTree
-              $dl = Download-Installer $tag
-              $v.installer = $dl
-              $inst = Install-Gui $tag $dl.path
-              $v.install = $inst
-              $meloExe = Join-Path $env:INSTALL_DIR 'Melo.exe'
-              $dirFiles = @(Get-ChildItem $env:INSTALL_DIR -Recurse -File -ErrorAction SilentlyContinue)
-              $v.installed = [ordered]@{
-                melo_exe_bytes = (Get-Item $meloExe).Length
-                file_version = (Get-Item $meloExe).VersionInfo.FileVersion
-                dir_bytes = [int64](($dirFiles | Measure-Object Length -Sum).Sum)
-                file_count = $dirFiles.Count
-              }
-              $reg = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Melo'
-              if (Test-Path $reg) { $v.installed.registry_display_version = (Get-ItemProperty $reg).DisplayVersion }
-              Log "PERF|version=$tag|metric=installed|melo_exe_bytes=$($v.installed.melo_exe_bytes)|file_version=$($v.installed.file_version)|dir_bytes=$($v.installed.dir_bytes)|files=$($v.installed.file_count)|registry=$($v.installed.registry_display_version)"
-              Kill-MeloTree
-              $v.profile_removed_before_first_launch = @(Clean-Profile)
-              Start-Sleep -Seconds 3
+          $v = [ordered]@{ tag = $tag; error = $null; launches = @(); samples = @() }
+          try {
+          Kill-MeloTree
+          $dl = Download-Installer $tag
+          $v.installer = $dl
+          $inst = Install-Gui $tag $dl.path
+          $v.install = $inst
+          $meloExe = Join-Path $env:INSTALL_DIR 'Melo.exe'
+          $dirFiles = @(Get-ChildItem $env:INSTALL_DIR -Recurse -File -ErrorAction SilentlyContinue)
+          $v.installed = [ordered]@{
+          melo_exe_bytes = (Get-Item $meloExe).Length
+          file_version = (Get-Item $meloExe).VersionInfo.FileVersion
+          dir_bytes = [int64](($dirFiles | Measure-Object Length -Sum).Sum)
+          file_count = $dirFiles.Count
+          }
+          $reg = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Melo'
+          if (Test-Path $reg) { $v.installed.registry_display_version = (Get-ItemProperty $reg).DisplayVersion }
+          Log "PERF|version=$tag|metric=installed|melo_exe_bytes=$($v.installed.melo_exe_bytes)|file_version=$($v.installed.file_version)|dir_bytes=$($v.installed.dir_bytes)|files=$($v.installed.file_count)|registry=$($v.installed.registry_display_version)"
+          Kill-MeloTree
+          $v.profile_removed = @(Clean-Profile)
+          Start-Sleep -Seconds 3
 
-              $l1 = Measure-Launch $tag 'launch1-first-after-install-clean-profile'
-              $v.launches += $l1
-              Save-Shot "perf-$tag-launch1"
-              # 首启有免责声明弹窗挡主界面（run 49487423259 截图实测，1024x768）：
-              # 等 UI 就绪后勾选 (247,594) -> 同意并继续 (760,594)，后续启动测真实主界面空闲态。
-              Log 'Waiting 8s for first-run UI, then agreeing disclaimer...'
-              Start-Sleep -Seconds 8
-              Save-Shot "perf-$tag-disclaimer"
-              $hwnd1 = (Get-Process -Id $l1.pid -ErrorAction SilentlyContinue).MainWindowHandle
-              if ($hwnd1) {
-                [Win32P]::SetForegroundWindow($hwnd1) | Out-Null
-                foreach ($pt in @(@(247, 594, 'disclaimer-checkbox'), @(760, 594, 'disclaimer-agree'))) {
-                  Log "Click $($pt[2]) at abs ($($pt[0]),$($pt[1]))"
-                  [Win32P]::SetCursorPos([int]$pt[0], [int]$pt[1]) | Out-Null
-                  Start-Sleep -Milliseconds 300
-                  [Win32P]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
-                  Start-Sleep -Milliseconds 80
-                  [Win32P]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
-                  Start-Sleep -Seconds 2
-                }
-              }
-              Save-Shot "perf-$tag-post-agree"
-              $v.alive_after_agree = [bool](Get-Process -Id $l1.pid -ErrorAction SilentlyContinue)
-              Log "PERF|version=$tag|metric=disclaimer_agree_attempt|alive_after=$($v.alive_after_agree)"
-              # 强杀会丢同意状态（run 49488191950 实测 launch3 弹窗复现），等落盘后优雅关闭
-              Start-Sleep -Seconds 10
-              $p1 = Get-Process -Id $l1.pid -ErrorAction SilentlyContinue
-              if ($p1) { $p1.CloseMainWindow() | Out-Null }
-              for ($i = 0; $i -lt 10; $i++) {
-                if (-not (Get-Process -Id $l1.pid -ErrorAction SilentlyContinue)) { break }
-                Start-Sleep -Seconds 1
-              }
-              $v.graceful_exit_after_agree = -not [bool](Get-Process -Id $l1.pid -ErrorAction SilentlyContinue)
-              Log "Graceful exit after agree: $($v.graceful_exit_after_agree)"
-              Kill-MeloTree; Start-Sleep -Seconds 5
+          $l1 = Measure-Launch $tag 'launch1-first-after-install-clean-profile'
+          $v.launches += $l1
+          Save-Shot "perf-$tag-launch1"
+          Log 'Waiting 8s for first-run UI, then agreeing disclaimer...'
+          Start-Sleep -Seconds 8
+          $hwnd1 = (Get-Process -Id $l1.pid -ErrorAction SilentlyContinue).MainWindowHandle
+          if ($hwnd1) {
+          [Win32P]::SetForegroundWindow($hwnd1) | Out-Null
+          foreach ($pt in @(@(247, 594, 'disclaimer-checkbox'), @(760, 594, 'disclaimer-agree'))) {
+          Log "Click $($pt[2]) at abs ($($pt[0]),$($pt[1]))"
+          [Win32P]::SetCursorPos([int]$pt[0], [int]$pt[1]) | Out-Null
+          Start-Sleep -Milliseconds 300
+          [Win32P]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
+          Start-Sleep -Milliseconds 80
+          [Win32P]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
+          Start-Sleep -Seconds 2
+          }
+          }
+          Save-Shot "perf-$tag-post-agree"
+          $v.alive_after_agree = [bool](Get-Process -Id $l1.pid -ErrorAction SilentlyContinue)
+          Log "PERF|version=$tag|metric=disclaimer_agree_attempt|alive_after=$($v.alive_after_agree)"
+          Start-Sleep -Seconds 10
+          $p1 = Get-Process -Id $l1.pid -ErrorAction SilentlyContinue
+          if ($p1) { $p1.CloseMainWindow() | Out-Null }
+          for ($i = 0; $i -lt 10; $i++) {
+          if (-not (Get-Process -Id $l1.pid -ErrorAction SilentlyContinue)) { break }
+          Start-Sleep -Seconds 1
+          }
+          $v.graceful_exit_after_agree = -not [bool](Get-Process -Id $l1.pid -ErrorAction SilentlyContinue)
+          Log "Graceful exit after agree: $($v.graceful_exit_after_agree)"
+          Kill-MeloTree; Start-Sleep -Seconds 5
 
-              $l2 = Measure-Launch $tag 'launch2-warm'
-              $v.launches += $l2
-              Kill-MeloTree; Start-Sleep -Seconds 5
+          $l2 = Measure-Launch $tag 'launch2-warm'
+          $v.launches += $l2
+          Kill-MeloTree; Start-Sleep -Seconds 5
 
-              $l3 = Measure-Launch $tag 'launch3-warm-idle-sample'
-              $v.launches += $l3
-              if (-not $l3.alive) { throw 'Melo not alive on launch3' }
-              Log 'Settling 10s before idle sample...'
-              Start-Sleep -Seconds 10
-              $v.samples += Sample-Period $tag 'idle-30s' $l3.pid 30 ([IntPtr]::Zero)
-              Save-Shot "perf-$tag-idle"
-              $hwnd3 = (Get-Process -Id $l3.pid -ErrorAction SilentlyContinue).MainWindowHandle
-              $v.samples += Sample-Period $tag 'window-interaction-10s' $l3.pid 10 $hwnd3
-              Kill-MeloTree
-              if ($null -eq $l1.t_window_ms -or $null -eq $l2.t_window_ms -or $null -eq $l3.t_window_ms) {
-                throw 'main window never appeared on at least one launch'
-              }
-            } catch {
-              $v.error = "$_"
-              $failures++
-              Log "FAIL|version=$tag|error=$_"
-              Save-Shot "perf-$tag-failure"
-            }
-            try {
-              $v.uninstall_method = Uninstall-Melo $tag
-              Clean-Profile | Out-Null
-            } catch {
-              Log "FAIL|version=$tag|uninstall_error=$_"
-              $failures++
-            }
-            $script:Results.versions += $v
-            Save-Results
-            Start-Sleep -Seconds 5
+          $l3 = Measure-Launch $tag 'launch3-warm-idle-sample'
+          $v.launches += $l3
+          if (-not $l3.alive) { throw 'Melo not alive on launch3' }
+          Log 'Settling 10s before idle sample...'
+          Start-Sleep -Seconds 10
+          $v.samples += Sample-Period $tag 'idle-30s' $l3.pid 30 ([IntPtr]::Zero)
+          Save-Shot "perf-$tag-idle"
+          $hwnd3 = (Get-Process -Id $l3.pid -ErrorAction SilentlyContinue).MainWindowHandle
+          $v.samples += Sample-Period $tag 'window-interaction-10s' $l3.pid 10 $hwnd3
+          Kill-MeloTree
+          if ($null -eq $l1.t_window_ms -or $null -eq $l2.t_window_ms -or $null -eq $l3.t_window_ms) {
+          throw 'main window never appeared on at least one launch'
+          }
+          } catch {
+          $v.error = "$_"
+          $failures++
+          Log "FAIL|version=$tag|error=$_"
+          Save-Shot "perf-$tag-failure"
+          }
+          try {
+          $v.uninstall_method = Uninstall-Melo $tag
+          Clean-Profile | Out-Null
+          } catch {
+          Log "FAIL|version=$tag|uninstall_error=$_"
+          $failures++
+          }
+          $script:Results.versions += $v
+          Save-Results
+          Start-Sleep -Seconds 5
           }
           $script:Results.finished_utc = (Get-Date).ToUniversalTime().ToString('o')
           Save-Results
