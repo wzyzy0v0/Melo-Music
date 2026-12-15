@@ -1,0 +1,505 @@
+name: Windows Deep Test
+
+# Melo Windows 实机深度测试（GitHub Actions windows-latest）：
+# 覆盖升级 v1.1.1 -> v1.2.0（数据保留）、重复安装、注册表 DisplayVersion、
+# 开机自启项、托盘驻留、单实例、卸载残留（默认不删数据 / 勾选删数据两轮）、
+# 非默认路径安装。安装器无静默参数，全部走 GUI 坐标点击（坐标见
+# windows-install-test.yml 已校准值；自定义路径/删数据勾选框为按
+# installer/ui/index.html 布局推算，失败时看截图 artifact）。
+# 每项结果以 RESULT|项目|PASS/FAIL/INFO|详情 行输出，并汇总到 Step Summary；
+# 有 FAIL 时最后一步以非零码结束（运行变红即有实测问题，不是脚本崩溃）。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deep-test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      INSTALL_DIR: 'C:\Program Files\Melo'
+      CUSTOM_DIR: 'C:\MeloCustomTest'
+      SIDECAR_PORT: '41920'
+      OLD_TAG: 'v1.1.1'
+      NEW_TAG: 'v1.2.0'
+    steps:
+      - name: Setup common helpers
+        shell: pwsh
+        run: |
+          $common = @'
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          if (-not ('Win32D' -as [type])) {
+            Add-Type @"
+            using System;
+            using System.Runtime.InteropServices;
+            public class Win32D {
+              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+              [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+              [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+              [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
+              public struct RECT { public int Left, Top, Right, Bottom; }
+            }
+          "@
+          }
+          $script:ResultsFile = "$env:RUNNER_TEMP\results.txt"
+          function Record($item, $status, $detail) {
+            $d = ("$detail" -replace '[|\r\n]', ' ')
+            $line = "RESULT|$item|$status|$d"
+            Write-Host $line
+            Add-Content -Path $script:ResultsFile -Value $line -Encoding UTF8
+          }
+          function Check($item, $cond, $detail) {
+            if ($cond) { Record $item 'PASS' $detail } else { Record $item 'FAIL' $detail }
+            return [bool]$cond
+          }
+          function Click-Frac($hwnd, $fx, $fy, $label) {
+            $r = New-Object Win32D+RECT
+            [Win32D]::GetWindowRect($hwnd, [ref]$r) | Out-Null
+            $x = [int]($r.Left + ($r.Right - $r.Left) * $fx)
+            $y = [int]($r.Top + ($r.Bottom - $r.Top) * $fy)
+            Write-Host "Click $label at ($x,$y) window=($($r.Left),$($r.Top))-($($r.Right),$($r.Bottom))"
+            [Win32D]::SetForegroundWindow($hwnd) | Out-Null
+            Start-Sleep -Milliseconds 300
+            [Win32D]::SetCursorPos($x, $y) | Out-Null
+            [Win32D]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
+            Start-Sleep -Milliseconds 80
+            [Win32D]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
+            Start-Sleep -Milliseconds 600
+          }
+          function Save-Shot($name) {
+            try {
+              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height)
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+              $bmp.Save("$env:RUNNER_TEMP\$name.png")
+              Write-Host "Screenshot saved: $name.png"
+            } catch { Write-Host "Screenshot failed: $_" }
+          }
+          function Wait-Window($proc, $label) {
+            for ($i = 0; $i -lt 60; $i++) {
+              Start-Sleep -Seconds 1
+              $p = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+              if (-not $p) { Write-Host "$label process exited early"; return [IntPtr]::Zero }
+              if ($p.MainWindowHandle -ne 0) { return $p.MainWindowHandle }
+            }
+            Write-Host "$label window never appeared"
+            return [IntPtr]::Zero
+          }
+          function Get-UninstallReg {
+            foreach ($root in @('HKLM:', 'HKCU:')) {
+              $p = "$root\Software\Microsoft\Windows\CurrentVersion\Uninstall\Melo"
+              if (Test-Path $p) { return @{ Path = $p; Props = (Get-ItemProperty $p) } }
+            }
+            return $null
+          }
+          function Stop-Melo {
+            Stop-Process -Name 'Melo' -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+            Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+              Where-Object { $_.ExecutablePath -like '*\Melo\runtime\node.exe' -or $_.ExecutablePath -like '*MeloCustomTest\runtime\node.exe' } |
+              ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            Start-Sleep -Seconds 1
+          }
+          function Install-Gui($exe, $label, $expectDir, $mode, $customPath) {
+            $meloExe = Join-Path $expectDir 'Melo.exe'
+            $uninstExe = Join-Path $expectDir 'Uninstall.exe'
+            $beforeUninst = if (Test-Path $uninstExe) { (Get-Item $uninstExe).LastWriteTime } else { [datetime]::MinValue }
+            $beforeMelo = if (Test-Path $meloExe) { (Get-Item $meloExe).LastWriteTime } else { [datetime]::MinValue }
+            $proc = Start-Process $exe -PassThru
+            $hwnd = Wait-Window $proc $label
+            if ($hwnd -eq 0) { Save-Shot "$label-nowindow"; Record "install-$label" 'FAIL' 'installer window never appeared'; return $false }
+            Start-Sleep -Seconds 3
+            Save-Shot "$label-1-terms"
+            Click-Frac $hwnd 0.116 0.78 'terms-checkbox'
+            Click-Frac $hwnd 0.78 0.87 'terms-accept'
+            Start-Sleep -Seconds 2
+            Save-Shot "$label-2-ready"
+            $fyList = @(0.66, 0.62, 0.70, 0.58, 0.74)
+            if ($customPath) {
+              Click-Frac $hwnd 0.413 0.764 'toggle-options'
+              Start-Sleep -Seconds 1
+              Save-Shot "$label-2b-options"
+              Click-Frac $hwnd 0.43 0.774 'path-input'
+              [System.Windows.Forms.SendKeys]::SendWait('^a')
+              Start-Sleep -Milliseconds 300
+              [System.Windows.Forms.SendKeys]::SendWait($customPath)
+              Start-Sleep -Seconds 1
+              Save-Shot "$label-2c-path-typed"
+              $fyList = @(0.543, 0.57, 0.515, 0.60)
+            }
+            $done = {
+              if ($mode -eq 'over') {
+                (Test-Path $uninstExe) -and ((Get-Item $uninstExe).LastWriteTime -gt $beforeUninst.AddSeconds(2)) -and
+                (Test-Path $meloExe) -and ((Get-Item $meloExe).LastWriteTime -gt $beforeMelo.AddSeconds(2))
+              } else {
+                $reg = Get-UninstallReg
+                (Test-Path $meloExe) -and (Test-Path $uninstExe) -and $reg -and ($reg.Props.InstallLocation -eq $expectDir)
+              }
+            }
+            $ok = $false
+            $first = $true
+            foreach ($fy in $fyList) {
+              if (& $done) { $ok = $true; break }
+              Click-Frac $hwnd 0.50 $fy "install-button-$fy"
+              $waitSec = if ($first) { 60 } else { 30 }
+              $first = $false
+              for ($i = 0; $i -lt ($waitSec / 5); $i++) {
+                Start-Sleep -Seconds 5
+                if (& $done) { $ok = $true; break }
+              }
+              Save-Shot "$label-3-after-click-$fy"
+              if ($ok) { break }
+            }
+            if ($ok) { Start-Sleep -Seconds 8 }
+            Save-Shot "$label-4-done"
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            Check "install-$label" $ok "mode=$mode expectDir=$expectDir" | Out-Null
+            return $ok
+          }
+          function Uninstall-Gui($label, $expectDir, $removeData) {
+            $uninst = Join-Path $expectDir 'Uninstall.exe'
+            if (-not (Test-Path $uninst)) { Record "uninstall-$label" 'FAIL' "Uninstall.exe missing at $uninst"; return $false }
+            $proc = Start-Process $uninst -ArgumentList '--uninstall' -PassThru
+            $hwnd = Wait-Window $proc $label
+            if ($hwnd -eq 0) { Save-Shot "$label-nowindow"; Record "uninstall-$label" 'FAIL' 'uninstaller window never appeared'; return $false }
+            Start-Sleep -Seconds 3
+            Save-Shot "$label-1-ready"
+            if ($removeData) {
+              Click-Frac $hwnd 0.175 0.66 'remove-data-checkbox'
+              Start-Sleep -Seconds 1
+              Save-Shot "$label-1b-remove-data-checked"
+            }
+            $meloExe = Join-Path $expectDir 'Melo.exe'
+            $gone = $false
+            $first = $true
+            foreach ($fy in @(0.81, 0.77, 0.85, 0.73)) {
+              if (-not (Test-Path $meloExe)) { $gone = $true; break }
+              Click-Frac $hwnd 0.42 $fy "uninstall-button-$fy"
+              $waitSec = if ($first) { 45 } else { 20 }
+              $first = $false
+              for ($i = 0; $i -lt ($waitSec / 5); $i++) {
+                Start-Sleep -Seconds 5
+                if (-not (Test-Path $meloExe)) { $gone = $true; break }
+              }
+              Save-Shot "$label-2-after-click-$fy"
+              if ($gone) { break }
+            }
+            Save-Shot "$label-3-done"
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            for ($i = 0; $i -lt 6; $i++) {
+              if (-not (Test-Path $expectDir)) { break }
+              Start-Sleep -Seconds 5
+            }
+            Check "uninstall-$label" $gone "removeData=$removeData dirStillExists=$(Test-Path $expectDir)" | Out-Null
+            return $gone
+          }
+          function Launch-Test($label, $expectDir, $trayTest) {
+            $meloExe = Join-Path $expectDir 'Melo.exe'
+            $proc = Start-Process $meloExe -PassThru
+            $portOk = $false
+            for ($i = 0; $i -lt 12; $i++) {
+              Start-Sleep -Seconds 5
+              if (Get-NetTCPConnection -LocalPort $env:SIDECAR_PORT -State Listen -ErrorAction SilentlyContinue) { $portOk = $true; break }
+              if (-not (Get-Process -Id $proc.Id -ErrorAction SilentlyContinue)) { break }
+            }
+            $alive = [bool](Get-Process -Id $proc.Id -ErrorAction SilentlyContinue)
+            Check "launch-$label-process" $alive "pid=$($proc.Id)" | Out-Null
+            Check "launch-$label-sidecar-port" $portOk "port=$env:SIDECAR_PORT" | Out-Null
+            if ($alive) {
+              Start-Process $meloExe | Out-Null
+              Start-Sleep -Seconds 6
+              $count = @(Get-Process -Name 'Melo' -ErrorAction SilentlyContinue).Count
+              Check "single-instance-$label" ($count -eq 1) "Melo process count after second launch=$count" | Out-Null
+            }
+            if ($alive -and $trayTest) {
+              $p = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+              $closed = $false
+              if ($p) { try { $closed = $p.CloseMainWindow() } catch { $closed = $false } }
+              Start-Sleep -Seconds 5
+              $still = [bool](Get-Process -Id $proc.Id -ErrorAction SilentlyContinue)
+              if ($closed) {
+                Check "tray-resident-$label" $still "CloseMainWindow sent, process alive after 5s=$still (close-to-tray default on)"
+              } else {
+                Record "tray-resident-$label" 'INFO' 'CloseMainWindow returned false, cannot judge tray residency this way'
+              }
+            }
+            Stop-Melo
+            return ($alive -and $portOk)
+          }
+          function Inventory($item, $path) {
+            if (Test-Path $path) {
+              $files = @(Get-ChildItem $path -Recurse -File -Force -ErrorAction SilentlyContinue)
+              $mb = [math]::Round((($files | Measure-Object Length -Sum).Sum) / 1MB, 2)
+              $top = (Get-ChildItem $path -Force -ErrorAction SilentlyContinue | Select-Object -First 15 -ExpandProperty Name) -join ','
+              Record $item 'INFO' "EXISTS files=$($files.Count) sizeMB=$mb top=[$top] path=$path"
+              return $true
+            } else {
+              Record $item 'INFO' "ABSENT path=$path"
+              return $false
+            }
+          }
+          function Check-Version($label, $expectVer, $expectDir) {
+            $reg = Get-UninstallReg
+            if ($reg) {
+              Check "registry-DisplayVersion-$label" ($reg.Props.DisplayVersion -eq $expectVer) "DisplayVersion=$($reg.Props.DisplayVersion) expected=$expectVer key=$($reg.Path)"
+              Record "registry-fields-$label" 'INFO' "DisplayName=$($reg.Props.DisplayName) Publisher=$($reg.Props.Publisher) InstallLocation=$($reg.Props.InstallLocation) UninstallString=$($reg.Props.UninstallString) EstimatedSizeKB=$($reg.Props.EstimatedSize)"
+            } else {
+              Record "registry-DisplayVersion-$label" 'FAIL' 'uninstall registry entry missing'
+            }
+            $meloExe = Join-Path $expectDir 'Melo.exe'
+            if (Test-Path $meloExe) {
+              $vi = (Get-Item $meloExe).VersionInfo
+              Record "exe-version-$label" 'INFO' "FileVersion=$($vi.FileVersion) ProductVersion=$($vi.ProductVersion) expected=$expectVer"
+            }
+          }
+          function Check-Autostart($label, $expectAbsent) {
+            $hits = @()
+            foreach ($root in @('HKCU:', 'HKLM:')) {
+              foreach ($sub in @('Software\Microsoft\Windows\CurrentVersion\Run', 'Software\Microsoft\Windows\CurrentVersion\RunOnce')) {
+                $p = "$root\$sub"
+                if (Test-Path $p) {
+                  $props = Get-ItemProperty $p
+                  foreach ($prop in $props.PSObject.Properties) {
+                    if ("$($prop.Value)" -like '*Melo*') { $hits += "$p\$($prop.Name)=$($prop.Value)" }
+                  }
+                }
+              }
+            }
+            foreach ($folder in @([Environment]::GetFolderPath('Startup'), [Environment]::GetFolderPath('CommonStartup'))) {
+              if ($folder -and (Test-Path (Join-Path $folder 'Melo.lnk'))) { $hits += "StartupFolder:$folder\Melo.lnk" }
+            }
+            if ($hits.Count -eq 0) {
+              Record "autostart-$label" 'INFO' 'no Melo autostart entry in Run/RunOnce/Startup (app has no autostart feature in Cargo.toml)'
+            } else {
+              $st = if ($expectAbsent) { 'FAIL' } else { 'INFO' }
+              Record "autostart-$label" $st ($hits -join ' ; ')
+            }
+          }
+          function Check-Shortcuts($label, $expectPresent) {
+            $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Melo.lnk'
+            $common = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Melo.lnk'
+            $user = Join-Path ([Environment]::GetFolderPath('Programs')) 'Melo.lnk'
+            $dExists = Test-Path $desktop
+            $st = if ($dExists -eq $expectPresent) { 'PASS' } else { 'FAIL' }
+            Record "shortcut-$label-desktop" $st "exists=$dExists expectPresent=$expectPresent path=$desktop"
+            # installer writes start-menu shortcut to CommonPrograms, falling back to Programs
+            $smExists = (Test-Path $common) -or (Test-Path $user)
+            $st2 = if ($smExists -eq $expectPresent) { 'PASS' } else { 'FAIL' }
+            Record "shortcut-$label-startmenu" $st2 "commonExists=$(Test-Path $common) userExists=$(Test-Path $user) expectPresent=$expectPresent"
+          }
+          function Plant-Markers($tag) {
+            $dirs = @{
+              'local-Melo' = "$env:LOCALAPPDATA\Melo"
+              'local-com.melo.music' = "$env:LOCALAPPDATA\com.melo.music"
+              'roaming-com.melo.music' = "$env:APPDATA\com.melo.music"
+              'local-MeloSidecar' = "$env:LOCALAPPDATA\MeloSidecar"
+            }
+            foreach ($k in $dirs.Keys) {
+              New-Item -ItemType Directory -Force -Path $dirs[$k] | Out-Null
+              Set-Content -Path (Join-Path $dirs[$k] "deep-test-marker-$tag.txt") -Value "marker $tag $k" -Encoding UTF8
+            }
+            Record "plant-markers-$tag" 'INFO' 'markers planted in LOCALAPPDATA\Melo, LOCALAPPDATA\com.melo.music, APPDATA\com.melo.music, LOCALAPPDATA\MeloSidecar'
+          }
+          function Check-Markers($label, $tag, $expect) {
+            $dirs = @{
+              'local-Melo' = "$env:LOCALAPPDATA\Melo"
+              'local-com.melo.music' = "$env:LOCALAPPDATA\com.melo.music"
+              'roaming-com.melo.music' = "$env:APPDATA\com.melo.music"
+              'local-MeloSidecar' = "$env:LOCALAPPDATA\MeloSidecar"
+            }
+            foreach ($k in $dirs.Keys) {
+              $exists = Test-Path (Join-Path $dirs[$k] "deep-test-marker-$tag.txt")
+              $want = $expect[$k]
+              if ($null -eq $want) {
+                Record "marker-$label-$k" 'INFO' "exists=$exists"
+              } else {
+                $st = if ($exists -eq $want) { 'PASS' } else { 'FAIL' }
+                Record "marker-$label-$k" $st "exists=$exists expected=$want"
+              }
+            }
+          }
+          '@
+          Set-Content -Path "$env:RUNNER_TEMP\common.ps1" -Value $common -Encoding UTF8
+          New-Item -ItemType File -Force -Path "$env:RUNNER_TEMP\results.txt" | Out-Null
+          Write-Host "common helpers written"
+
+      - name: Download v1.1.1 and v1.2.0 installers
+        shell: pwsh
+        run: |
+          . "$env:RUNNER_TEMP\common.ps1"
+          $headers = @{ 'User-Agent' = 'melo-deep-test' }
+          foreach ($tag in @($env:OLD_TAG, $env:NEW_TAG)) {
+            $rel = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag"
+            $asset = $rel.assets | Where-Object { $_.name -like 'Melo-Setup-*-x64.exe' } | Select-Object -First 1
+            if (-not $asset) { Record "download-$tag" 'FAIL' 'no installer asset'; exit 1 }
+            $out = "$env:RUNNER_TEMP\setup-$tag.exe"
+            Invoke-WebRequest -Headers $headers -Uri $asset.browser_download_url -OutFile $out
+            $f = Get-Item $out
+            $sha = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
+            $digest = "$($asset.digest)" -replace '^sha256:', ''
+            Record "download-$tag" 'INFO' "asset=$($asset.name) size=$($f.Length) apiSize=$($asset.size) sha256=$sha apiDigest=$digest"
+            Check "download-$tag-size" ($f.Length -eq $asset.size) "size match" | Out-Null
+            if ($digest) { Check "download-$tag-sha256-vs-api-digest" ($sha -eq $digest) "sha256 matches GitHub asset digest" | Out-Null }
+          }
+
+      - name: Install old version v1.1.1
+        shell: pwsh
+        run: |
+          . "$env:RUNNER_TEMP\common.ps1"
+          $ok = Install-Gui "$env:RUNNER_TEMP\setup-$env:OLD_TAG.exe" 'old-v111' $env:INSTALL_DIR 'fresh' ''
+          if (-not $ok) { exit 1 }
+          foreach ($rel in @('Melo.exe', 'Uninstall.exe', 'runtime\node.exe', 'Melo.ico')) {
+            Check "files-old-$rel" (Test-Path (Join-Path $env:INSTALL_DIR $rel)) $rel | Out-Null
+          }
+          Check-Version 'old-v111' '1.1.1' $env:INSTALL_DIR
+          Check-Shortcuts 'old' $true
+          Check-Autostart 'after-old-install' $false
+
+      - name: Launch old version, tray and single instance
+        shell: pwsh
+        run: |
+          . "$env:RUNNER_TEMP\common.ps1"
+          Launch-Test 'old-v111' $env:INSTALL_DIR $true | Out-Null
+          Inventory 'data-after-old-launch-local-Melo' "$env:LOCALAPPDATA\Melo" | Out-Null
+          Inventory 'data-after-old-launch-local-com.melo.music' "$env:LOCALAPPDATA\com.melo.music" | Out-Null
+          Inventory 'data-after-old-launch-roaming-com.melo.music' "$env:APPDATA\com.melo.music" | Out-Null
+          Inventory 'data-after-old-launch-local-MeloSidecar' "$env:LOCALAPPDATA\MeloSidecar" | Out-Null
+
+      - name: Plant data markers then upgrade to v1.2.0
+        shell: pwsh
+        run: |
+          . "$env:RUNNER_TEMP\common.ps1"
+          Plant-Markers 'upgrade'
+          Set-Content -Path (Join-Path $env:INSTALL_DIR 'deep-test-marker-installdir.txt') -Value 'marker installdir' -Encoding UTF8
+          $hashBefore = (Get-FileHash (Join-Path $env:INSTALL_DIR 'Melo.exe') -Algorithm SHA256).Hash
+          Record 'upgrade-melo-hash-before' 'INFO' $hashBefore
+          $ok = Install-Gui "$env:RUNNER_TEMP\setup-$env:NEW_TAG.exe" 'upgrade-v120' $env:INSTALL_DIR 'over' ''
+          if (-not $ok) { exit 1 }
+          $hashAfter = (Get-FileHash (Join-Path $env:INSTALL_DIR 'Melo.exe') -Algorithm SHA256).Hash
+          Record 'upgrade-melo-hash-after' 'INFO' $hashAfter
+          Check 'upgrade-melo-exe-changed' ($hashBefore -ne $hashAfter) 'Melo.exe hash changed after upgrade install' | Out-Null
+          Check-Markers 'after-upgrade' 'upgrade' @{
+            'local-Melo' = $true; 'local-com.melo.music' = $true
+            'roaming-com.melo.music' = $true; 'local-MeloSidecar' = $true
+          }
+          Record 'marker-after-upgrade-installdir' 'INFO' "extra file in install dir exists=$(Test-Path (Join-Path $env:INSTALL_DIR 'deep-test-marker-installdir.txt'))"
+          Check-Version 'after-upgrade' '1.2.0' $env:INSTALL_DIR
+          Check-Shortcuts 'after-upgrade' $true
+          Check-Autostart 'after-upgrade' $false
+
+      - name: Launch upgraded v1.2.0
+        shell: pwsh
+        run: |
+          . "$env:RUNNER_TEMP\common.ps1"
+          Launch-Test 'upgraded-v120' $env:INSTALL_DIR $true | Out-Null
+
+      - name: Repeat install same version v1.2.0
+        shell: pwsh
+        run: |
+          . "$env:RUNNER_TEMP\common.ps1"
+          $ok = Install-Gui "$env:RUNNER_TEMP\setup-$env:NEW_TAG.exe" 'repeat-v120' $env:INSTALL_DIR 'over' ''
+          Check-Markers 'after-repeat' 'upgrade' @{
+            'local-Melo' = $true; 'local-com.melo.music' = $true
+            'roaming-com.melo.music' = $true; 'local-MeloSidecar' = $true
+          }
+          if ($ok) { Launch-Test 'repeat-v120' $env:INSTALL_DIR $false | Out-Null }
+
+      - name: Uninstall default (keep user data) and inventory residue
+        shell: pwsh
+        run: |
+          . "$env:RUNNER_TEMP\common.ps1"
+          Uninstall-Gui 'default-keep-data' $env:INSTALL_DIR $false | Out-Null
+          $dirExists = Inventory 'residue-keep-data-install-dir' $env:INSTALL_DIR
+          Check 'residue-keep-data-install-dir-gone' (-not $dirExists) "install dir exists=$dirExists" | Out-Null
+          $reg = Get-UninstallReg
+          Check 'residue-keep-data-registry-gone' ($null -eq $reg) "uninstall registry present=$([bool]$reg)" | Out-Null
+          Check-Shortcuts 'after-uninstall-keep-data' $false
+          Check-Autostart 'after-uninstall-keep-data' $true
+          Check-Markers 'after-uninstall-keep-data' 'upgrade' @{
+            'local-Melo' = $true; 'local-com.melo.music' = $true
+            'roaming-com.melo.music' = $true; 'local-MeloSidecar' = $true
+          }
+          Inventory 'residue-keep-data-local-Melo' "$env:LOCALAPPDATA\Melo" | Out-Null
+          Inventory 'residue-keep-data-local-com.melo.music' "$env:LOCALAPPDATA\com.melo.music" | Out-Null
+          Inventory 'residue-keep-data-roaming-com.melo.music' "$env:APPDATA\com.melo.music" | Out-Null
+          Inventory 'residue-keep-data-local-MeloSidecar' "$env:LOCALAPPDATA\MeloSidecar" | Out-Null
+
+      - name: Reinstall v1.2.0 then uninstall with remove-data checked
+        shell: pwsh
+        run: |
+          . "$env:RUNNER_TEMP\common.ps1"
+          $ok = Install-Gui "$env:RUNNER_TEMP\setup-$env:NEW_TAG.exe" 'reinstall-v120' $env:INSTALL_DIR 'fresh' ''
+          if (-not $ok) { exit 1 }
+          Plant-Markers 'removedata'
+          Uninstall-Gui 'remove-data' $env:INSTALL_DIR $true | Out-Null
+          $dirExists = Inventory 'residue-remove-data-install-dir' $env:INSTALL_DIR
+          Check 'residue-remove-data-install-dir-gone' (-not $dirExists) "install dir exists=$dirExists" | Out-Null
+          $reg = Get-UninstallReg
+          Check 'residue-remove-data-registry-gone' ($null -eq $reg) "uninstall registry present=$([bool]$reg)" | Out-Null
+          Check-Shortcuts 'after-uninstall-remove-data' $false
+          Check-Autostart 'after-uninstall-remove-data' $true
+          # 勾选「同时清理本地封面缓存与登录凭据」后，期望全部用户数据目录被清。
+          # 已知源码只删 LOCALAPPDATA\com.melo.music 与 MeloSidecar，
+          # 规范数据目录 LOCALAPPDATA\Melo 与 APPDATA\com.melo.music 若残留即 FAIL。
+          Check-Markers 'after-uninstall-remove-data' 'removedata' @{
+            'local-Melo' = $false; 'local-com.melo.music' = $false
+            'roaming-com.melo.music' = $false; 'local-MeloSidecar' = $false
+          }
+          Inventory 'residue-remove-data-local-Melo' "$env:LOCALAPPDATA\Melo" | Out-Null
+          Inventory 'residue-remove-data-local-com.melo.music' "$env:LOCALAPPDATA\com.melo.music" | Out-Null
+          Inventory 'residue-remove-data-roaming-com.melo.music' "$env:APPDATA\com.melo.music" | Out-Null
+          Inventory 'residue-remove-data-local-MeloSidecar' "$env:LOCALAPPDATA\MeloSidecar" | Out-Null
+
+      - name: Install to non-default path
+        shell: pwsh
+        run: |
+          . "$env:RUNNER_TEMP\common.ps1"
+          $ok = Install-Gui "$env:RUNNER_TEMP\setup-$env:NEW_TAG.exe" 'custom-path' $env:CUSTOM_DIR 'fresh' $env:CUSTOM_DIR
+          if ($ok) {
+            Check 'custom-path-default-dir-absent' (-not (Test-Path (Join-Path $env:INSTALL_DIR 'Melo.exe'))) "default dir Melo.exe exists=$(Test-Path (Join-Path $env:INSTALL_DIR 'Melo.exe'))" | Out-Null
+            Check-Version 'custom-path' '1.2.0' $env:CUSTOM_DIR
+            Launch-Test 'custom-path' $env:CUSTOM_DIR $false | Out-Null
+            Uninstall-Gui 'custom-path' $env:CUSTOM_DIR $false | Out-Null
+            $dirExists = Inventory 'residue-custom-path-dir' $env:CUSTOM_DIR
+            Check 'residue-custom-path-dir-gone' (-not $dirExists) "custom dir exists=$dirExists" | Out-Null
+            $reg = Get-UninstallReg
+            Check 'residue-custom-path-registry-gone' ($null -eq $reg) "uninstall registry present=$([bool]$reg)" | Out-Null
+          } else {
+            Record 'custom-path-followup' 'INFO' 'custom path install failed, follow-up checks skipped, see screenshots'
+          }
+
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: |
+          $results = Get-Content "$env:RUNNER_TEMP\results.txt" -Encoding UTF8 -ErrorAction SilentlyContinue
+          Write-Host "===== DEEP TEST RESULTS ====="
+          $results | ForEach-Object { Write-Host $_ }
+          $pass = @($results | Where-Object { $_ -like 'RESULT|*|PASS|*' }).Count
+          $fail = @($results | Where-Object { $_ -like 'RESULT|*|FAIL|*' }).Count
+          $info = @($results | Where-Object { $_ -like 'RESULT|*|INFO|*' }).Count
+          Write-Host "SUMMARY PASS=$pass FAIL=$fail INFO=$info"
+          $md = @('## Melo Windows Deep Test', '', "| Item | Status | Detail |", "|---|---|---|")
+          foreach ($line in $results) {
+            $parts = $line -split '\|', 4
+            if ($parts.Count -eq 4) { $md += "| $($parts[1]) | $($parts[2]) | $($parts[3]) |" }
+          }
+          $md += ''
+          $md += "**PASS=$pass FAIL=$fail INFO=$info**"
+          $md -join "`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding UTF8 -Append
+          if ($fail -gt 0) { Write-Host "Deep test has $fail FAIL item(s)"; exit 1 }
+
+      - name: Upload screenshots and results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep-test-evidence
+          path: |
+            ${{ runner.temp }}/*.png
+            ${{ runner.temp }}/results.txt
+          if-no-files-found: ignore
