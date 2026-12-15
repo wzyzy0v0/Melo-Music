@@ -217,6 +217,11 @@ export async function probeWasapiExclusive(
   });
 }
 
+export async function openWindowsSoundSettings(): Promise<void> {
+  if (!isTauri()) return;
+  await invoke<void>('open_windows_sound_settings');
+}
+
 export async function getLocalLyrics(audioPath: string): Promise<string | null> {
   if (!isTauri()) return null;
   return invoke<string | null>('get_local_lyrics', { audioPath });
@@ -1156,6 +1161,7 @@ export const remoteApi = {
 
 export const aiPlaylistApi = {
   build: (payload: {
+    provider?: string;
     baseUrl: string;
     apiKey: string;
     model: string;
@@ -1167,6 +1173,11 @@ export const aiPlaylistApi = {
       '/api/ai/build-playlist',
       { method: 'POST', body: JSON.stringify(payload) }
     ),
+  test: (payload: { provider?: string; baseUrl: string; apiKey: string; model: string }) =>
+    sidecarFetch<{ ok: boolean; reply?: string; error?: string }>('/api/ai/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
 
 export const fingerprintApi = {

@@ -25,6 +25,7 @@ import { buildM3u8Content, evaluateSmartPlaylist } from '../../utils/smartPlayli
 import { formatMs } from '../PlayerBar';
 import { TrackTable } from '../TrackTable';
 import { AiPlaylistModal } from '../playlists/AiPlaylistModal';
+import { FilterPlaylistIcon } from '../icons/CustomIcons';
 
 const SOURCE_LABELS: Record<string, string> = {
   local: '本地',
@@ -127,7 +128,7 @@ export const CrossPlaylistsView: React.FC = () => {
   const handleCreateSmart = () => {
     const trimmed = spName.trim();
     if (!trimmed) {
-      showToast('请输入智能歌单名称');
+      showToast('请输入规则歌单名称');
       return;
     }
     const rule: SmartPlaylistRule = {
@@ -148,7 +149,7 @@ export const CrossPlaylistsView: React.FC = () => {
     setSpLossless(false);
     setSmartCreating(false);
     setSelectedSmartId(rule.id);
-    showToast(`已创建智能歌单「${trimmed}」`);
+    showToast(`已创建规则歌单「${trimmed}」`);
   };
 
   const selectedPlaylist: CrossPlaylist | null = useMemo(
@@ -238,11 +239,11 @@ export const CrossPlaylistsView: React.FC = () => {
         <div className="win-card" style={{ marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Sparkle20Regular style={{ color: 'var(--win-accent)' }} />
+              <FilterPlaylistIcon style={{ color: 'var(--win-accent)' }} />
               <h2 style={{ margin: 0, fontSize: 22 }}>{selectedSmartRule.name}</h2>
             </div>
             <div style={{ fontSize: 12.5, color: 'var(--win-text-secondary)', marginTop: 4 }}>
-              智能动态歌单 · 当前实时匹配 {matchedTracks.length} 首歌曲
+              规则歌单 · 当前实时匹配 {matchedTracks.length} 首歌曲
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -639,14 +640,14 @@ export const CrossPlaylistsView: React.FC = () => {
           <Button
             appearance="secondary"
             size="small"
-            icon={<Sparkle20Regular />}
+            icon={<FilterPlaylistIcon />}
             onClick={() => {
               setSmartCreating((v) => !v);
               setImportOpen(false);
               setCreating(false);
             }}
           >
-            新建智能歌单
+            规则歌单
           </Button>
           <Button
             appearance="secondary"
@@ -654,7 +655,7 @@ export const CrossPlaylistsView: React.FC = () => {
             icon={<Sparkle20Regular />}
             onClick={() => setAiModalOpen(true)}
           >
-            智能建单
+            AI 建单
           </Button>
         </div>
       </div>
@@ -667,7 +668,7 @@ export const CrossPlaylistsView: React.FC = () => {
 
       {smartCreating && (
         <div className="win-card" style={{ marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ fontWeight: 600, fontSize: 14 }}>创建智能动态歌单（按规则实时自动更新）</div>
+          <div style={{ fontWeight: 600, fontSize: 14 }}>创建规则歌单（按条件自动更新）</div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10 }}>
             <Input
               placeholder="规则名称（如：林俊杰无损合集）"
@@ -767,7 +768,7 @@ export const CrossPlaylistsView: React.FC = () => {
       {smartPlaylists.length > 0 && (
         <div style={{ marginBottom: 22 }}>
           <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--win-text-secondary)', marginBottom: 10 }}>
-            智能动态歌单（随曲库与听歌记录自动更新）
+            规则歌单（随曲库与听歌记录自动更新）
           </div>
           <div
             style={{
@@ -804,7 +805,7 @@ export const CrossPlaylistsView: React.FC = () => {
                       flexShrink: 0,
                     }}
                   >
-                    <Sparkle20Regular />
+                    <FilterPlaylistIcon />
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="win-ellipsis" style={{ fontWeight: 600, fontSize: 13.5 }}>

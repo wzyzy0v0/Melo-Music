@@ -14,13 +14,10 @@ import {
   Info20Regular,
   Key20Regular,
   Keyboard20Regular,
-  MusicNote220Regular,
   Open16Regular,
   PlugConnected20Regular,
   ShieldCheckmark20Regular,
   SlideText20Regular,
-  Sparkle20Regular,
-  Speaker220Regular,
   TextQuote20Regular,
   Window20Regular,
 } from '@fluentui/react-icons';
@@ -52,8 +49,19 @@ import { formatKeyboardShortcutEvent } from '../../utils/smartPlaylists';
 import { MeloLogo } from '../MeloLogo';
 import { DesktopLyricsView } from './DesktopLyricsView';
 import { AdvancedAudioAndRemoteSection } from '../settings/AdvancedAudioAndRemoteSection';
+import {
+  AudioCacheIcon,
+  AudioOutputDeviceIcon,
+  BackupTransferIcon,
+  CoverImageCacheIcon,
+  CrossfadeWaveIcon,
+  FolderScanIcon,
+  HiResQualityIcon,
+  LoudnessBalanceIcon,
+  StorageGaugeIcon,
+} from '../icons/CustomIcons';
 
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.2.2';
 
 const OPEN_SOURCE_CREDITS: Array<{ name: string; url: string }> = [
   { name: 'Tauri 2', url: 'https://github.com/tauri-apps/tauri' },
@@ -772,7 +780,7 @@ export const SettingsView: React.FC = () => {
               />
 
               <SettingsCard
-                icon={<Folder20Regular />}
+                icon={<FolderScanIcon />}
                 title="启动时自动扫描本地音乐"
                 control={
                   <Switch checked={autoScanLocal} onChange={(_, d) => setAutoScanLocal(d.checked)} />
@@ -847,7 +855,7 @@ export const SettingsView: React.FC = () => {
             <h2 className="win-settings-section-title">播放与切歌过渡</h2>
             <div className="win-settings-stack">
               <SettingsExpander
-                icon={<Sparkle20Regular />}
+                icon={<CrossfadeWaveIcon />}
                 title="切歌过渡"
                 description={
                   transitionMode === 'off'
@@ -1103,7 +1111,7 @@ export const SettingsView: React.FC = () => {
               </SettingsExpander>
 
               <SettingsExpander
-                icon={<Speaker220Regular />}
+                icon={<HiResQualityIcon />}
                 title="音质与换源"
                 description={`网易云优先 ${neteaseQualityLabel} · LX 目标 ${lxQualityLabel}`}
                 defaultOpen={false}
@@ -1197,7 +1205,7 @@ export const SettingsView: React.FC = () => {
               />
 
               <SettingsCard
-                icon={<Speaker220Regular />}
+                icon={<LoudnessBalanceIcon />}
                 title="响度均衡（自动音量平衡）"
                 control={
                   <Switch
@@ -1209,7 +1217,7 @@ export const SettingsView: React.FC = () => {
 
               {outputDevices.length > 0 && (
                 <SettingsCard
-                  icon={<Speaker220Regular />}
+                  icon={<AudioOutputDeviceIcon />}
                   title="音频输出设备"
                   control={
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -1315,7 +1323,7 @@ export const SettingsView: React.FC = () => {
                 }
               />
               <SettingsCard
-                icon={<MusicNote220Regular />}
+                icon={<StorageGaugeIcon />}
                 title="缓存上限"
                 description="音频、封面与 AI 分轨缓存超出上限后自动清理最早文件"
                 control={
@@ -1342,7 +1350,7 @@ export const SettingsView: React.FC = () => {
                 }
               />
               <SettingsCard
-                icon={<MusicNote220Regular />}
+                icon={<AudioCacheIcon />}
                 title="在线听歌自动缓存音频"
                 description={
                   audioCacheStats
@@ -1372,7 +1380,7 @@ export const SettingsView: React.FC = () => {
                 }
               />
               <SettingsCard
-                icon={<MusicNote220Regular />}
+                icon={<CoverImageCacheIcon />}
                 title="高清封面缓存"
                 description={`${cacheInfo.cacheFiles} 个文件 · ${(cacheInfo.cacheBytes / (1024 * 1024)).toFixed(2)} MB`}
                 control={
@@ -1387,7 +1395,7 @@ export const SettingsView: React.FC = () => {
                 }
               />
               <SettingsCard
-                icon={<Folder20Regular />}
+                icon={<BackupTransferIcon />}
                 title="数据备份与换机迁移"
                 description="导出或恢复全部跨源歌单、智能歌单、收藏、歌词微调偏移与偏好设置"
                 control={
@@ -1410,8 +1418,8 @@ export const SettingsView: React.FC = () => {
             <div className="win-settings-stack">
               <SettingsExpander
                 icon={<Keyboard20Regular />}
-                title="全局自定义快捷键"
-                description={globalHotkeys.enabled ? '已启用，缩到托盘也能盲操切歌' : '未启用'}
+                title="快捷键与全局热键"
+                description={globalHotkeys.enabled ? '全局热键已启用，缩到托盘也能盲操切歌 · 展开查看全部快捷键' : '全局热键未启用 · 展开配置热键与查看应用内快捷键'}
                 headerControl={
                   <Switch
                     checked={globalHotkeys.enabled}
@@ -1493,6 +1501,23 @@ export const SettingsView: React.FC = () => {
                     </Button>
                   }
                 />
+                <div style={{ padding: '10px 18px 14px 52px', borderTop: '1px solid var(--win-stroke)' }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--win-text-secondary)', marginBottom: 8 }}>
+                    应用内快捷键一览
+                  </div>
+                  <div className="win-shortcut-grid">
+                    <div className="win-shortcut-item"><span>播放 / 暂停</span><kbd>Space</kbd></div>
+                    <div className="win-shortcut-item"><span>全局搜索</span><kbd>Ctrl + F</kbd></div>
+                    <div className="win-shortcut-item"><span>播放页全屏</span><kbd>F11</kbd></div>
+                    <div className="win-shortcut-item"><span>退出全屏</span><kbd>Esc</kbd></div>
+                    <div className="win-shortcut-item"><span>歌词显隐</span><kbd>Ctrl + Alt + H</kbd></div>
+                    <div className="win-shortcut-item"><span>锁定穿透</span><kbd>Ctrl + Alt + C</kbd></div>
+                    <div className="win-shortcut-item"><span>切换模式</span><kbd>Ctrl + Alt + M</kbd></div>
+                    <div className="win-shortcut-item"><span>全局播控</span><kbd>Ctrl + Alt + P</kbd></div>
+                    <div className="win-shortcut-item"><span>全局上一首</span><kbd>Ctrl + Alt + ←</kbd></div>
+                    <div className="win-shortcut-item"><span>全局下一首</span><kbd>Ctrl + Alt + →</kbd></div>
+                  </div>
+                </div>
               </SettingsExpander>
               <SettingsCard
                 icon={<Desktop20Regular />}
@@ -1602,27 +1627,6 @@ export const SettingsView: React.FC = () => {
                     />
                   </div>
                 )}
-              </SettingsExpander>
-
-              <SettingsExpander
-                icon={<Keyboard20Regular />}
-                title="快捷键"
-                defaultOpen={false}
-              >
-                <div style={{ padding: '12px 18px 14px 52px' }}>
-                  <div className="win-shortcut-grid">
-                    <div className="win-shortcut-item"><span>播放 / 暂停</span><kbd>Space</kbd></div>
-                    <div className="win-shortcut-item"><span>全局搜索</span><kbd>Ctrl + F</kbd></div>
-                    <div className="win-shortcut-item"><span>播放页全屏</span><kbd>F11</kbd></div>
-                    <div className="win-shortcut-item"><span>退出全屏</span><kbd>Esc</kbd></div>
-                    <div className="win-shortcut-item"><span>歌词显隐</span><kbd>Ctrl + Alt + H</kbd></div>
-                    <div className="win-shortcut-item"><span>锁定穿透</span><kbd>Ctrl + Alt + C</kbd></div>
-                    <div className="win-shortcut-item"><span>切换模式</span><kbd>Ctrl + Alt + M</kbd></div>
-                    <div className="win-shortcut-item"><span>全局播控</span><kbd>Ctrl + Alt + P</kbd></div>
-                    <div className="win-shortcut-item"><span>全局上一首</span><kbd>Ctrl + Alt + ←</kbd></div>
-                    <div className="win-shortcut-item"><span>全局下一首</span><kbd>Ctrl + Alt + →</kbd></div>
-                  </div>
-                </div>
               </SettingsExpander>
 
               <SettingsExpander

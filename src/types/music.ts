@@ -43,6 +43,7 @@ export type SpectrumStyle = 'bars' | 'wave' | 'dots' | 'mirror';
 export type GuestDjMode = 'off' | 'similar-artist' | 'forgotten' | 'shuffle-library';
 
 export interface AiPlaylistConfig {
+  provider?: string;
   baseUrl: string;
   apiKey: string;
   model: string;

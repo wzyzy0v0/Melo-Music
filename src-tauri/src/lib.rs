@@ -842,6 +842,18 @@ fn probe_wasapi_exclusive(
 }
 
 #[tauri::command]
+fn open_windows_sound_settings() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("rundll32.exe")
+            .args(["shell32.dll,Control_RunDLL", "mmsys.cpl,,0"])
+            .spawn()
+            .map_err(|e| format!("无法打开 Windows 声音设置: {}", e))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn get_sidecar_status(state: State<'_, AppState>) -> SidecarStatus {
     state.sidecar.status()
 }
@@ -1110,6 +1122,7 @@ pub fn run() {
             get_terms_accepted_version,
             save_terms_accepted_version,
             probe_wasapi_exclusive,
+            open_windows_sound_settings,
             set_desktop_lyrics_config,
             update_desktop_lyrics_line,
             set_desktop_lyrics_timeline,

@@ -86,9 +86,9 @@ body,
 .win-titlebar {
   height: 48px;
   flex-shrink: 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 440px) minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   padding-left: 14px;
   gap: 12px;
   z-index: 30;
@@ -98,7 +98,7 @@ body,
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 200px;
+  min-width: 0;
 }
 
 .win-app-logo-img {
@@ -118,8 +118,9 @@ body,
 }
 
 .win-titlebar-search {
-  flex: 1;
+  width: 100%;
   max-width: 440px;
+  justify-self: center;
   display: flex;
   align-items: center;
 }
@@ -128,6 +129,7 @@ body,
   display: flex;
   height: 100%;
   align-items: stretch;
+  justify-self: end;
 }
 
 .win-caption-btn {
@@ -723,7 +725,7 @@ body,
   border-top: 1px solid var(--win-stroke);
   backdrop-filter: blur(28px) saturate(140%);
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(300px, 1.4fr) minmax(200px, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 520px) minmax(0, 1fr);
   align-items: center;
   padding: 0 20px;
   gap: 16px;
@@ -735,6 +737,7 @@ body,
   align-items: center;
   gap: 12px;
   min-width: 0;
+  overflow: hidden;
   cursor: pointer;
 }
 
@@ -772,9 +775,12 @@ body,
 }
 
 .win-playerbar-center {
+  width: 100%;
+  justify-self: center;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 6px;
 }
 
@@ -817,8 +823,19 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+.win-progress-row > span:first-child {
+  min-width: 34px;
+  text-align: right;
+}
+
+.win-progress-row > span:last-child {
+  min-width: 34px;
+  text-align: left;
+}
+
 .win-range {
   flex: 1;
+  margin: 0;
   appearance: none;
   height: 4px;
   border-radius: 99px;

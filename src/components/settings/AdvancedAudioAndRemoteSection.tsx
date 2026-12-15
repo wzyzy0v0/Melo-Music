@@ -3,13 +3,17 @@ import { Button, Input, Switch } from '@fluentui/react-components';
 import {
   Phone20Regular,
   Pulse20Regular,
-  Speaker220Regular,
-  Sparkle20Regular,
 } from '@fluentui/react-icons';
 import QRCode from 'qrcode';
-import { probeWasapiExclusive, remoteApi } from '../../services/api';
+import { openWindowsSoundSettings, probeWasapiExclusive, remoteApi } from '../../services/api';
 import { audioEngine } from '../../services/audioEngine';
 import { usePlayerStore } from '../../store/playerStore';
+import {
+  DirectHardwareIcon,
+  GaplessLinkIcon,
+  HeadphonesCrossfeedIcon,
+  RamPreloadIcon,
+} from '../icons/CustomIcons';
 
 export const AdvancedAudioAndRemoteSection: React.FC = () => {
   const {
@@ -83,16 +87,27 @@ export const AdvancedAudioAndRemoteSection: React.FC = () => {
           <div className="win-settings-card">
             <div className="win-settings-card-main">
               <div className="win-settings-icon">
-                <Speaker220Regular />
+                <DirectHardwareIcon />
               </div>
               <div className="win-settings-text">
                 <div className="win-settings-title">硬件直通输出</div>
                 <div className="win-settings-desc">
-                  {wasapiHint || '开启后优先检测并协商音频设备独占直通能力（适合外接解码耳放）'}
+                  {wasapiHint || '开启后协商音频设备独占直通（若提示未允许，点右侧「打开声音设置」→ 双击当前设备 → 高级 → 勾选独占控制）'}
                 </div>
               </div>
             </div>
             <div className="win-settings-control" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Button
+                size="small"
+                appearance="subtle"
+                onClick={() => {
+                  openWindowsSoundSettings().catch(() => {
+                    showToast('请按 Win+R 输入 mmsys.cpl 打开声音设置');
+                  });
+                }}
+              >
+                打开声音设置
+              </Button>
               <Button size="small" appearance="secondary" disabled={probing} onClick={handleProbeWasapi}>
                 {probing ? '检测中…' : '检测设备'}
               </Button>
@@ -115,7 +130,7 @@ export const AdvancedAudioAndRemoteSection: React.FC = () => {
           <div className="win-settings-card">
             <div className="win-settings-card-main">
               <div className="win-settings-icon">
-                <Pulse20Regular />
+                <GaplessLinkIcon />
               </div>
               <div className="win-settings-text">
                 <div className="win-settings-title">无间隙衔接</div>
@@ -132,7 +147,7 @@ export const AdvancedAudioAndRemoteSection: React.FC = () => {
           <div className="win-settings-card">
             <div className="win-settings-card-main">
               <div className="win-settings-icon">
-                <Sparkle20Regular />
+                <RamPreloadIcon />
               </div>
               <div className="win-settings-text">
                 <div className="win-settings-title">内存预载播放</div>
@@ -149,7 +164,7 @@ export const AdvancedAudioAndRemoteSection: React.FC = () => {
           <div className="win-settings-card">
             <div className="win-settings-card-main">
               <div className="win-settings-icon">
-                <Speaker220Regular />
+                <HeadphonesCrossfeedIcon />
               </div>
               <div className="win-settings-text">
                 <div className="win-settings-title">耳机声场融合</div>
