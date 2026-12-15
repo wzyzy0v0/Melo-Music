@@ -92,13 +92,16 @@ jobs:
           Start-Sleep -Seconds 3
           Save-Shot 'install-1-terms'
           # 协议弹窗：勾选同意（左下）-> 同意并继续（右下）
-          Click-Frac $hwnd 0.12 0.86 'terms-checkbox'
-          Click-Frac $hwnd 0.78 0.93 'terms-accept'
-          Start-Sleep -Seconds 1
+          # 坐标按 run 49479199691 截图 + 窗口矩形 (252,150)-(788,579) 实测校准：
+          # 勾选框中心约 (314,485) -> (0.116,0.78)；同意按钮中心约 (670,522) -> (0.78,0.87)
+          Click-Frac $hwnd 0.116 0.78 'terms-checkbox'
+          Save-Shot 'install-1b-checked'
+          Click-Frac $hwnd 0.78 0.87 'terms-accept'
+          Start-Sleep -Seconds 2
           Save-Shot 'install-2-ready'
-          # 立即安装（窗口中部主按钮），点不中就换几个高度重试
+          # 立即安装（居中主按钮，按 installer/ui 布局约在窗口高度 0.66 处）
           $meloExe = Join-Path $env:INSTALL_DIR 'Melo.exe'
-          foreach ($fy in @(0.60, 0.55, 0.65, 0.50, 0.70)) {
+          foreach ($fy in @(0.66, 0.62, 0.70, 0.58, 0.74)) {
             if (Test-Path $meloExe) { break }
             Click-Frac $hwnd 0.50 $fy "install-button-$fy"
             Start-Sleep -Seconds 5
@@ -188,10 +191,10 @@ jobs:
           }
           if ($hwnd -eq 0) { Write-Host "FAIL: uninstaller window never appeared"; exit 1 }
           Start-Sleep -Seconds 3
-          # 确认卸载按钮（底部左侧主按钮），几个高度重试
-          foreach ($fy in @(0.72, 0.68, 0.76, 0.64)) {
+          # 确认卸载按钮（居中按钮组左侧，按 installer/ui 布局约 (0.42,0.77)），几个高度重试
+          foreach ($fy in @(0.77, 0.73, 0.81, 0.69)) {
             if (-not (Test-Path (Join-Path $env:INSTALL_DIR 'Melo.exe'))) { break }
-            Click-FracU $hwnd 0.38 $fy "uninstall-button-$fy"
+            Click-FracU $hwnd 0.42 $fy "uninstall-button-$fy"
             Start-Sleep -Seconds 5
           }
           $gone = $false
