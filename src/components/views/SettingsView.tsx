@@ -52,7 +52,7 @@ import { formatKeyboardShortcutEvent } from '../../utils/smartPlaylists';
 import { MeloLogo } from '../MeloLogo';
 import { DesktopLyricsView } from './DesktopLyricsView';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 
 const OPEN_SOURCE_CREDITS: Array<{ name: string; url: string }> = [
   { name: 'Tauri 2', url: 'https://github.com/tauri-apps/tauri' },
@@ -704,11 +704,11 @@ export const SettingsView: React.FC = () => {
             <h2 className="win-settings-section-title">法律免责声明与合规说明</h2>
             <div className="win-settings-expander">
               <div style={{ padding: '14px 18px', fontSize: 12.5, lineHeight: 1.75, color: 'var(--win-text-secondary)' }}>
-                <div>1. <strong>AGPL-3.0 与非商用定位</strong>：Melo 遵循 GNU AGPL-3.0 协议开源，严格限定用于个人学习交流与本地曲库管理，禁止任何闭源商业盈利或盗版分发。</div>
-                <div>2. <strong>不托管、不提供版权内容</strong>：本软件自身不包含、不存储、不分发任何受版权保护的音频文件、歌词数据或第三方音源脚本。</div>
-                <div>3. <strong>不破解、不绕过付费权限</strong>：软件不提供任何破解 VIP、绕过 DRM 加密或规避平台版权限制的功能，请支持正版音乐服务。</div>
-                <div>4. <strong>隐私与本地存储</strong>：登录 Cookie、歌单、听歌记录均仅保存在本机，不含任何云端收集或遥测。</div>
-                <div>5. <strong>权利通知与免责</strong>：用户自行导入第三方脚本产生的一切法律责任由使用者本人承担；如有侵权疑虑请通过 GitHub Issue 联系，核实后第一时间处理。</div>
+                <div>1. <strong>AGPL-3.0 与非营利定位</strong>：Melo 遵循 GNU AGPL-3.0 协议开源，仅用于学习交流与个人曲库管理，不以营利为目的，不接受任何形式的捐赠、打赏、广告或商业合作，禁止闭源商用与收费倒卖。</div>
+                <div>2. <strong>零版权托管与合规边界</strong>：软件自身不包含、不托管、不分发任何音频文件、歌词或第三方音源脚本；所有在线接口仅在本机作用于用户自有账号，严禁用于公开传播、屏蔽广告、绕过会员鉴权或破坏平台正常经营秩序。</div>
+                <div>3. <strong>本地加密与零遥测</strong>：登录凭证与私有云密码经 Windows DPAPI + AES-256-GCM 加密后仅保存在本机用户目录，零云端收集与遥测；可选 Ultra 音轨分离模型由用户按需拉取并全程离线推理。</div>
+                <div>4. <strong>第三方脚本与缓存清理</strong>：用户自行导入的脚本及私有云曲库权属责任由使用者自行承担；如因学习测试缓存了受版权保护的音频或歌词，请于 24 小时内彻底删除并支持正版。</div>
+                <div>5. <strong>非官方隶属与侵权响应</strong>：本项目与各音乐服务商无任何隶属或赞助关系；权利人如有侵权疑虑，请通过 GitHub Issue 或 Security Advisory 联系，核实后第一时间配合处理。</div>
               </div>
             </div>
           </section>

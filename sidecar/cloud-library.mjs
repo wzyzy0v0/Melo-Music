@@ -1,35 +1,23 @@
-import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import crypto from 'node:crypto';
+import { initDataDir, appendSidecarToken } from './paths.mjs';
+import { applyCorsHeaders } from './security.mjs';
+import { readSecretJson, writeSecretJson } from './secret-store.mjs';
 
-const MELO_DATA_DIR = path.join(
-  process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
-  'Melo'
-);
+const MELO_DATA_DIR = initDataDir();
 const CLOUD_CONFIG_PATH = path.join(MELO_DATA_DIR, 'cloud-servers.json');
 
 const AUDIO_EXTS = new Set([
   '.mp3', '.flac', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.wma', '.aiff', '.alac', '.wv', '.ape',
 ]);
 
-function ensureDir(dir) {
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-}
-
 function readServers() {
-  try {
-    if (fs.existsSync(CLOUD_CONFIG_PATH)) {
-      const parsed = JSON.parse(fs.readFileSync(CLOUD_CONFIG_PATH, 'utf8'));
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch {}
-  return [];
+  const parsed = readSecretJson(CLOUD_CONFIG_PATH, []);
+  return Array.isArray(parsed) ? parsed : [];
 }
 
 function writeServers(list) {
-  ensureDir(MELO_DATA_DIR);
-  fs.writeFileSync(CLOUD_CONFIG_PATH, JSON.stringify(list, null, 2), 'utf8');
+  writeSecretJson(CLOUD_CONFIG_PATH, list);
 }
 
 function sanitizeServerForClient(srv) {
@@ -236,9 +224,11 @@ async function webdavListDir(srv, relPath = '') {
           coverUrl: '',
           format: fmt,
           lossless,
-          audioUrl: `http://127.0.0.1:41920/api/cloud/stream?serverId=${encodeURIComponent(
-            srv.id
-          )}&target=${encodeURIComponent(item.fullUrl)}`,
+          audioUrl: appendSidecarToken(
+            `http://127.0.0.1:41920/api/cloud/stream?serverId=${encodeURIComponent(
+              srv.id
+            )}&target=${encodeURIComponent(item.fullUrl)}`
+          ),
         });
       }
     }
@@ -256,9 +246,11 @@ function mapSubsonicSong(srv, s, port) {
   const suffix = String(s.suffix || 'mp3').toUpperCase();
   const lossless = ['FLAC', 'WAV', 'ALAC', 'AIFF', 'WV', 'APE'].includes(suffix);
   const coverUrl = s.coverArt
-    ? `http://127.0.0.1:${port}/api/cloud/cover?serverId=${encodeURIComponent(
-        srv.id
-      )}&coverId=${encodeURIComponent(String(s.coverArt))}`
+    ? appendSidecarToken(
+        `http://127.0.0.1:${port}/api/cloud/cover?serverId=${encodeURIComponent(
+          srv.id
+        )}&coverId=${encodeURIComponent(String(s.coverArt))}`
+      )
     : '';
   return {
     id: `cloud_${srv.id}_${id}`,
@@ -277,9 +269,11 @@ function mapSubsonicSong(srv, s, port) {
     sampleRateHz: Number(s.samplingRate || 0) || undefined,
     bitDepth: Number(s.bitDepth || 0) || undefined,
     lossless,
-    audioUrl: `http://127.0.0.1:${port}/api/cloud/stream?serverId=${encodeURIComponent(
-      srv.id
-    )}&songId=${encodeURIComponent(id)}`,
+    audioUrl: appendSidecarToken(
+      `http://127.0.0.1:${port}/api/cloud/stream?serverId=${encodeURIComponent(
+        srv.id
+      )}&songId=${encodeURIComponent(id)}`
+    ),
   };
 }
 
@@ -472,8 +466,7 @@ export function registerCloudLibraryRoutes(app, port = 41920) {
       }
 
       const upstream = await fetch(upstreamUrl, { headers, redirect: 'follow' });
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+      applyCorsHeaders(req, res);
       for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
         const v = upstream.headers.get(h);
         if (v) res.setHeader(h, v);

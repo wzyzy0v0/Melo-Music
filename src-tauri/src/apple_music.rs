@@ -288,11 +288,14 @@ fn now_epoch_ms() -> u64 {
 fn sync_snapshot_to_sidecar(snapshot: AppleBridgeSnapshot) {
     tauri::async_runtime::spawn(async move {
         let client = reqwest::Client::new();
-        let _ = client
+        let token = crate::sidecar::current_sidecar_token();
+        let mut req = client
             .post("http://127.0.0.1:41920/api/apple/bridge/state")
-            .json(&snapshot)
-            .send()
-            .await;
+            .json(&snapshot);
+        if !token.is_empty() {
+            req = req.header("X-Melo-Token", token);
+        }
+        let _ = req.send().await;
     });
 }
 

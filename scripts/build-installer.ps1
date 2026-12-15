@@ -5,7 +5,7 @@ $version = (Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json
 Write-Host "=== Building Melo v$version (Self-Contained, Zero System Node) ===" -ForegroundColor Cyan
 
 # 1. Stop running app & sidecar
-Get-Process -Name 'aura-music','Melo','melo-setup' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process -Name 'melo-music','aura-music','Melo','melo-setup' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 $conn = Get-NetTCPConnection -LocalPort 41920 -ErrorAction SilentlyContinue
 if ($conn) {
     $conn | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object {
@@ -26,7 +26,7 @@ if (!(Test-Path $bundledNode)) { throw "Missing verified Node binary: $bundledNo
 Write-Host "=== Bundling sidecar into single index.cjs ===" -ForegroundColor Cyan
 Push-Location $root
 if (!(Test-Path (Join-Path $root 'sidecar\node_modules'))) {
-    pnpm --dir sidecar install --prod --prefer-offline
+    pnpm --dir sidecar install --ignore-workspace --frozen-lockfile --prod --prefer-offline
     if ($LASTEXITCODE -ne 0) { throw "sidecar dependency install failed." }
 }
 & $bundledNode (Join-Path $root 'scripts\bundle-sidecar.mjs')
@@ -43,7 +43,7 @@ pnpm tauri build --no-bundle
 if ($LASTEXITCODE -ne 0) { throw "Main app build failed." }
 Pop-Location
 
-$mainExe = Join-Path $root 'src-tauri\target\release\aura-music.exe'
+$mainExe = Join-Path $root 'src-tauri\target\release\melo-music.exe'
 if (!(Test-Path $mainExe)) { throw "Missing main binary: $mainExe" }
 
 # 5. Stage clean self-contained payload (Melo.exe + runtime/node.exe + sidecar/index.cjs)

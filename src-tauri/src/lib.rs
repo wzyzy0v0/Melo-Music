@@ -2,6 +2,7 @@ mod apple_music;
 mod audio_devices;
 mod desktop_lyrics;
 mod discord_rpc;
+mod dpapi;
 mod external_smtc;
 mod global_hotkeys;
 mod local_library;
@@ -383,9 +384,17 @@ fn smtc_get_status(state: State<'_, AppState>) -> SmtcStatus {
 
 #[tauri::command]
 async fn scan_local_music(
+    app: AppHandle,
     state: State<'_, AppState>,
     directories: Vec<String>,
 ) -> Result<Vec<LocalTrack>, String> {
+    let scope = app.asset_protocol_scope();
+    for dir in &directories {
+        let p = PathBuf::from(dir);
+        if p.is_dir() {
+            let _ = scope.allow_directory(&p, true);
+        }
+    }
     let cache_dir = state.cover_cache_dir.clone();
     tokio::task::spawn_blocking(move || local_library::scan_directories(&directories, &cache_dir))
         .await
@@ -557,7 +566,7 @@ fn get_cache_info(app: AppHandle) -> Result<serde_json::Value, String> {
     let app_data_dir = app
         .path()
         .app_local_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("AuraMusic"));
+        .unwrap_or_else(|_| std::env::temp_dir().join("Melo"));
     let mut total_bytes: u64 = 0;
     let mut file_count: u64 = 0;
     for sub in ["smtc_covers", "local_covers"] {
@@ -586,7 +595,7 @@ fn clear_cover_cache(app: AppHandle) -> Result<(), String> {
     let app_data_dir = app
         .path()
         .app_local_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("AuraMusic"));
+        .unwrap_or_else(|_| std::env::temp_dir().join("Melo"));
     for sub in ["smtc_covers", "local_covers"] {
         let dir = app_data_dir.join(sub);
         if dir.exists() {
@@ -606,7 +615,7 @@ fn prune_cover_cache(app: AppHandle, max_bytes: u64) -> Result<(), String> {
     let app_data_dir = app
         .path()
         .app_local_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("AuraMusic"));
+        .unwrap_or_else(|_| std::env::temp_dir().join("Melo"));
     let mut entries: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
     let mut total: u64 = 0;
     for sub in ["smtc_covers", "local_covers"] {
@@ -827,6 +836,11 @@ fn get_sidecar_status(state: State<'_, AppState>) -> SidecarStatus {
     state.sidecar.status()
 }
 
+#[tauri::command]
+fn get_sidecar_token() -> String {
+    sidecar::current_sidecar_token()
+}
+
 #[cfg(target_os = "windows")]
 fn ensure_single_instance() -> Option<isize> {
     use std::ffi::c_void;
@@ -885,7 +899,7 @@ pub fn run() {
             let app_data_dir = app
                 .path()
                 .app_local_data_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("AuraMusic"));
+                .unwrap_or_else(|_| std::env::temp_dir().join("Melo"));
             let smtc_cache = app_data_dir.join("smtc_covers");
             let local_cover_cache = app_data_dir.join("local_covers");
 
@@ -1072,6 +1086,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_system_theme,
             get_sidecar_status,
+            get_sidecar_token,
             set_desktop_lyrics_config,
             update_desktop_lyrics_line,
             set_desktop_lyrics_timeline,

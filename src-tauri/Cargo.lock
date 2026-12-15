@@ -208,30 +208,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
-name = "aura-music"
-version = "1.1.0"
-dependencies = [
- "base64 0.22.1",
- "hex",
- "lofty",
- "log",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "tokio",
- "walkdir",
- "webview2-com",
- "window-vibrancy 0.6.0",
- "windows 0.58.0",
- "windows-core 0.62.2",
-]
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2164,6 +2140,30 @@ dependencies = [
  "log",
  "tendril",
  "web_atoms",
+]
+
+[[package]]
+name = "melo-music"
+version = "1.1.1"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "lofty",
+ "log",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tokio",
+ "walkdir",
+ "webview2-com",
+ "window-vibrancy 0.6.0",
+ "windows 0.58.0",
+ "windows-core 0.62.2",
 ]
 
 [[package]]

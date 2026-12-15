@@ -1,16 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
+import { initDataDir, STEM_CACHE_DIR, appendSidecarToken } from './paths.mjs';
+import { applyCorsHeaders } from './security.mjs';
 
-const BASE_DIR = path.join(
-  process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
-  'Melo'
-);
+const BASE_DIR = initDataDir();
 const AI_BIN_DIR = path.join(BASE_DIR, 'ai-bin');
 const AI_ENV_DIR = path.join(BASE_DIR, 'ai-env');
-const STEMS_CACHE_DIR = path.join(BASE_DIR, 'stems-cache');
+const STEMS_CACHE_DIR = STEM_CACHE_DIR;
 const WORKER_SCRIPT_PATH = path.join(BASE_DIR, 'melo_ultra_worker.py');
 const MAX_CACHED_STEMS = 14;
 
@@ -590,7 +588,7 @@ export function registerAiStemRoutes(app, port) {
 
     const stat = fs.statSync(filePath);
     const total = stat.size;
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    applyCorsHeaders(req, res);
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Content-Type', 'audio/wav');
 
@@ -638,10 +636,10 @@ export function registerAiStemRoutes(app, port) {
       beats: Array.isArray(meta.beats) ? meta.beats : [],
       downbeats: Array.isArray(meta.downbeats) ? meta.downbeats : [],
       beatEngine: meta.beatEngine || 'none',
-      vocalsUrl: `http://127.0.0.1:${port}/api/automix/stem-file?key=${key}&stem=vocals`,
-      drumsUrl: `http://127.0.0.1:${port}/api/automix/stem-file?key=${key}&stem=drums`,
-      bassUrl: `http://127.0.0.1:${port}/api/automix/stem-file?key=${key}&stem=bass`,
-      otherUrl: `http://127.0.0.1:${port}/api/automix/stem-file?key=${key}&stem=other`,
+      vocalsUrl: appendSidecarToken(`http://127.0.0.1:${port}/api/automix/stem-file?key=${key}&stem=vocals`),
+      drumsUrl: appendSidecarToken(`http://127.0.0.1:${port}/api/automix/stem-file?key=${key}&stem=drums`),
+      bassUrl: appendSidecarToken(`http://127.0.0.1:${port}/api/automix/stem-file?key=${key}&stem=bass`),
+      otherUrl: appendSidecarToken(`http://127.0.0.1:${port}/api/automix/stem-file?key=${key}&stem=other`),
     });
 
     if (stemNames.every((s) => fs.existsSync(path.join(cacheTarget, `${s}.wav`)))) {

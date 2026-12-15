@@ -50,7 +50,9 @@ const NETEASE_MODULES = [
 
 const ncmPkgDir = path.join(sidecarDir, 'node_modules', '@neteasecloudmusicapienhanced', 'api');
 if (!fs.existsSync(ncmPkgDir)) {
-  throw new Error(`Missing sidecar dependencies at ${ncmPkgDir}. Run: pnpm --dir sidecar install`);
+  throw new Error(
+    `Missing sidecar dependencies at ${ncmPkgDir}. Run: pnpm --dir sidecar install --ignore-workspace --frozen-lockfile`
+  );
 }
 
 const staticNeteasePlugin = {

@@ -1,29 +1,16 @@
-import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { initDataDir } from './paths.mjs';
+import { readSecretJson, writeSecretJson } from './secret-store.mjs';
 
-const DATA_DIR = path.join(
-  process.env.LOCALAPPDATA || path.join(os.homedir(), '.aura-music'),
-  'AuraMusic'
-);
+const DATA_DIR = initDataDir();
 const APPLE_CONFIG_FILE = path.join(DATA_DIR, 'apple_music_config.json');
-
-fs.mkdirSync(DATA_DIR, { recursive: true });
 
 let manualConfig = {
   developerToken: '',
   musicUserToken: '',
   storefront: 'cn',
+  ...readSecretJson(APPLE_CONFIG_FILE, {}),
 };
-
-try {
-  if (fs.existsSync(APPLE_CONFIG_FILE)) {
-    manualConfig = {
-      ...manualConfig,
-      ...JSON.parse(fs.readFileSync(APPLE_CONFIG_FILE, 'utf-8')),
-    };
-  }
-} catch {}
 
 let bridgeState = {
   ready: false,
@@ -223,7 +210,7 @@ export function registerAppleRoutes(app) {
     if (typeof storefront === 'string' && storefront.trim()) {
       manualConfig.storefront = storefront.trim().toLowerCase();
     }
-    fs.writeFileSync(APPLE_CONFIG_FILE, JSON.stringify(manualConfig, null, 2), 'utf-8');
+    writeSecretJson(APPLE_CONFIG_FILE, manualConfig);
     res.json({ ok: true });
   });
 

@@ -52,12 +52,15 @@ fn extract_qq_cookies(window: &tauri::WebviewWindow) -> Option<(String, String, 
 
 async fn push_qq_cookie_to_sidecar(cookie: String) -> bool {
     let client = reqwest::Client::new();
-    match client
+    let token = crate::sidecar::current_sidecar_token();
+    let mut req = client
         .post("http://127.0.0.1:41920/api/qq/login/cookie")
         .json(&serde_json::json!({ "cookie": cookie }))
-        .timeout(std::time::Duration::from_secs(6))
-        .send()
-        .await
+        .timeout(std::time::Duration::from_secs(6));
+    if !token.is_empty() {
+        req = req.header("X-Melo-Token", token);
+    }
+    match req.send().await
     {
         Ok(resp) => resp.status().is_success(),
         Err(_) => false,
@@ -75,7 +78,7 @@ pub fn open_qq_login_window(app: &AppHandle) -> Result<String, String> {
     let data_dir = app
         .path()
         .app_local_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("AuraMusic"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("Melo"))
         .join("qq_music_webview");
     let _ = std::fs::create_dir_all(&data_dir);
 

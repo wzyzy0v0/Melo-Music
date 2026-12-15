@@ -9,6 +9,8 @@
  * - Plain text lines ("Title - Artist")
  */
 
+import { getSidecarToken } from './paths.mjs';
+
 const UA_DESKTOP =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const UA_MOBILE =
@@ -52,8 +54,10 @@ async function resolveFinalUrl(rawUrl) {
 }
 
 async function importNetease(id, localPort) {
+  const token = getSidecarToken();
   const res = await fetchWithTimeout(
-    `http://127.0.0.1:${localPort}/api/netease/playlist/tracks?id=${encodeURIComponent(id)}&limit=300`
+    `http://127.0.0.1:${localPort}/api/netease/playlist/tracks?id=${encodeURIComponent(id)}&limit=300`,
+    token ? { headers: { 'X-Melo-Token': token } } : {}
   );
   const data = await res.json();
   if (!res.ok || !Array.isArray(data?.tracks) || data.tracks.length === 0) {
@@ -71,8 +75,10 @@ async function importNetease(id, localPort) {
 }
 
 async function importQq(id, localPort) {
+  const token = getSidecarToken();
   const res = await fetchWithTimeout(
-    `http://127.0.0.1:${localPort}/api/qq/playlist/tracks?id=${encodeURIComponent(id)}`
+    `http://127.0.0.1:${localPort}/api/qq/playlist/tracks?id=${encodeURIComponent(id)}`,
+    token ? { headers: { 'X-Melo-Token': token } } : {}
   );
   const data = await res.json();
   if (!res.ok || !Array.isArray(data?.tracks) || data.tracks.length === 0) {

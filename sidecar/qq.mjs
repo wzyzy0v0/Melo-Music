@@ -1,14 +1,9 @@
-import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { initDataDir } from './paths.mjs';
+import { readSecretJson, writeSecretJson } from './secret-store.mjs';
 
-const DATA_DIR = path.join(
-  process.env.LOCALAPPDATA || os.tmpdir(),
-  'MeloSidecar'
-);
+const DATA_DIR = initDataDir();
 const COOKIE_FILE = path.join(DATA_DIR, 'qq-cookie.json');
-
-fs.mkdirSync(DATA_DIR, { recursive: true });
 
 let qqState = {
   cookie: '',
@@ -33,18 +28,14 @@ function cleanUin(raw = '') {
 }
 
 function loadSavedCookie() {
-  try {
-    if (fs.existsSync(COOKIE_FILE)) {
-      const data = JSON.parse(fs.readFileSync(COOKIE_FILE, 'utf8'));
-      if (data && data.cookie) {
-        qqState = {
-          cookie: data.cookie || '',
-          uin: data.uin || '',
-          keyst: data.keyst || '',
-        };
-      }
-    }
-  } catch {}
+  const data = readSecretJson(COOKIE_FILE, null);
+  if (data && data.cookie) {
+    qqState = {
+      cookie: data.cookie || '',
+      uin: data.uin || '',
+      keyst: data.keyst || '',
+    };
+  }
 }
 
 function saveCookie(cookieStr) {
@@ -57,7 +48,7 @@ function saveCookie(cookieStr) {
     keyst,
   };
   try {
-    fs.writeFileSync(COOKIE_FILE, JSON.stringify(qqState, null, 2), 'utf8');
+    writeSecretJson(COOKIE_FILE, qqState);
   } catch {}
 }
 

@@ -17,6 +17,41 @@ export const SIDECAR_BASE = 'http://127.0.0.1:41920';
 export const isTauri = () =>
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
+let cachedSidecarToken: string | null = null;
+let tokenPromise: Promise<string> | null = null;
+
+export async function initSidecarToken(): Promise<string> {
+  if (cachedSidecarToken !== null) return cachedSidecarToken;
+  if (!isTauri()) {
+    cachedSidecarToken = '';
+    return '';
+  }
+  if (!tokenPromise) {
+    tokenPromise = invoke<string>('get_sidecar_token')
+      .then((t) => {
+        cachedSidecarToken = (t || '').trim();
+        return cachedSidecarToken;
+      })
+      .catch(() => {
+        cachedSidecarToken = '';
+        return '';
+      });
+  }
+  return tokenPromise;
+}
+
+export function getCachedSidecarToken(): string {
+  return cachedSidecarToken || '';
+}
+
+export function withSidecarToken(url: string): string {
+  const token = cachedSidecarToken;
+  if (!token || !url || !url.startsWith(SIDECAR_BASE)) return url;
+  if (/[?&]token=/.test(url)) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}token=${encodeURIComponent(token)}`;
+}
+
 export function toAssetUrl(filePath?: string | null): string {
   if (!filePath) return '';
   if (filePath.startsWith('http://') || filePath.startsWith('https://') || filePath.startsWith('data:')) {
@@ -28,17 +63,22 @@ export function toAssetUrl(filePath?: string | null): string {
 /** Stream local audio files over local HTTP with full 206 Range + CORS support (avoids asset.localhost freeze) */
 export function toLocalAudioStreamUrl(filePath?: string | null): string {
   if (!filePath) return '';
-  if (/^https?:\/\//i.test(filePath)) return filePath;
-  return `${SIDECAR_BASE}/api/local-audio?path=${encodeURIComponent(filePath)}`;
+  if (/^https?:\/\//i.test(filePath)) return withSidecarToken(filePath);
+  return withSidecarToken(`${SIDECAR_BASE}/api/local-audio?path=${encodeURIComponent(filePath)}`);
 }
 
 async function sidecarFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = await initSidecarToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((init?.headers as Record<string, string>) || {}),
+  };
+  if (token) {
+    headers['X-Melo-Token'] = token;
+  }
   const res = await fetch(`${SIDECAR_BASE}${path}`, {
     ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers || {}),
-    },
+    headers,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {

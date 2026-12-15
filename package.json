@@ -1,13 +1,15 @@
 {
-  "name": "aura-music",
+  "name": "melo-music",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "test": "vitest",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx}\"",
     "tauri": "tauri",
     "sidecar": "node sidecar/server.mjs"
   },
@@ -27,7 +29,9 @@
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",
+    "prettier": "^3.10.3",
     "typescript": "^5.8.2",
-    "vite": "^6.2.0"
+    "vite": "^6.2.0",
+    "vitest": "^5.1.2"
   }
 }

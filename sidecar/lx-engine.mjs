@@ -1,15 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
+import { initDataDir, LX_SOURCES_DIR } from './paths.mjs';
 
-const DATA_DIR = path.join(
-  process.env.LOCALAPPDATA || path.join(os.homedir(), '.aura-music'),
-  'AuraMusic'
-);
-const LX_DIR = path.join(DATA_DIR, 'lx_sources');
+initDataDir();
+const LX_DIR = LX_SOURCES_DIR;
 const META_FILE = path.join(LX_DIR, 'registry.json');
 
 fs.mkdirSync(LX_DIR, { recursive: true });

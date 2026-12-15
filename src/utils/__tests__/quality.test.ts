@@ -1,0 +1,81 @@
+import { describe, it, expect } from 'vitest';
+import { resolveQualityBadge, formatQualityWithKhz } from '../quality';
+import { evaluateSmartPlaylist } from '../smartPlaylists';
+import type { Track } from '../../types/music';
+
+describe('quality badge resolver', () => {
+  it('classifies lossless CD FLAC as SQ and 24bit/96kHz as Hi-Res', () => {
+    expect(resolveQualityBadge({ level: 'lossless', format: 'FLAC', sampleRateHz: 44100 })).toEqual({
+      label: 'SQ',
+      tier: 'sq',
+    });
+    expect(resolveQualityBadge({ format: 'FLAC', sampleRateHz: 96000, bitDepth: 24 })).toEqual({
+      label: 'Hi-Res',
+      tier: 'hires',
+    });
+    expect(resolveQualityBadge({ level: 'jymaster' })).toEqual({
+      label: '母带',
+      tier: 'master',
+    });
+  });
+
+  it('formats kHz cleanly from sampleRate', () => {
+    const label = formatQualityWithKhz(
+      { badgeLabel: 'SQ', badgeTier: 'sq', detailText: 'FLAC 920 kbps' },
+      { sampleRate: 44100 }
+    );
+    expect(label).toBe('SQ · 44.1kHz');
+  });
+});
+
+describe('smart playlist evaluator', () => {
+  const sampleTracks: Track[] = [
+    {
+      id: 'local_1',
+      source: 'local',
+      title: '晴天',
+      artist: '周杰伦',
+      album: '叶惠美',
+      coverUrl: '',
+      durationMs: 269000,
+      lossless: true,
+      format: 'FLAC',
+    },
+    {
+      id: 'ncm_2',
+      source: 'netease',
+      title: '稻香',
+      artist: '周杰伦',
+      album: '魔杰座',
+      coverUrl: '',
+      durationMs: 223000,
+      lossless: false,
+      format: 'MP3',
+    },
+  ];
+
+  it('filters lossless-only smart playlist accurately', () => {
+    const result = evaluateSmartPlaylist(
+      {
+        id: 'sp_lossless',
+        name: '无损专区',
+        losslessOnly: true,
+        limit: 50,
+      },
+      {
+        localTracks: [sampleTracks[0]],
+        likedTrackIds: ['ncm_2'],
+        recentTracks: sampleTracks,
+        localPlaylists: [],
+        listeningStats: {
+          totalPlays: 0,
+          totalSec: 0,
+          tracks: {},
+          artists: {},
+          sources: {},
+        },
+      }
+    );
+    expect(result.map((t) => t.id)).toEqual(['local_1']);
+  });
+});

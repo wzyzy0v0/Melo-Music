@@ -1,3 +1,5 @@
+import { SIDECAR_BASE, withSidecarToken } from './api';
+
 export type BgEffectStyle = 'soft' | 'fluid' | 'aurora' | 'cover' | 'particles' | 'gradient';
 
 const MODE_INDEX: Record<BgEffectStyle, number> = {
@@ -464,9 +466,9 @@ export function createFluidShaderRenderer(canvas: HTMLCanvasElement): ShaderRend
         hasCover = 0;
       };
       img.src =
-        /^https?:\/\//i.test(clean) && !clean.startsWith('http://127.0.0.1:41920')
-          ? `http://127.0.0.1:41920/api/cover-proxy?url=${encodeURIComponent(clean)}`
-          : clean;
+        /^https?:\/\//i.test(clean) && !clean.startsWith(SIDECAR_BASE)
+          ? withSidecarToken(`${SIDECAR_BASE}/api/cover-proxy?url=${encodeURIComponent(clean)}`)
+          : withSidecarToken(clean);
     },
     destroy() {
       destroyed = true;

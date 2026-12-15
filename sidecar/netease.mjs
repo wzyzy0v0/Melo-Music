@@ -1,30 +1,17 @@
-import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import neteaseApi from '@neteasecloudmusicapienhanced/api';
+import { initDataDir } from './paths.mjs';
+import { readSecretJson, writeSecretJson } from './secret-store.mjs';
 
-const DATA_DIR = path.join(
-  process.env.LOCALAPPDATA || path.join(os.homedir(), '.aura-music'),
-  'AuraMusic'
-);
+const DATA_DIR = initDataDir();
 const SESSION_FILE = path.join(DATA_DIR, 'netease_session.json');
 
-fs.mkdirSync(DATA_DIR, { recursive: true });
-
-let savedCookie = '';
-try {
-  if (fs.existsSync(SESSION_FILE)) {
-    const data = JSON.parse(fs.readFileSync(SESSION_FILE, 'utf-8'));
-    savedCookie = data.cookie || '';
-  }
-} catch {
-  savedCookie = '';
-}
+let savedCookie = String(readSecretJson(SESSION_FILE, {})?.cookie || '');
 
 function saveCookie(cookie) {
   savedCookie = cookie || '';
   try {
-    fs.writeFileSync(SESSION_FILE, JSON.stringify({ cookie: savedCookie }, null, 2), 'utf-8');
+    writeSecretJson(SESSION_FILE, { cookie: savedCookie });
   } catch (err) {
     console.warn('[Netease] Failed to persist cookie:', err.message);
   }

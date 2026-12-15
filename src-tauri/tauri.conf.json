@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Melo",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "identifier": "com.melo.music",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -25,10 +25,11 @@
       }
     ],
     "security": {
-      "csp": null,
+      "csp": "default-src 'self' http://tauri.localhost https://tauri.localhost tauri://localhost; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost http://127.0.0.1:41920 https: http:; media-src 'self' blob: data: asset: http://asset.localhost https://asset.localhost http://127.0.0.1:41920 https: http:; connect-src 'self' http://127.0.0.1:41920 http://localhost:41920 ws://localhost:1420 http://localhost:1420 https: http:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+      "dangerousDisableAssetCspModification": ["style-src"],
       "assetProtocol": {
         "enable": true,
-        "scope": ["**"]
+        "scope": ["$APPDATA/**", "$LOCALDATA/**", "$TEMP/**", "$AUDIO/**", "$DOWNLOAD/**"]
       }
     }
   },

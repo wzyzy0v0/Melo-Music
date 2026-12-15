@@ -1,4 +1,5 @@
 import { parseLrc, parseLrcLike, parseTTML, parseYrc, type LyricLine } from '@applemusic-like-lyrics/lyric';
+import { SIDECAR_BASE, withSidecarToken } from './api';
 import type { LyricBundle } from '../types/music';
 
 function formatMsToLrcTag(ms: number): string {
@@ -290,8 +291,8 @@ export async function extractCoverArtAndAccent(imageUrl: string): Promise<CoverA
     if (res) return res;
   }
   // Fallback via local sidecar proxy when remote CDN lacks CORS headers
-  if (/^https?:\/\//i.test(imageUrl)) {
-    const proxied = `http://127.0.0.1:41920/api/cover-proxy?url=${encodeURIComponent(imageUrl)}`;
+  if (/^https?:\/\//i.test(imageUrl) && !imageUrl.startsWith(SIDECAR_BASE)) {
+    const proxied = withSidecarToken(`${SIDECAR_BASE}/api/cover-proxy?url=${encodeURIComponent(imageUrl)}`);
     const proxyImg = await loadImageForCanvas(proxied);
     if (proxyImg) {
       return renderRoundedCoverBgra(proxyImg);

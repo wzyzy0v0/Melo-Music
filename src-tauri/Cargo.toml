@@ -1,13 +1,13 @@
 [package]
-name = "aura-music"
-version = "1.1.0"
+name = "melo-music"
+version = "1.1.1"
 description = "Melo - WinUI 3 Immersive Multi-Source Music Player"
 authors = ["Melo"]
 license = "AGPL-3.0-or-later"
 edition = "2021"
 
 [lib]
-name = "aura_music_lib"
+name = "melo_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
@@ -56,6 +56,7 @@ windows = { version = "0.58", features = [
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
     "Win32_Security",
+    "Win32_Security_Cryptography",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Diagnostics_ToolHelp",

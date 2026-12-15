@@ -1,9 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import crypto from 'node:crypto';
 import express from 'express';
 import cors from 'cors';
+import {
+  MELO_DATA_DIR,
+  AUDIO_CACHE_DIR,
+  CACHE_CONFIG_PATH,
+  ensureDir,
+  initDataDir,
+} from './paths.mjs';
+import {
+  isOriginAllowed,
+  applyCorsHeaders,
+  sidecarAuthMiddleware,
+  fetchSafeCoverImage,
+} from './security.mjs';
 import { registerNeteaseRoutes } from './netease.mjs';
 import { registerLxRoutes } from './lx-engine.mjs';
 import { registerAppleRoutes } from './apple-bridge.mjs';
@@ -13,15 +25,25 @@ import { registerPlaylistImportRoutes } from './playlist-import.mjs';
 import { registerAiStemRoutes } from './ai-stem.mjs';
 import { registerCloudLibraryRoutes } from './cloud-library.mjs';
 
-const PORT = Number(process.env.AURA_SIDECAR_PORT || 41920);
+initDataDir();
+
+const PORT = Number(process.env.MELO_SIDECAR_PORT || process.env.AURA_SIDECAR_PORT || 41920);
 const app = express();
 
-const MELO_DATA_DIR = path.join(
-  process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
-  'Melo'
-);
-const AUDIO_CACHE_DIR = path.join(MELO_DATA_DIR, 'audio-cache');
-const CACHE_CONFIG_PATH = path.join(MELO_DATA_DIR, 'cache-config.json');
+function resolveAppVersion() {
+  if (typeof process.env.MELO_APP_VERSION === 'string' && process.env.MELO_APP_VERSION.trim()) {
+    return process.env.MELO_APP_VERSION.trim();
+  }
+  try {
+    const pkgPath = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../package.json');
+    if (fs.existsSync(pkgPath)) {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      if (pkg?.version) return String(pkg.version);
+    }
+  } catch {}
+  return '1.1.0';
+}
+const APP_VERSION = resolveAppVersion();
 
 const AUDIO_MIME_MAP = {
   '.mp3': 'audio/mpeg',
@@ -37,12 +59,6 @@ const AUDIO_MIME_MAP = {
   '.wv': 'audio/wavpack',
   '.ape': 'audio/ape',
 };
-
-function ensureDir(dir) {
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-}
 
 function readCacheConfig() {
   try {
@@ -125,8 +141,7 @@ function streamFileWithRange(filePath, contentType, req, res) {
     return res.status(404).end();
   }
   const total = stat.size;
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+  applyCorsHeaders(req, res);
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Content-Type', contentType);
   res.setHeader('Cache-Control', 'no-store');
@@ -255,14 +270,23 @@ function triggerBackgroundAudioCache(cacheKey, url) {
 
 app.use(
   cors({
-    origin: true,
+    origin(origin, callback) {
+      if (isOriginAllowed(origin)) {
+        callback(null, true);
+      } else {
+        callback(null, false);
+      }
+    },
     credentials: true,
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Melo-Token', 'Range'],
+    exposedHeaders: ['Content-Length', 'Content-Range', 'Accept-Ranges'],
   })
 );
 app.use(express.json({ limit: '10mb' }));
+app.use(sidecarAuthMiddleware);
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, service: 'aura-music-sidecar', version: '1.1.0' });
+  res.json({ ok: true, service: 'melo-sidecar', version: APP_VERSION });
 });
 
 app.get('/api/cache/stats', (_req, res) => {
@@ -328,23 +352,19 @@ app.get('/api/cover-proxy', async (req, res) => {
     return res.status(400).end();
   }
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const upstream = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-      },
-    });
-    clearTimeout(timer);
-    if (!upstream.ok) return res.status(upstream.status).end();
-    const ct = upstream.headers.get('content-type') || 'image/jpeg';
-    if (!ct.startsWith('image/')) return res.status(415).end();
-    const buf = Buffer.from(await upstream.arrayBuffer());
-    res.setHeader('Content-Type', ct);
+    const result = await fetchSafeCoverImage(url);
+    if (result.status !== 200 || !result.buffer) {
+      return res.status(result.status || 502).end();
+    }
+    applyCorsHeaders(req, res);
+    res.setHeader('Content-Type', result.contentType || 'image/jpeg');
     res.setHeader('Cache-Control', 'public, max-age=600');
-    res.send(buf);
-  } catch {
+    res.send(result.buffer);
+  } catch (err) {
+    const msg = String(err?.message || '');
+    if (msg.includes('not allowed') || msg.includes('blocked') || msg.includes('Invalid') || msg.includes('Unsupported')) {
+      return res.status(403).end();
+    }
     res.status(502).end();
   }
 });
@@ -389,8 +409,7 @@ app.get('/api/audio-proxy', async (req, res) => {
       headers.Range = String(req.headers.range);
     }
     const upstream = await fetch(url, { headers, redirect: 'follow' });
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+    applyCorsHeaders(req, res);
     for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
       const v = upstream.headers.get(h);
       if (v) res.setHeader(h, v);
@@ -434,5 +453,5 @@ registerAiStemRoutes(app, PORT);
 registerCloudLibraryRoutes(app, PORT);
 
 app.listen(PORT, '127.0.0.1', () => {
-  console.log(`[Aura Music Sidecar] listening on http://127.0.0.1:${PORT}`);
+  console.log(`[Melo Sidecar] listening on http://127.0.0.1:${PORT}`);
 });

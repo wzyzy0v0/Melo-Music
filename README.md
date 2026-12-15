@@ -1,7 +1,7 @@
 <div align="center">
   <img src="./src/assets/melo-logo.png" width="96" height="96" alt="Melo" />
   <h1>Melo</h1>
-  <p>Windows 桌面音乐播放器 —— WinUI 3 原生界面，沉浸式流光播放页，支持本地与多平台在线曲库。</p>
+  <p>Windows 11 原生 WinUI 3 多源音乐播放器 —— 本地无损 + 私有云 NAS + 多平台在线曲库 + 原生任务栏逐字歌词 + FlowMix 智能过渡。</p>
   <p>
     <a href="https://github.com/wzyzy0v0/Melo-Music/releases/latest"><img src="https://img.shields.io/github/v/release/wzyzy0v0/Melo-Music?style=flat-square" alt="Release" /></a>
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square" alt="Windows" />
@@ -49,8 +49,11 @@
 
 ```powershell
 # 安装依赖
-pnpm install
-pnpm --dir sidecar install
+pnpm install --frozen-lockfile
+pnpm --dir sidecar install --ignore-workspace --frozen-lockfile
+
+# 运行单元测试
+pnpm test -- --run
 
 # 本地开发运行
 pnpm tauri dev

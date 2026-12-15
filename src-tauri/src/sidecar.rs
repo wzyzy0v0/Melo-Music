@@ -3,11 +3,57 @@ use std::fs::{self, OpenOptions};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 const SIDECAR_PORT: u16 = 41920;
 const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
+
+static SIDECAR_TOKEN_STORE: OnceLock<Mutex<String>> = OnceLock::new();
+
+pub fn current_sidecar_token() -> String {
+    SIDECAR_TOKEN_STORE
+        .get_or_init(|| Mutex::new(String::new()))
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+fn set_sidecar_token(token: String) {
+    if let Ok(mut guard) = SIDECAR_TOKEN_STORE
+        .get_or_init(|| Mutex::new(String::new()))
+        .lock()
+    {
+        *guard = token;
+    }
+}
+
+fn generate_random_token() -> String {
+    let mut bytes = [0u8; 32];
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Security::Cryptography::{
+            BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        };
+        let status = unsafe {
+            BCryptGenRandom(None, &mut bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG)
+        };
+        if status.is_ok() {
+            return hex::encode(bytes);
+        }
+    }
+    // Fallback entropy hash
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    hasher.update(now.to_le_bytes());
+    hasher.update(std::process::id().to_le_bytes());
+    hasher.update(&bytes);
+    hex::encode(hasher.finalize())
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,6 +98,7 @@ impl SidecarManager {
         )
         .is_ok()
         {
+            set_sidecar_token(std::env::var("MELO_SIDECAR_TOKEN").unwrap_or_default());
             return Self {
                 inner: Mutex::new(SidecarInner {
                     child: None,
@@ -115,11 +162,21 @@ impl SidecarManager {
             }
         };
 
+        let token = generate_random_token();
+        set_sidecar_token(token.clone());
+
         let mut cmd = Command::new(&node_bin);
         cmd.arg("--max-old-space-size=96")
             .arg(&script)
+            .env("MELO_SIDECAR_PORT", SIDECAR_PORT.to_string())
             .env("AURA_SIDECAR_PORT", SIDECAR_PORT.to_string())
+            .env("MELO_SIDECAR_TOKEN", &token)
+            .env("MELO_APP_VERSION", env!("CARGO_PKG_VERSION"))
             .stdin(Stdio::null());
+
+        if let Some(vault_key) = crate::dpapi::load_or_create_vault_key() {
+            cmd.env("MELO_VAULT_KEY", vault_key);
+        }
 
         if let Ok(out_file) = OpenOptions::new().create(true).append(true).open(&log_path) {
             if let Ok(err_file) = out_file.try_clone() {

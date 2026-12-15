@@ -33,7 +33,11 @@ import type {
   VisibleSources,
 } from '../types/music';
 
-const STORAGE_KEY = 'aura_music_persisted_v1';
+import {
+  CURRENT_TERMS_VERSION,
+  readPersistedRaw,
+  writePersistedRaw,
+} from '../constants/storage';
 
 export interface LastPlaybackSnapshot {
   queue: Track[];
@@ -69,6 +73,7 @@ interface PersistedPrefs {
   pinnedPlaylists: PinnedPlaylist[];
   lastPlayback: LastPlaybackSnapshot | null;
   termsAccepted: boolean;
+  termsAcceptedVersion?: string;
   autoScanLocal: boolean;
   githubRepo: string;
   smartCrossfade: boolean;
@@ -334,7 +339,7 @@ function migrateDesktopLyrics(
 
 function loadPrefs(): Partial<PersistedPrefs> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = readPersistedRaw();
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};
@@ -344,7 +349,7 @@ function loadPrefs(): Partial<PersistedPrefs> {
 function savePrefs(partial: Partial<PersistedPrefs>) {
   try {
     const current = loadPrefs();
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...current, ...partial }));
+    writePersistedRaw(JSON.stringify({ ...current, ...partial }));
   } catch {}
 }
 
@@ -393,6 +398,7 @@ export interface PlayerStore {
   sleepTimerEndAt: number | null;
   sleepTimerAfterTrack: boolean;
   termsAccepted: boolean;
+  termsAcceptedVersion?: string;
   termsModalOpen: boolean;
   autoScanLocal: boolean;
   githubRepo: string;
@@ -651,8 +657,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   localTrackMetaOverrides: initialPrefs.localTrackMetaOverrides ?? {},
   sleepTimerEndAt: null,
   sleepTimerAfterTrack: false,
-  termsAccepted: initialPrefs.termsAccepted ?? false,
-  termsModalOpen: !(initialPrefs.termsAccepted ?? false),
+  termsAccepted: initialPrefs.termsAcceptedVersion === CURRENT_TERMS_VERSION,
+  termsModalOpen: initialPrefs.termsAcceptedVersion !== CURRENT_TERMS_VERSION,
   autoScanLocal: initialPrefs.autoScanLocal ?? true,
   githubRepo: initialPrefs.githubRepo ?? 'wzyzy0v0/Melo-Music',
   smartCrossfade: initialPrefs.smartCrossfade ?? true,
@@ -986,7 +992,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     });
   },
   acceptTerms: () => {
-    savePrefs({ termsAccepted: true });
+    savePrefs({ termsAccepted: true, termsAcceptedVersion: CURRENT_TERMS_VERSION });
     set({ termsAccepted: true, termsModalOpen: false });
   },
   setTermsModalOpen: (termsModalOpen) => set({ termsModalOpen }),
