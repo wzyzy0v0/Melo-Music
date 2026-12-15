@@ -110,6 +110,9 @@ jobs:
             $uninstExe = Join-Path $expectDir 'Uninstall.exe'
             $beforeUninst = if (Test-Path $uninstExe) { (Get-Item $uninstExe).LastWriteTime } else { [datetime]::MinValue }
             $beforeMelo = if (Test-Path $meloExe) { (Get-Item $meloExe).LastWriteTime } else { [datetime]::MinValue }
+            $icoExe = Join-Path $expectDir 'Melo.ico'
+            $beforeIco = if (Test-Path $icoExe) { (Get-Item $icoExe).LastWriteTime } else { [datetime]::MinValue }
+            Stop-Melo
             $proc = Start-Process $exe -PassThru
             $hwnd = Wait-Window $proc $label
             if ($hwnd -eq 0) { Save-Shot "$label-nowindow"; Record "install-$label" 'FAIL' 'installer window never appeared'; return $false }
@@ -134,7 +137,10 @@ jobs:
             }
             $done = {
               if ($mode -eq 'over') {
-                (Test-Path $uninstExe) -and ((Get-Item $uninstExe).LastWriteTime -gt $beforeUninst.AddSeconds(2)) -and
+                # NOTE: Uninstall.exe is fs::copy of setup, Windows CopyFile keeps
+                # source mtime, so it cannot signal completion. Melo.ico is
+                # regenerated at 84% (after payload extraction), Melo.exe is payload.
+                (Test-Path $icoExe) -and ((Get-Item $icoExe).LastWriteTime -gt $beforeIco.AddSeconds(2)) -and
                 (Test-Path $meloExe) -and ((Get-Item $meloExe).LastWriteTime -gt $beforeMelo.AddSeconds(2))
               } else {
                 $reg = Get-UninstallReg
@@ -200,6 +206,7 @@ jobs:
           }
           function Launch-Test($label, $expectDir, $trayTest) {
             $meloExe = Join-Path $expectDir 'Melo.exe'
+            if (-not (Test-Path $meloExe)) { Record "launch-$label-process" 'FAIL' "Melo.exe missing at $meloExe"; return $false }
             $proc = Start-Process $meloExe -PassThru
             $portOk = $false
             for ($i = 0; $i -lt 12; $i++) {
@@ -352,7 +359,6 @@ jobs:
         run: |
           . "$env:RUNNER_TEMP\common.ps1"
           $ok = Install-Gui "$env:RUNNER_TEMP\setup-$env:OLD_TAG.exe" 'old-v111' $env:INSTALL_DIR 'fresh' ''
-          if (-not $ok) { exit 1 }
           foreach ($rel in @('Melo.exe', 'Uninstall.exe', 'runtime\node.exe', 'Melo.ico')) {
             Check "files-old-$rel" (Test-Path (Join-Path $env:INSTALL_DIR $rel)) $rel | Out-Null
           }
@@ -376,11 +382,10 @@ jobs:
           . "$env:RUNNER_TEMP\common.ps1"
           Plant-Markers 'upgrade'
           Set-Content -Path (Join-Path $env:INSTALL_DIR 'deep-test-marker-installdir.txt') -Value 'marker installdir' -Encoding UTF8
-          $hashBefore = (Get-FileHash (Join-Path $env:INSTALL_DIR 'Melo.exe') -Algorithm SHA256).Hash
+          $hashBefore = if (Test-Path (Join-Path $env:INSTALL_DIR 'Melo.exe')) { (Get-FileHash (Join-Path $env:INSTALL_DIR 'Melo.exe') -Algorithm SHA256).Hash } else { 'MISSING' }
           Record 'upgrade-melo-hash-before' 'INFO' $hashBefore
           $ok = Install-Gui "$env:RUNNER_TEMP\setup-$env:NEW_TAG.exe" 'upgrade-v120' $env:INSTALL_DIR 'over' ''
-          if (-not $ok) { exit 1 }
-          $hashAfter = (Get-FileHash (Join-Path $env:INSTALL_DIR 'Melo.exe') -Algorithm SHA256).Hash
+          $hashAfter = if (Test-Path (Join-Path $env:INSTALL_DIR 'Melo.exe')) { (Get-FileHash (Join-Path $env:INSTALL_DIR 'Melo.exe') -Algorithm SHA256).Hash } else { 'MISSING' }
           Record 'upgrade-melo-hash-after' 'INFO' $hashAfter
           Check 'upgrade-melo-exe-changed' ($hashBefore -ne $hashAfter) 'Melo.exe hash changed after upgrade install' | Out-Null
           Check-Markers 'after-upgrade' 'upgrade' @{
@@ -434,7 +439,6 @@ jobs:
         run: |
           . "$env:RUNNER_TEMP\common.ps1"
           $ok = Install-Gui "$env:RUNNER_TEMP\setup-$env:NEW_TAG.exe" 'reinstall-v120' $env:INSTALL_DIR 'fresh' ''
-          if (-not $ok) { exit 1 }
           Plant-Markers 'removedata'
           Uninstall-Gui 'remove-data' $env:INSTALL_DIR $true | Out-Null
           $dirExists = Inventory 'residue-remove-data-install-dir' $env:INSTALL_DIR
