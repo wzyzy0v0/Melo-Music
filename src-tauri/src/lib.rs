@@ -13,6 +13,7 @@ mod sidecar;
 mod smtc;
 mod taskbar_thumb;
 mod theme;
+mod wasapi_exclusive;
 
 use apple_music::AppleBridgeStore;
 use audio_devices::AudioOutputDevice;
@@ -832,6 +833,15 @@ fn set_window_backdrop(app: AppHandle, mode: String, dark: bool) -> Result<(), S
 }
 
 #[tauri::command]
+fn probe_wasapi_exclusive(
+    device_id: Option<String>,
+    sample_rate_hz: Option<u32>,
+    bit_depth: Option<u16>,
+) -> wasapi_exclusive::WasapiExclusiveProbe {
+    wasapi_exclusive::probe_wasapi_exclusive(device_id, sample_rate_hz, bit_depth)
+}
+
+#[tauri::command]
 fn get_sidecar_status(state: State<'_, AppState>) -> SidecarStatus {
     state.sidecar.status()
 }
@@ -1087,6 +1097,7 @@ pub fn run() {
             get_system_theme,
             get_sidecar_status,
             get_sidecar_token,
+            probe_wasapi_exclusive,
             set_desktop_lyrics_config,
             update_desktop_lyrics_line,
             set_desktop_lyrics_timeline,

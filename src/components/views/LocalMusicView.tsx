@@ -20,7 +20,8 @@ import { usePlayerStore } from '../../store/playerStore';
 import type { Track } from '../../types/music';
 import { TrackTable } from '../TrackTable';
 
-type LocalTab = 'all' | 'folders' | 'dedupe' | 'liked' | 'playlists';
+type LocalTab = 'all' | 'albums' | 'folders' | 'dedupe' | 'liked' | 'playlists';
+type AlbumWallSort = 'forgotten' | 'random' | 'name';
 
 function getParentFolder(filePath?: string): string {
   if (!filePath) return '未知目录';
@@ -72,9 +73,12 @@ export const LocalMusicView: React.FC = () => {
   const restoreHiddenLocalTracks = usePlayerStore((s) => s.restoreHiddenLocalTracks);
   const toggleLikedLocalId = usePlayerStore((s) => s.toggleLikedLocalId);
   const removeTrackFromLocalPlaylist = usePlayerStore((s) => s.removeTrackFromLocalPlaylist);
+  const listeningStats = usePlayerStore((s) => s.listeningStats);
   const showToast = usePlayerStore((s) => s.showToast);
 
   const [subTab, setSubTab] = useState<LocalTab>('all');
+  const [albumSort, setAlbumSort] = useState<AlbumWallSort>('forgotten');
+  const [albumShuffleSeed, setAlbumShuffleSeed] = useState(1);
   const [selectedLocalPlId, setSelectedLocalPlId] = useState<string | null>(null);
   const [selectedFolder, setSelectedFolder] = useState<string>('');
   const [showFilterBox, setShowFilterBox] = useState(false);
@@ -96,6 +100,56 @@ export const LocalMusicView: React.FC = () => {
       return true;
     });
   }, [localTracks, localBlacklistDirs, localMinDurationSec]);
+
+  // Album cover wall aggregation with "Least Recently Played" (forgotten) discovery
+  const albumGroups = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        album: string;
+        artist: string;
+        coverUrl: string;
+        tracks: Track[];
+        lastPlayedAt: number;
+      }
+    >();
+    const stats = listeningStats.tracks || {};
+    for (const t of visibleLocalTracks) {
+      const albumName = (t.album || '未知专辑').trim();
+      const artistName = (t.artist || '未知艺术家').trim();
+      const key = `${albumName.toLowerCase()}__${artistName.split('/')[0].trim().toLowerCase()}`;
+      const lp = stats[t.id]?.lastPlayedAt || 0;
+      const existing = map.get(key);
+      if (existing) {
+        existing.tracks.push(t);
+        if (!existing.coverUrl && t.coverUrl) existing.coverUrl = t.coverUrl;
+        if (lp > existing.lastPlayedAt) existing.lastPlayedAt = lp;
+      } else {
+        map.set(key, {
+          key,
+          album: albumName,
+          artist: artistName,
+          coverUrl: t.coverUrl || '',
+          tracks: [t],
+          lastPlayedAt: lp,
+        });
+      }
+    }
+    const list = Array.from(map.values());
+    if (albumSort === 'forgotten') {
+      list.sort((a, b) => a.lastPlayedAt - b.lastPlayedAt || b.tracks.length - a.tracks.length);
+    } else if (albumSort === 'random') {
+      list.sort((a, b) => {
+        const ha = Math.sin(a.key.length * 17.3 + albumShuffleSeed * 31.7 + a.album.charCodeAt(0));
+        const hb = Math.sin(b.key.length * 17.3 + albumShuffleSeed * 31.7 + b.album.charCodeAt(0));
+        return ha - hb;
+      });
+    } else {
+      list.sort((a, b) => a.album.localeCompare(b.album, 'zh-CN'));
+    }
+    return list;
+  }, [visibleLocalTracks, listeningStats, albumSort, albumShuffleSeed]);
 
   const excludedCount = localTracks.length - visibleLocalTracks.length;
 
@@ -412,6 +466,7 @@ export const LocalMusicView: React.FC = () => {
       <div style={{ marginBottom: 14 }}>
         <TabList selectedValue={subTab} onTabSelect={(_, d) => setSubTab(d.value as LocalTab)}>
           <Tab value="all">全部本地 ({visibleLocalTracks.length})</Tab>
+          <Tab value="albums">专辑墙 ({albumGroups.length})</Tab>
           <Tab value="folders">按文件夹 ({folderGroups.length})</Tab>
           <Tab value="dedupe">
             曲库去重{duplicateGroups.length > 0 ? ` (${duplicateGroups.length} 组)` : ''}
@@ -480,6 +535,95 @@ export const LocalMusicView: React.FC = () => {
             }}
           />
         </>
+      )}
+
+      {subTab === 'albums' && (
+        albumGroups.length === 0 ? (
+          <div className="win-card" style={{ color: 'var(--win-text-secondary)', fontSize: 13 }}>
+            暂无本地专辑，请先添加音乐文件夹扫描
+          </div>
+        ) : (
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
+              <Button
+                size="small"
+                appearance={albumSort === 'forgotten' ? 'primary' : 'secondary'}
+                onClick={() => setAlbumSort('forgotten')}
+              >
+                最久未听
+              </Button>
+              <Button
+                size="small"
+                appearance={albumSort === 'random' ? 'primary' : 'secondary'}
+                onClick={() => {
+                  setAlbumSort('random');
+                  setAlbumShuffleSeed((s) => s + 1);
+                }}
+              >
+                随机翻牌
+              </Button>
+              <Button
+                size="small"
+                appearance={albumSort === 'name' ? 'primary' : 'secondary'}
+                onClick={() => setAlbumSort('name')}
+              >
+                按名称
+              </Button>
+              <span style={{ fontSize: 12, color: 'var(--win-text-tertiary)', marginLeft: 4 }}>
+                点击任意封面直接整张专辑播放
+              </span>
+            </div>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(168px, 1fr))',
+                gap: 16,
+              }}
+            >
+              {albumGroups.map((alb) => (
+                <div
+                  key={alb.key}
+                  className="win-playlist-card"
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => {
+                    if (alb.tracks.length > 0) {
+                      audioEngine.playTrack(alb.tracks[0], alb.tracks);
+                      showToast(`开始播放整张专辑：${alb.album}`);
+                    }
+                  }}
+                >
+                  <div className="win-playlist-cover" style={{ aspectRatio: '1 / 1' }}>
+                    {alb.coverUrl ? (
+                      <img src={alb.coverUrl} alt={alb.album} loading="lazy" />
+                    ) : (
+                      <div
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          background: 'var(--win-subtle-bg)',
+                          color: 'var(--win-text-tertiary)',
+                          fontSize: 28,
+                        }}
+                      >
+                        ♪
+                      </div>
+                    )}
+                  </div>
+                  <div className="win-playlist-title" title={alb.album}>
+                    {alb.album}
+                  </div>
+                  <div className="win-playlist-meta">
+                    {alb.artist} · {alb.tracks.length} 首
+                    {alb.lastPlayedAt === 0 ? ' · 未播过' : ''}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )
       )}
 
       {subTab === 'folders' && (

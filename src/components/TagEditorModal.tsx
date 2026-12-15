@@ -8,7 +8,7 @@ import {
   Sparkle16Regular,
 } from '@fluentui/react-icons';
 import { open } from '@tauri-apps/plugin-dialog';
-import { isTauri, toAssetUrl, writeLocalTrackTags } from '../services/api';
+import { fingerprintApi, isTauri, toAssetUrl, writeLocalTrackTags } from '../services/api';
 import { audioEngine } from '../services/audioEngine';
 import { usePlayerStore } from '../store/playerStore';
 
@@ -24,6 +24,38 @@ export const TagEditorModal: React.FC = () => {
   const [coverSource, setCoverSource] = useState('');
   const [previewUrl, setPreviewUrl] = useState('');
   const [saving, setSaving] = useState(false);
+  const [identifying, setIdentifying] = useState(false);
+
+  const handleFingerprintIdentify = async () => {
+    if (!track?.localPath || identifying) return;
+    setIdentifying(true);
+    try {
+      const fp = await fingerprintApi.identify(track.localPath).catch(() => null);
+      if (fp?.ok && (fp.title || fp.artist || fp.album)) {
+        if (fp.title) setTitle(fp.title);
+        if (fp.artist) setArtist(fp.artist);
+        if (fp.album) setAlbum(fp.album);
+        showToast(`音频指纹识别成功：${fp.title || title}`);
+        return;
+      }
+      // Fallback to multi-source intelligent match when fpcalc is not installed
+      const res = await audioEngine.smartMatchLocalTrackMeta(track, false);
+      if (res.matched) {
+        setTitle(res.track.title);
+        setArtist(res.track.artist);
+        setAlbum(res.track.album);
+        if (res.track.coverUrl) {
+          setCoverSource(res.track.coverUrl);
+          setPreviewUrl(res.track.coverUrl);
+        }
+        showToast(`已自动识曲补全：${res.track.title}`);
+      } else {
+        showToast(fp?.error || res.message || '暂未识别出该音频信息');
+      }
+    } finally {
+      setIdentifying(false);
+    }
+  };
   const [matching, setMatching] = useState(false);
 
   useEffect(() => {
@@ -236,18 +268,27 @@ export const TagEditorModal: React.FC = () => {
           </div>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 18 }}>
-          <Button appearance="subtle" onClick={() => openTagEditor(null)}>
-            取消
-          </Button>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 18 }}>
           <Button
-            appearance="primary"
-            icon={<Save16Regular />}
-            disabled={saving}
-            onClick={handleSave}
+            appearance="secondary"
+            disabled={identifying || saving}
+            onClick={handleFingerprintIdentify}
           >
-            {saving ? '写入中…' : '保存到音频文件'}
+            {identifying ? '识曲中…' : '音频指纹识曲'}
           </Button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Button appearance="subtle" onClick={() => openTagEditor(null)}>
+              取消
+            </Button>
+            <Button
+              appearance="primary"
+              icon={<Save16Regular />}
+              disabled={saving}
+              onClick={handleSave}
+            >
+              {saving ? '写入中…' : '保存到音频文件'}
+            </Button>
+          </div>
         </div>
       </div>
     </div>

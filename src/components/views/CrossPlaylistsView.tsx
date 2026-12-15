@@ -24,6 +24,7 @@ import type { CrossPlaylist, SmartPlaylistRule, Track } from '../../types/music'
 import { buildM3u8Content, evaluateSmartPlaylist } from '../../utils/smartPlaylists';
 import { formatMs } from '../PlayerBar';
 import { TrackTable } from '../TrackTable';
+import { AiPlaylistModal } from '../playlists/AiPlaylistModal';
 
 const SOURCE_LABELS: Record<string, string> = {
   local: '本地',
@@ -66,6 +67,7 @@ export const CrossPlaylistsView: React.FC = () => {
   const [newName, setNewName] = useState('');
 
   const [smartCreating, setSmartCreating] = useState(false);
+  const [aiModalOpen, setAiModalOpen] = useState(false);
   const [spName, setSpName] = useState('');
   const [spSource, setSpSource] = useState<'all' | 'local' | 'liked'>('all');
   const [spLossless, setSpLossless] = useState(false);
@@ -646,8 +648,22 @@ export const CrossPlaylistsView: React.FC = () => {
           >
             新建智能歌单
           </Button>
+          <Button
+            appearance="secondary"
+            size="small"
+            icon={<Sparkle20Regular />}
+            onClick={() => setAiModalOpen(true)}
+          >
+            智能建单
+          </Button>
         </div>
       </div>
+
+      <AiPlaylistModal
+        open={aiModalOpen}
+        onClose={() => setAiModalOpen(false)}
+        onCreated={(plId) => setSelectedId(plId)}
+      />
 
       {smartCreating && (
         <div className="win-card" style={{ marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>

@@ -24,6 +24,8 @@ import { registerExtraLyricsRoutes } from './lyrics-extra.mjs';
 import { registerPlaylistImportRoutes } from './playlist-import.mjs';
 import { registerAiStemRoutes } from './ai-stem.mjs';
 import { registerCloudLibraryRoutes } from './cloud-library.mjs';
+import { registerRemoteControlRoutes } from './remote-control.mjs';
+import { registerExtrasRoutes } from './extras.mjs';
 
 initDataDir();
 
@@ -451,6 +453,8 @@ registerExtraLyricsRoutes(app);
 registerPlaylistImportRoutes(app, PORT);
 registerAiStemRoutes(app, PORT);
 registerCloudLibraryRoutes(app, PORT);
+registerRemoteControlRoutes(app);
+registerExtrasRoutes(app);
 
 app.listen(PORT, '127.0.0.1', () => {
   console.log(`[Melo Sidecar] listening on http://127.0.0.1:${PORT}`);

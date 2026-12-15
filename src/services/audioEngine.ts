@@ -40,6 +40,12 @@ import {
 import type { LyricLine } from '@applemusic-like-lyrics/lyric';
 import { extractCoverArtAndAccent, parseLyricBundle } from './lyrics';
 import {
+  ambientNoiseEngine,
+  createEqAndCrossfeedRack,
+  type AmbientSoundId,
+  type EqAndCrossfeedRack,
+} from './audio/dspChain';
+import {
   applyLyricCandidateService,
   fetchLyricCandidatesService,
   loadLyricsForExternalService,
@@ -68,6 +74,7 @@ interface DeckDspNodes {
   source: MediaElementAudioSourceNode;
   hpFilter: BiquadFilterNode;
   loudnessGain: GainNode;
+  rack: EqAndCrossfeedRack;
   analyser: AnalyserNode;
 }
 
@@ -85,6 +92,11 @@ class MeloAudioEngine {
   private outgoingStems: OutgoingStemDecks | null = null;
   private audioCtx: AudioContext | null = null;
   private deckDsp = new WeakMap<HTMLAudioElement, DeckDspNodes>();
+  private ramBlobCache = new Map<string, string>();
+  private waveformCache = new Map<string, number[]>();
+  private standbyAudio: HTMLAudioElement | null = null;
+  private standbyTrackId = '';
+  private lbSubmittedKey = '';
   private lowOutroStreak = 0;
   private currentMixProfile: TrackMixProfile | null = null;
   private outgoingMixProfile: TrackMixProfile | null = null;
@@ -234,13 +246,18 @@ class MeloAudioEngine {
       hpFilter.Q.value = 0.707;
       const loudnessGain = this.audioCtx.createGain();
       loudnessGain.gain.value = 1;
+      const rack = createEqAndCrossfeedRack(this.audioCtx);
+      const st = usePlayerStore.getState();
+      rack.setEq(st.eqEnabled, st.eqGains);
+      rack.setCrossfeed(st.crossfeedMode);
       const analyser = this.audioCtx.createAnalyser();
       analyser.fftSize = 512;
       source.connect(hpFilter);
       hpFilter.connect(loudnessGain);
-      loudnessGain.connect(analyser);
+      loudnessGain.connect(rack.input);
+      rack.output.connect(analyser);
       analyser.connect(this.audioCtx.destination);
-      const nodes: DeckDspNodes = { source, hpFilter, loudnessGain, analyser };
+      const nodes: DeckDspNodes = { source, hpFilter, loudnessGain, rack, analyser };
       this.deckDsp.set(el, nodes);
       return nodes;
     } catch {
@@ -313,6 +330,191 @@ class MeloAudioEngine {
     if (!dsp) return false;
     dsp.analyser.getByteFrequencyData(out);
     return true;
+  }
+
+  /** Sync 10-band EQ & BS2B Crossfeed settings immediately onto active deck */
+  syncDspSettings() {
+    const st = usePlayerStore.getState();
+    const needRack = st.eqEnabled || st.crossfeedMode !== 'off';
+    const dsp = needRack ? this.ensureDeckDsp(this.audio) : this.deckDsp.get(this.audio);
+    if (dsp) {
+      dsp.rack.setEq(st.eqEnabled, st.eqGains);
+      dsp.rack.setCrossfeed(st.crossfeedMode);
+    }
+  }
+
+  /** Apply playback speed & pitch preservation immediately */
+  applyPlaybackRate() {
+    const st = usePlayerStore.getState();
+    const rate = Math.max(0.5, Math.min(2.0, Number(st.playbackRate) || 1));
+    this.audio.playbackRate = rate;
+    const media = this.audio as HTMLAudioElement & {
+      preservesPitch?: boolean;
+      webkitPreservesPitch?: boolean;
+    };
+    if ('preservesPitch' in media) media.preservesPitch = st.preservePitch;
+    if ('webkitPreservesPitch' in media) media.webkitPreservesPitch = st.preservePitch;
+  }
+
+  /** Set procedural ambient sound volume (Rain / Vinyl / Fireplace / Cafe) */
+  setAmbientSoundVolume(id: AmbientSoundId, volume: number) {
+    usePlayerStore.getState().setAmbientVolume(id, volume);
+    ambientNoiseEngine.setChannelVolume(id, volume);
+  }
+
+  /** Extract normalized waveform peaks (0..1) for the current track on demand */
+  async getCurrentWaveformPeaks(bins = 96): Promise<number[] | null> {
+    const track = usePlayerStore.getState().currentTrack;
+    const url = this.currentPlayUrl;
+    if (!track || !url) return null;
+    const cacheKey = `${track.id}_${bins}`;
+    const hit = this.waveformCache.get(cacheKey);
+    if (hit) return hit;
+
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) return null;
+      const len = Number(resp.headers.get('content-length') || '0');
+      if (len > 48 * 1024 * 1024) return null;
+      const buf = await resp.arrayBuffer();
+      if (buf.byteLength > 48 * 1024 * 1024) return null;
+
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return null;
+      const tempCtx = new Ctx();
+      try {
+        const audioBuf = await tempCtx.decodeAudioData(buf.slice(0));
+        const ch = audioBuf.getChannelData(0);
+        const startRatio =
+          track.cueStartMs && audioBuf.duration > 0
+            ? Math.max(0, Math.min(0.99, track.cueStartMs / 1000 / audioBuf.duration))
+            : 0;
+        const endRatio =
+          track.cueEndMs && audioBuf.duration > 0
+            ? Math.max(startRatio + 0.01, Math.min(1, track.cueEndMs / 1000 / audioBuf.duration))
+            : 1;
+        const startIdx = Math.floor(ch.length * startRatio);
+        const endIdx = Math.floor(ch.length * endRatio);
+        const span = Math.max(bins, endIdx - startIdx);
+        const step = Math.max(1, Math.floor(span / bins));
+        const peaks: number[] = [];
+        let maxPeak = 0.001;
+        for (let i = 0; i < bins; i++) {
+          const base = startIdx + i * step;
+          let peak = 0;
+          const stride = Math.max(1, Math.floor(step / 120));
+          for (let j = 0; j < step && base + j < endIdx; j += stride) {
+            const v = Math.abs(ch[base + j]);
+            if (v > peak) peak = v;
+          }
+          peaks.push(peak);
+          if (peak > maxPeak) maxPeak = peak;
+        }
+        const normalized = peaks.map((p) => Math.max(0.08, Math.min(1, p / maxPeak)));
+        if (this.waveformCache.size > 24) {
+          const oldest = this.waveformCache.keys().next().value;
+          if (oldest) this.waveformCache.delete(oldest);
+        }
+        this.waveformCache.set(cacheKey, normalized);
+        return normalized;
+      } finally {
+        tempCtx.close().catch(() => {});
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  /** Preload local audio into RAM Blob URL when RAM Cache playback is enabled */
+  private async resolveRamPreloadedUrl(track: Track | null, rawUrl: string): Promise<string> {
+    const st = usePlayerStore.getState();
+    if (!st.ramPreloadEnabled || !track || track.source !== 'local') return rawUrl;
+    const key = track.localPath || track.id;
+    const existing = this.ramBlobCache.get(key);
+    if (existing) return existing;
+    try {
+      const resp = await fetch(rawUrl);
+      if (!resp.ok) return rawUrl;
+      const len = Number(resp.headers.get('content-length') || '0');
+      if (len > 120 * 1024 * 1024) return rawUrl;
+      const blob = await resp.blob();
+      if (blob.size > 120 * 1024 * 1024) return rawUrl;
+      const objUrl = URL.createObjectURL(blob);
+      if (this.ramBlobCache.size >= 3) {
+        const oldest = this.ramBlobCache.entries().next().value;
+        if (oldest) {
+          URL.revokeObjectURL(oldest[1]);
+          this.ramBlobCache.delete(oldest[0]);
+        }
+      }
+      this.ramBlobCache.set(key, objUrl);
+      return objUrl;
+    } catch {
+      return rawUrl;
+    }
+  }
+
+  private clearStandbyDeck() {
+    if (this.standbyAudio) {
+      try {
+        this.standbyAudio.pause();
+        this.standbyAudio.removeAttribute('src');
+        this.standbyAudio.load();
+      } catch {}
+      this.standbyAudio = null;
+      this.standbyTrackId = '';
+    }
+  }
+
+  private async submitListenBrainz(track: Track, type: 'playing_now' | 'single') {
+    const lb = usePlayerStore.getState().listenBrainz;
+    if (!lb.enabled || !lb.token.trim()) return;
+    try {
+      await fetch(withSidecarToken(`${SIDECAR_BASE}/api/listenbrainz/submit`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: lb.token.trim(),
+          listenType: type,
+          artist: track.artist,
+          track: track.title,
+          album: track.album,
+          durationMs: track.durationMs,
+        }),
+      });
+    } catch {}
+  }
+
+  private maybeAppendGuestDjTracks() {
+    const st = usePlayerStore.getState();
+    if (st.guestDjMode === 'off') return;
+    const pool = [...st.localTracks, ...st.recentTracks];
+    const inQueue = new Set(st.queue.map((t) => t.id));
+    const cur = st.currentTrack;
+    let candidates = pool.filter((t) => !inQueue.has(t.id));
+    if (candidates.length === 0) return;
+
+    if (st.guestDjMode === 'similar-artist' && cur) {
+      const sameArtist = candidates.filter((t) =>
+        t.artist.toLowerCase().includes(cur.artist.split('/')[0].trim().toLowerCase())
+      );
+      if (sameArtist.length > 0) candidates = sameArtist;
+    } else if (st.guestDjMode === 'forgotten') {
+      const stats = st.listeningStats.tracks || {};
+      candidates.sort(
+        (a, b) => (stats[a.id]?.lastPlayedAt || 0) - (stats[b.id]?.lastPlayedAt || 0)
+      );
+    } else {
+      candidates.sort(() => Math.random() - 0.5);
+    }
+
+    const picked = candidates.slice(0, 5);
+    if (picked.length > 0) {
+      usePlayerStore.setState({ queue: [...st.queue, ...picked] });
+      st.showToast(`Guest DJ 已自动续播 ${picked.length} 首`);
+    }
   }
 
   async syncGlobalHotkeys() {
@@ -758,9 +960,73 @@ class MeloAudioEngine {
       if (el !== this.audio) return;
       const store = usePlayerStore.getState();
       if (store.currentTrack?.source === 'apple') return;
-      const posMs = Math.floor(el.currentTime * 1000);
-      const durMs = Math.floor((el.duration || 0) * 1000) || store.durationMs;
+      const curTrack = store.currentTrack;
+      const cueStartMs = curTrack?.cueStartMs || 0;
+      const cueEndMs = curTrack?.cueEndMs || 0;
+      const rawPosMs = Math.floor(el.currentTime * 1000);
+      const posMs = cueStartMs > 0 ? Math.max(0, rawPosMs - cueStartMs) : rawPosMs;
+      const durMs =
+        cueEndMs > cueStartMs
+          ? cueEndMs - cueStartMs
+          : Math.floor((el.duration || 0) * 1000) || store.durationMs;
       store.setProgress(posMs, durMs);
+
+      // A-B Loop repeat check
+      if (
+        store.abLoopStartMs !== null &&
+        store.abLoopEndMs !== null &&
+        store.abLoopEndMs > store.abLoopStartMs + 500 &&
+        posMs >= store.abLoopEndMs
+      ) {
+        this.seek(store.abLoopStartMs);
+        return;
+      }
+
+      // CUE virtual track end check
+      if (cueEndMs > cueStartMs && rawPosMs >= cueEndMs - 120 && !el.paused) {
+        const cueKey = `cue_${curTrack?.id}_${this.playSeq}`;
+        if (this.autoCrossfadeTriggeredFor !== cueKey) {
+          this.autoCrossfadeTriggeredFor = cueKey;
+          this.next(false);
+          return;
+        }
+      }
+
+      // Gapless standby preload (when transitionMode === 'off' and gaplessEnabled)
+      if (
+        store.gaplessEnabled &&
+        store.transitionMode === 'off' &&
+        store.playMode !== 'single' &&
+        !el.paused &&
+        Number.isFinite(el.duration) &&
+        el.duration - el.currentTime <= 7 &&
+        store.queue.length > 1
+      ) {
+        const nextIdx =
+          store.currentIndex + 1 < store.queue.length
+            ? store.currentIndex + 1
+            : store.playMode === 'loop'
+            ? 0
+            : -1;
+        const nextTrack = nextIdx >= 0 ? store.queue[nextIdx] : null;
+        if (nextTrack && nextTrack.id !== this.standbyTrackId && nextTrack.source === 'local' && nextTrack.localPath) {
+          this.standbyTrackId = nextTrack.id;
+          const standby = new Audio();
+          standby.preload = 'auto';
+          standby.src = toLocalAudioStreamUrl(nextTrack.localPath);
+          standby.load();
+          this.standbyAudio = standby;
+        }
+      }
+
+      // ListenBrainz single listen submit after 30s
+      if (curTrack && posMs >= 30000) {
+        const lbKey = `${curTrack.id}_${this.playSeq}`;
+        if (this.lbSubmittedKey !== lbKey) {
+          this.lbSubmittedKey = lbKey;
+          this.submitListenBrainz(curTrack, 'single');
+        }
+      }
 
       // Smart Transition / Crossfade near track ending (with network preload lead time)
       const mode = store.transitionMode;
@@ -1068,7 +1334,12 @@ class MeloAudioEngine {
     const prevDeck = this.audio;
     const mode = store.transitionMode;
     const useFlowDsp = mode === 'smart';
-    const needAudioDsp = useFlowDsp || store.loudnessNormalization || store.playerSpectrumEnabled;
+    const needAudioDsp =
+      useFlowDsp ||
+      store.loudnessNormalization ||
+      store.playerSpectrumEnabled ||
+      store.eqEnabled ||
+      store.crossfeedMode !== 'off';
     const useCrossfade =
       fadeDurationMs > 0 && mode !== 'off' && !prevDeck.paused && Boolean(prevDeck.src);
 
@@ -1093,7 +1364,7 @@ class MeloAudioEngine {
         : '';
 
     // Route remote HTTP streams through local CORS-enabled audio proxy (with disk audio cache when enabled)
-    const playUrl =
+    let playUrl =
       isRemoteHttp && (needAudioDsp || store.audioCacheEnabled)
         ? withSidecarToken(
             `${SIDECAR_BASE}/api/audio-proxy?url=${encodeURIComponent(url)}${
@@ -1102,8 +1373,19 @@ class MeloAudioEngine {
           )
         : withSidecarToken(url);
 
+    // Optional RAM Cache playback for local tracks (zero disk seek)
+    if (currentTrack?.source === 'local' && store.ramPreloadEnabled) {
+      playUrl = await this.resolveRamPreloadedUrl(currentTrack, playUrl);
+      if (seq !== this.playSeq) return;
+    }
+
     this.currentPlayUrl = playUrl;
     this.currentRawUrl = url;
+    this.clearStandbyDeck();
+    store.clearAbLoop();
+    if (currentTrack) {
+      this.submitListenBrainz(currentTrack, 'playing_now');
+    }
 
     const currentTrackId = store.currentTrack?.id || '';
     const isUltraMode = useFlowDsp && store.flowMixProfile === 'ultra';
@@ -1909,7 +2191,8 @@ class MeloAudioEngine {
       return;
     }
     if (Number.isFinite(this.audio.duration)) {
-      this.audio.currentTime = clamped / 1000;
+      const cueOffsetSec = (store.currentTrack?.cueStartMs || 0) / 1000;
+      this.audio.currentTime = cueOffsetSec + clamped / 1000;
     }
     syncSmtcPlayback(!this.audio.paused, clamped, store.durationMs);
   }
@@ -1952,6 +2235,11 @@ class MeloAudioEngine {
       return;
     }
     if (store.queue.length === 0) return;
+
+    // Guest DJ: auto-extend queue when reaching the last track
+    if (store.guestDjMode !== 'off' && store.currentIndex >= store.queue.length - 2) {
+      this.maybeAppendGuestDjTracks();
+    }
 
     if (store.playMode === 'shuffle' && store.queue.length > 1) {
       this.ensureSmartShuffle(store.queue, store.currentIndex);
@@ -2025,6 +2313,11 @@ class MeloAudioEngine {
       return;
     }
     if (store.queue.length === 0) return;
+
+    // Guest DJ: auto-extend queue when reaching the last track
+    if (store.guestDjMode !== 'off' && store.currentIndex >= store.queue.length - 2) {
+      this.maybeAppendGuestDjTracks();
+    }
 
     if (store.playMode === 'shuffle' && store.queue.length > 1) {
       this.ensureSmartShuffle(store.queue, store.currentIndex);

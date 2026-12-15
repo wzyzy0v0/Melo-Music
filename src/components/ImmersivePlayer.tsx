@@ -61,6 +61,7 @@ import {
 } from './player/playerConstants';
 import { PlayerSettingsFlyout } from './player/PlayerSettingsFlyout';
 import { PlayerSwitcherFlyout } from './player/PlayerSwitcherFlyout';
+import { WaveformSeekbar } from './player/WaveformSeekbar';
 import './ImmersivePlayer.css';
 
 export const ImmersivePlayer: React.FC = () => {
@@ -116,7 +117,10 @@ export const ImmersivePlayer: React.FC = () => {
   const bgStaticMode = usePlayerStore((s) => s.bgStaticMode);
   const setBgStaticMode = usePlayerStore((s) => s.setBgStaticMode);
   const playerSpectrumEnabled = usePlayerStore((s) => s.playerSpectrumEnabled);
-  const setPlayerSpectrumEnabled = usePlayerStore((s) => s.setPlayerSpectrumEnabled);
+  const playerSpectrumStyle = usePlayerStore((s) => s.playerSpectrumStyle);
+  const waveformSeekbarEnabled = usePlayerStore((s) => s.waveformSeekbarEnabled);
+  const waveformStyle = usePlayerStore((s) => s.waveformStyle);
+  const [waveformPeaks, setWaveformPeaks] = useState<number[] | null>(null);
   const playerLayout = usePlayerStore((s) => s.playerLayout);
   const setPlayerLayout = usePlayerStore((s) => s.setPlayerLayout);
 
@@ -257,7 +261,26 @@ export const ImmersivePlayer: React.FC = () => {
     shaderRef.current?.setCoverUrl(currentTrack?.coverUrl);
   }, [currentTrack?.coverUrl]);
 
-  // Optional low-CPU ambient audio spectrum bar visualizer (off by default)
+  // Load real audio waveform peaks on demand when Waveform Seekbar is toggled on
+  useEffect(() => {
+    if (!fullPlayerOpen || !waveformSeekbarEnabled || !currentTrack?.id) {
+      setWaveformPeaks(null);
+      return;
+    }
+    let cancelled = false;
+    setWaveformPeaks(null);
+    const timer = window.setTimeout(() => {
+      audioEngine.getCurrentWaveformPeaks(88).then((peaks) => {
+        if (!cancelled && peaks) setWaveformPeaks(peaks);
+      });
+    }, 280);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [fullPlayerOpen, waveformSeekbarEnabled, currentTrack?.id]);
+
+  // Optional low-CPU ambient audio spectrum visualizer (4 styles, off by default)
   useEffect(() => {
     if (!fullPlayerOpen || !playerSpectrumEnabled) return;
     const canvas = spectrumCanvasRef.current;
@@ -295,28 +318,76 @@ export const ImmersivePlayer: React.FC = () => {
       const half = bars;
       const centerX = w * 0.5;
 
-      const grad = ctx.createLinearGradient(0, h, 0, h * 0.12);
-      grad.addColorStop(0, `rgba(${ar}, ${ag}, ${ab}, 0.55)`);
-      grad.addColorStop(0.65, `rgba(255, 255, 255, 0.36)`);
-      grad.addColorStop(1, `rgba(255, 255, 255, 0.04)`);
-      ctx.fillStyle = grad;
-
       for (let i = 0; i < half; i++) {
-        // Log-like bin mapping favoring warm bass/mid musical energy
         const binIdx = Math.min(180, Math.floor(2 + Math.pow(i / half, 1.45) * 120));
         const raw = hasAudio ? freqBuf[binIdx] / 255 : 0;
         const target = Math.pow(raw, 1.25);
         smoothed[i] = smoothed[i] * 0.78 + target * 0.22;
-        const barH = Math.max(2, smoothed[i] * h * 0.82);
-        const y = h - barH;
-        const dx = (i + 0.5) * gap;
-        const radius = Math.min(barW * 0.5, barH * 0.5);
+      }
 
-        // Symmetrical left & right soft rounded pillars
-        for (const x of [centerX - dx - barW * 0.5, centerX + dx - barW * 0.5]) {
-          ctx.beginPath();
-          ctx.roundRect(x, y, barW, barH, [radius, radius, 0, 0]);
-          ctx.fill();
+      const grad = ctx.createLinearGradient(0, h, 0, h * 0.12);
+      grad.addColorStop(0, `rgba(${ar}, ${ag}, ${ab}, 0.58)`);
+      grad.addColorStop(0.65, `rgba(255, 255, 255, 0.36)`);
+      grad.addColorStop(1, `rgba(255, 255, 255, 0.04)`);
+      ctx.fillStyle = grad;
+
+      if (playerSpectrumStyle === 'wave') {
+        const pts: Array<[number, number]> = [];
+        for (let i = half - 1; i >= 0; i--) {
+          pts.push([centerX - (i + 0.5) * gap, h - Math.max(3, smoothed[i] * h * 0.8)]);
+        }
+        for (let i = 0; i < half; i++) {
+          pts.push([centerX + (i + 0.5) * gap, h - Math.max(3, smoothed[i] * h * 0.8)]);
+        }
+        ctx.beginPath();
+        ctx.moveTo(0, h);
+        for (let i = 0; i < pts.length; i++) {
+          const [px, py] = pts[i];
+          if (i === 0) ctx.lineTo(px, py);
+          else {
+            const [prevX, prevY] = pts[i - 1];
+            ctx.quadraticCurveTo(prevX, prevY, (prevX + px) * 0.5, (prevY + py) * 0.5);
+          }
+        }
+        ctx.lineTo(w, h);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        return;
+      }
+
+      for (let i = 0; i < half; i++) {
+        const barH = Math.max(2, smoothed[i] * h * 0.82);
+        const dx = (i + 0.5) * gap;
+        if (playerSpectrumStyle === 'dots') {
+          const r = Math.max(2.2, barW * 0.45);
+          const cy = h - barH;
+          for (const x of [centerX - dx, centerX + dx]) {
+            ctx.beginPath();
+            ctx.arc(x, cy, r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = `rgba(${ar}, ${ag}, ${ab}, 0.18)`;
+            ctx.fillRect(x - 1, cy + r, 2, h - cy);
+            ctx.fillStyle = grad;
+          }
+        } else if (playerSpectrumStyle === 'mirror') {
+          const cy = h * 0.55;
+          const halfH = Math.max(2, barH * 0.52);
+          for (const x of [centerX - dx - barW * 0.5, centerX + dx - barW * 0.5]) {
+            ctx.beginPath();
+            ctx.roundRect(x, cy - halfH, barW, halfH * 2, barW * 0.5);
+            ctx.fill();
+          }
+        } else {
+          const y = h - barH;
+          const radius = Math.min(barW * 0.5, barH * 0.5);
+          for (const x of [centerX - dx - barW * 0.5, centerX + dx - barW * 0.5]) {
+            ctx.beginPath();
+            ctx.roundRect(x, y, barW, barH, [radius, radius, 0, 0]);
+            ctx.fill();
+          }
         }
       }
     };
@@ -325,7 +396,7 @@ export const ImmersivePlayer: React.FC = () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
     };
-  }, [fullPlayerOpen, playerSpectrumEnabled, isPlaying, palette.accent]);
+  }, [fullPlayerOpen, playerSpectrumEnabled, playerSpectrumStyle, isPlaying, palette.accent]);
 
   // Sync Rust Dynamic Flow palette & window maximized state
   useEffect(() => {
@@ -891,23 +962,33 @@ export const ImmersivePlayer: React.FC = () => {
 
                 <div className="melo-player-progress-inline">
                   <span>{formatMs(shownMs)}</span>
-                  <input
-                    type="range"
-                    className="melo-player-slider"
-                    min={0}
-                    max={Math.max(durationMs, 1)}
-                    value={Math.min(shownMs, Math.max(durationMs, 1))}
-                    style={{
-                      background: `linear-gradient(to right, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.92) ${pct}%, rgba(255,255,255,0.22) ${pct}%, rgba(255,255,255,0.22) 100%)`,
-                    }}
-                    onChange={(e) => setDragMs(Number(e.target.value))}
-                    onMouseUp={(e) => {
-                      const v = Number((e.target as HTMLInputElement).value);
-                      setDragMs(null);
-                      audioEngine.seek(v);
-                    }}
-                    disabled={!currentTrack}
-                  />
+                  {waveformSeekbarEnabled ? (
+                    <WaveformSeekbar
+                      progress={pct / 100}
+                      peaks={waveformPeaks}
+                      styleMode={waveformStyle}
+                      height={26}
+                      onSeek={(ratio) => audioEngine.seek(Math.round(ratio * Math.max(durationMs, 1)))}
+                    />
+                  ) : (
+                    <input
+                      type="range"
+                      className="melo-player-slider"
+                      min={0}
+                      max={Math.max(durationMs, 1)}
+                      value={Math.min(shownMs, Math.max(durationMs, 1))}
+                      style={{
+                        background: `linear-gradient(to right, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.92) ${pct}%, rgba(255,255,255,0.22) ${pct}%, rgba(255,255,255,0.22) 100%)`,
+                      }}
+                      onChange={(e) => setDragMs(Number(e.target.value))}
+                      onMouseUp={(e) => {
+                        const v = Number((e.target as HTMLInputElement).value);
+                        setDragMs(null);
+                        audioEngine.seek(v);
+                      }}
+                      disabled={!currentTrack}
+                    />
+                  )}
                   <span>{formatMs(durationMs)}</span>
                 </div>
 
@@ -1305,23 +1386,33 @@ export const ImmersivePlayer: React.FC = () => {
 
           <div className="melo-player-progress-inline">
             <span>{formatMs(shownMs)}</span>
-            <input
-              type="range"
-              className="melo-player-slider"
-              min={0}
-              max={Math.max(durationMs, 1)}
-              value={Math.min(shownMs, Math.max(durationMs, 1))}
-              style={{
-                background: `linear-gradient(to right, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.92) ${pct}%, rgba(255,255,255,0.22) ${pct}%, rgba(255,255,255,0.22) 100%)`,
-              }}
-              onChange={(e) => setDragMs(Number(e.target.value))}
-              onMouseUp={(e) => {
-                const v = Number((e.target as HTMLInputElement).value);
-                setDragMs(null);
-                audioEngine.seek(v);
-              }}
-              disabled={!currentTrack}
-            />
+            {waveformSeekbarEnabled ? (
+              <WaveformSeekbar
+                progress={pct / 100}
+                peaks={waveformPeaks}
+                styleMode={waveformStyle}
+                height={24}
+                onSeek={(ratio) => audioEngine.seek(Math.round(ratio * Math.max(durationMs, 1)))}
+              />
+            ) : (
+              <input
+                type="range"
+                className="melo-player-slider"
+                min={0}
+                max={Math.max(durationMs, 1)}
+                value={Math.min(shownMs, Math.max(durationMs, 1))}
+                style={{
+                  background: `linear-gradient(to right, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.92) ${pct}%, rgba(255,255,255,0.22) ${pct}%, rgba(255,255,255,0.22) 100%)`,
+                }}
+                onChange={(e) => setDragMs(Number(e.target.value))}
+                onMouseUp={(e) => {
+                  const v = Number((e.target as HTMLInputElement).value);
+                  setDragMs(null);
+                  audioEngine.seek(v);
+                }}
+                disabled={!currentTrack}
+              />
+            )}
             <span>{formatMs(durationMs)}</span>
           </div>
 

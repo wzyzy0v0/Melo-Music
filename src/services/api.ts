@@ -132,6 +132,9 @@ export async function scanLocalMusicDirs(directories: string[]): Promise<Track[]
       bitDepth?: number;
       lossless: boolean;
       coverPath?: string;
+      cueStartMs?: number;
+      cueEndMs?: number;
+      cueSheetPath?: string;
     }>
   >('scan_local_music', { directories });
 
@@ -150,7 +153,39 @@ export async function scanLocalMusicDirs(directories: string[]): Promise<Track[]
     sampleRateHz: item.sampleRateHz,
     bitDepth: item.bitDepth,
     lossless: item.lossless,
+    cueStartMs: item.cueStartMs,
+    cueEndMs: item.cueEndMs,
+    cueSheetPath: item.cueSheetPath,
   }));
+}
+
+export interface WasapiExclusiveProbe {
+  supported: boolean;
+  deviceName: string;
+  sampleRateHz: number;
+  bitDepth: number;
+  message: string;
+}
+
+export async function probeWasapiExclusive(
+  deviceId?: string,
+  sampleRateHz?: number,
+  bitDepth?: number
+): Promise<WasapiExclusiveProbe> {
+  if (!isTauri()) {
+    return {
+      supported: false,
+      deviceName: '浏览器环境',
+      sampleRateHz: 44100,
+      bitDepth: 16,
+      message: '仅桌面版支持硬件直通检测',
+    };
+  }
+  return invoke<WasapiExclusiveProbe>('probe_wasapi_exclusive', {
+    deviceId: deviceId || null,
+    sampleRateHz: sampleRateHz || null,
+    bitDepth: bitDepth || null,
+  });
 }
 
 export async function getLocalLyrics(audioPath: string): Promise<string | null> {
@@ -1058,5 +1093,64 @@ export const automixAiApi = {
     sidecarFetch<AutomixStemResult>('/api/automix/stems', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+};
+
+/* ==================== Mobile LAN Remote, AI Playlist & Fingerprint ==================== */
+
+export const remoteApi = {
+  status: () =>
+    sidecarFetch<{ ok: boolean; enabled: boolean; port: number; pin: string; url: string }>(
+      '/api/remote/status'
+    ),
+  toggle: (enabled: boolean) =>
+    sidecarFetch<{ ok: boolean; enabled: boolean; port: number; pin: string; url: string }>(
+      '/api/remote/toggle',
+      { method: 'POST', body: JSON.stringify({ enabled }) }
+    ),
+  sync: (state: {
+    title: string;
+    artist: string;
+    album: string;
+    coverUrl: string;
+    isPlaying: boolean;
+    currentTimeMs: number;
+    durationMs: number;
+    volume: number;
+    lyricLine: string;
+  }) =>
+    sidecarFetch<{ ok: boolean; commands: Array<{ action: string; value?: unknown }> }>(
+      '/api/remote/sync',
+      { method: 'POST', body: JSON.stringify(state) }
+    ),
+};
+
+export const aiPlaylistApi = {
+  build: (payload: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    prompt: string;
+    limit?: number;
+    catalog: Array<{ id: string; title: string; artist: string; album: string }>;
+  }) =>
+    sidecarFetch<{ ok: boolean; name: string; trackIds: string[]; error?: string }>(
+      '/api/ai/build-playlist',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+};
+
+export const fingerprintApi = {
+  identify: (localPath: string) =>
+    sidecarFetch<{
+      ok: boolean;
+      fpcalcMissing?: boolean;
+      title?: string;
+      artist?: string;
+      album?: string;
+      error?: string;
+    }>('/api/fingerprint/identify', {
+      method: 'POST',
+      body: JSON.stringify({ localPath }),
     }),
 };

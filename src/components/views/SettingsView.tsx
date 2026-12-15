@@ -51,8 +51,9 @@ import type { BackdropMode, GlobalHotkeysConfig } from '../../types/music';
 import { formatKeyboardShortcutEvent } from '../../utils/smartPlaylists';
 import { MeloLogo } from '../MeloLogo';
 import { DesktopLyricsView } from './DesktopLyricsView';
+import { AdvancedAudioAndRemoteSection } from '../settings/AdvancedAudioAndRemoteSection';
 
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.2.0';
 
 const OPEN_SOURCE_CREDITS: Array<{ name: string; url: string }> = [
   { name: 'Tauri 2', url: 'https://github.com/tauri-apps/tauri' },
@@ -1293,6 +1294,8 @@ export const SettingsView: React.FC = () => {
           </section>
 
           {/* Section 4: Storage & Downloads */}
+          <AdvancedAudioAndRemoteSection />
+
           <section className="win-settings-section">
             <h2 className="win-settings-section-title">存储与下载</h2>
             <div className="win-settings-stack">

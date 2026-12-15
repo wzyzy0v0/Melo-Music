@@ -29,6 +29,9 @@ pub struct LocalTrack {
     pub lossless: bool,
     pub cover_path: Option<String>,
     pub has_lyrics: bool,
+    pub cue_start_ms: Option<u64>,
+    pub cue_end_ms: Option<u64>,
+    pub cue_sheet_path: Option<String>,
 }
 
 fn is_audio_file(path: &Path) -> bool {
@@ -102,9 +105,170 @@ fn find_sibling_lyric(audio_path: &Path) -> Option<PathBuf> {
     None
 }
 
+fn parse_cue_timestamp_ms(ts: &str) -> Option<u64> {
+    let parts: Vec<&str> = ts.trim().split(':').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let min: u64 = parts[0].parse().ok()?;
+    let sec: u64 = parts[1].parse().ok()?;
+    let frames: u64 = parts[2].parse().ok()?; // 75 frames per second in Red Book CD CUE
+    Some((min * 60 + sec) * 1000 + (frames * 1000) / 75)
+}
+
+fn extract_quoted_or_rest(line: &str) -> String {
+    let trimmed = line.trim();
+    if let Some(first) = trimmed.find('"') {
+        if let Some(last) = trimmed.rfind('"') {
+            if last > first {
+                return trimmed[first + 1..last].trim().to_string();
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+struct CueEntry {
+    title: String,
+    performer: String,
+    index01_ms: u64,
+}
+
+fn parse_cue_sheet(cue_path: &Path, cover_cache_dir: &Path) -> Option<(PathBuf, Vec<LocalTrack>)> {
+    let raw_bytes = std::fs::read(cue_path).ok()?;
+    let content = String::from_utf8_lossy(&raw_bytes)
+        .trim_start_matches('\u{feff}')
+        .to_string();
+    let parent = cue_path.parent()?;
+
+    let mut album_title = cue_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("CUE 整轨专辑")
+        .to_string();
+    let mut album_artist = String::new();
+    let mut audio_file_name = String::new();
+    let mut entries: Vec<CueEntry> = Vec::new();
+    let mut in_track = false;
+
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let upper = line.to_ascii_uppercase();
+        if upper.starts_with("FILE ") {
+            if audio_file_name.is_empty() {
+                audio_file_name = extract_quoted_or_rest(&line[5..]);
+            }
+        } else if upper.starts_with("TRACK ") && upper.contains("AUDIO") {
+            in_track = true;
+            entries.push(CueEntry {
+                title: String::new(),
+                performer: String::new(),
+                index01_ms: 0,
+            });
+        } else if upper.starts_with("TITLE ") {
+            let val = extract_quoted_or_rest(&line[6..]);
+            if in_track {
+                if let Some(cur) = entries.last_mut() {
+                    cur.title = val;
+                }
+            } else if !val.is_empty() {
+                album_title = val;
+            }
+        } else if upper.starts_with("PERFORMER ") {
+            let val = extract_quoted_or_rest(&line[10..]);
+            if in_track {
+                if let Some(cur) = entries.last_mut() {
+                    cur.performer = val;
+                }
+            } else if !val.is_empty() {
+                album_artist = val;
+            }
+        } else if in_track && upper.starts_with("INDEX 01 ") {
+            if let Some(ms) = parse_cue_timestamp_ms(&line[9..]) {
+                if let Some(cur) = entries.last_mut() {
+                    cur.index01_ms = ms;
+                }
+            }
+        }
+    }
+
+    if entries.is_empty() {
+        return None;
+    }
+
+    // Locate target audio image file (fallback to matching stem with flac/wav/ape/wv)
+    let mut audio_path = parent.join(&audio_file_name);
+    if !audio_path.is_file() {
+        let cue_stem = cue_path.file_stem()?.to_string_lossy().to_string();
+        for ext in ["flac", "wav", "ape", "wv", "alac", "mp3"] {
+            let cand = parent.join(format!("{}.{}", cue_stem, ext));
+            if cand.is_file() {
+                audio_path = cand;
+                break;
+            }
+        }
+    }
+    if !audio_path.is_file() {
+        return None;
+    }
+
+    let base = parse_audio_file(&audio_path, cover_cache_dir)?;
+    let cue_path_str = cue_path.to_string_lossy().to_string();
+    let total_ms = base.duration_ms;
+
+    let mut out = Vec::with_capacity(entries.len());
+    for (idx, ent) in entries.iter().enumerate() {
+        let start_ms = ent.index01_ms;
+        let end_ms = if idx + 1 < entries.len() {
+            entries[idx + 1].index01_ms.max(start_ms)
+        } else {
+            total_ms.max(start_ms)
+        };
+        let dur_ms = end_ms.saturating_sub(start_ms);
+        let title = if ent.title.is_empty() {
+            format!("Track {:02}", idx + 1)
+        } else {
+            ent.title.clone()
+        };
+        let artist = if !ent.performer.is_empty() {
+            ent.performer.clone()
+        } else if !album_artist.is_empty() {
+            album_artist.clone()
+        } else {
+            base.artist.clone()
+        };
+
+        out.push(LocalTrack {
+            id: format!("cue_{}_{:02}", hash_str(&cue_path_str), idx + 1),
+            path: base.path.clone(),
+            title,
+            artist,
+            album: album_title.clone(),
+            duration_ms: dur_ms,
+            format: format!("CUE · {}", base.format),
+            bitrate_kbps: base.bitrate_kbps,
+            sample_rate_hz: base.sample_rate_hz,
+            bit_depth: base.bit_depth,
+            lossless: base.lossless,
+            cover_path: base.cover_path.clone(),
+            has_lyrics: base.has_lyrics,
+            cue_start_ms: Some(start_ms),
+            cue_end_ms: Some(end_ms),
+            cue_sheet_path: Some(cue_path_str.clone()),
+        });
+    }
+
+    Some((audio_path, out))
+}
+
 pub fn scan_directories(dirs: &[String], cover_cache_dir: &Path) -> Vec<LocalTrack> {
     let _ = std::fs::create_dir_all(cover_cache_dir);
     let mut tracks = Vec::new();
+    let mut cue_owned_files = std::collections::HashSet::<PathBuf>::new();
+    let mut audio_candidates = Vec::<PathBuf>::new();
 
     for dir in dirs {
         let root = Path::new(dir);
@@ -117,16 +281,37 @@ pub fn scan_directories(dirs: &[String], cover_cache_dir: &Path) -> Vec<LocalTra
             .filter_map(|e| e.ok())
         {
             let path = entry.path();
-            if !path.is_file() || !is_audio_file(path) {
+            if !path.is_file() {
                 continue;
             }
-            if let Some(track) = parse_audio_file(path, cover_cache_dir) {
-                tracks.push(track);
+            if path
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|e| e.eq_ignore_ascii_case("cue"))
+                .unwrap_or(false)
+            {
+                if let Some((img_path, cue_tracks)) = parse_cue_sheet(path, cover_cache_dir) {
+                    cue_owned_files.insert(img_path);
+                    tracks.extend(cue_tracks);
+                }
+                continue;
+            }
+            if is_audio_file(path) {
+                audio_candidates.push(path.to_path_buf());
             }
         }
     }
 
-    tracks.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    for path in audio_candidates {
+        if cue_owned_files.contains(&path) {
+            continue;
+        }
+        if let Some(track) = parse_audio_file(&path, cover_cache_dir) {
+            tracks.push(track);
+        }
+    }
+
+    tracks.sort_by_key(|a| a.title.to_lowercase());
     tracks
 }
 
@@ -220,6 +405,9 @@ fn parse_audio_file(path: &Path, cover_cache_dir: &Path) -> Option<LocalTrack> {
         lossless,
         cover_path,
         has_lyrics,
+        cue_start_ms: None,
+        cue_end_ms: None,
+        cue_sheet_path: None,
     })
 }
 

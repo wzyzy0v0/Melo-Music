@@ -1,6 +1,6 @@
 [package]
 name = "melo-setup"
-version = "1.1.1"
+version = "1.2.0"
 description = "Melo Installer"
 authors = ["Melo"]
 edition = "2021"

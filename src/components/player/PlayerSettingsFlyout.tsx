@@ -2,6 +2,12 @@ import React from 'react';
 import { Switch } from '@fluentui/react-components';
 import { Dismiss16Regular } from '@fluentui/react-icons';
 import { audioEngine } from '../../services/audioEngine';
+import {
+  EQ_FREQUENCIES,
+  EQ_PRESETS,
+  type AmbientSoundId,
+  type EqPresetId,
+} from '../../services/audio/dspChain';
 import type { BgEffectStyle } from '../../services/fluidShader';
 import { usePlayerStore } from '../../store/playerStore';
 import type { CoverStyle, LyricAnimStyle } from './playerConstants';
@@ -61,6 +67,33 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
     setBgStaticMode,
     playerSpectrumEnabled,
     setPlayerSpectrumEnabled,
+    playerSpectrumStyle,
+    setPlayerSpectrumStyle,
+    waveformSeekbarEnabled,
+    setWaveformSeekbarEnabled,
+    waveformStyle,
+    setWaveformStyle,
+    eqEnabled,
+    setEqEnabled,
+    eqPreset,
+    setEqPreset,
+    eqGains,
+    setEqBandGain,
+    crossfeedMode,
+    setCrossfeedMode,
+    playbackRate,
+    setPlaybackRate,
+    preservePitch,
+    setPreservePitch,
+    abLoopStartMs,
+    abLoopEndMs,
+    setAbLoop,
+    clearAbLoop,
+    currentTimeMs,
+    ambientVolumes,
+    guestDjMode,
+    setGuestDjMode,
+    setSignalPathModalOpen,
     showToast,
   } = usePlayerStore();
 
@@ -383,6 +416,278 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
           onChange={(_, d) => setPlayerSpectrumEnabled(d.checked)}
         />
       </div>
+
+      {playerSpectrumEnabled && (
+        <div className="melo-player-setting-row">
+          <span>频谱样式</span>
+          <div className="melo-player-winui-seg">
+            {(
+              [
+                ['bars', '柱状'],
+                ['wave', '山脉'],
+                ['dots', '粒子'],
+                ['mirror', '光带'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                className={playerSpectrumStyle === id ? 'active' : ''}
+                onClick={() => setPlayerSpectrumStyle(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="melo-player-setting-row">
+        <span>全景波形进度条</span>
+        <Switch
+          checked={waveformSeekbarEnabled}
+          onChange={(_, d) => setWaveformSeekbarEnabled(d.checked)}
+        />
+      </div>
+
+      {waveformSeekbarEnabled && (
+        <div className="melo-player-setting-row">
+          <span>波形样式</span>
+          <div className="melo-player-winui-seg">
+            {(
+              [
+                ['bars', '条形'],
+                ['mirror', '镜像'],
+                ['line', '折线'],
+                ['dots', '点阵'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                className={waveformStyle === id ? 'active' : ''}
+                onClick={() => setWaveformStyle(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="melo-player-section-label">声学与听感</div>
+
+      <div className="melo-player-setting-row">
+        <span>音频链路详情</span>
+        <button
+          className="melo-player-select"
+          style={{ cursor: 'pointer' }}
+          onClick={() => {
+            onClose();
+            setSignalPathModalOpen(true);
+          }}
+        >
+          查看完整链路
+        </button>
+      </div>
+
+      <div className="melo-player-setting-row">
+        <span>耳机声场融合</span>
+        <div className="melo-player-winui-seg">
+          {(
+            [
+              ['off', '关'],
+              ['gentle', '柔和'],
+              ['standard', '标准'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              className={crossfeedMode === id ? 'active' : ''}
+              onClick={() => {
+                setCrossfeedMode(id);
+                audioEngine.syncDspSettings();
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="melo-player-setting-row">
+        <span>倍速 ({playbackRate.toFixed(2)}x)</span>
+        <div className="melo-player-winui-seg">
+          {[0.75, 1, 1.25, 1.5, 2].map((r) => (
+            <button
+              key={r}
+              className={Math.abs(playbackRate - r) < 0.02 ? 'active' : ''}
+              onClick={() => {
+                setPlaybackRate(r);
+                audioEngine.applyPlaybackRate();
+              }}
+            >
+              {r}x
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="melo-player-setting-row">
+        <span>变速不变调</span>
+        <Switch
+          checked={preservePitch}
+          onChange={(_, d) => {
+            setPreservePitch(d.checked);
+            audioEngine.applyPlaybackRate();
+          }}
+        />
+      </div>
+
+      <div className="melo-player-setting-row">
+        <span>
+          区间复读
+          {abLoopStartMs !== null
+            ? ` (${Math.floor(abLoopStartMs / 1000)}s${abLoopEndMs !== null ? `–${Math.floor(abLoopEndMs / 1000)}s` : '…'})`
+            : ''}
+        </span>
+        <div className="melo-player-winui-seg">
+          <button
+            className={abLoopStartMs !== null && abLoopEndMs === null ? 'active' : ''}
+            onClick={() => {
+              setAbLoop(currentTimeMs, null);
+              showToast('已标记复读起点 A');
+            }}
+          >
+            设 A
+          </button>
+          <button
+            className={abLoopStartMs !== null && abLoopEndMs !== null ? 'active' : ''}
+            onClick={() => {
+              if (abLoopStartMs === null) {
+                showToast('请先设置起点 A');
+                return;
+              }
+              if (currentTimeMs <= abLoopStartMs + 500) {
+                showToast('终点 B 需大于起点 A');
+                return;
+              }
+              setAbLoop(abLoopStartMs, currentTimeMs);
+              showToast('已开启 A-B 区间循环复读');
+            }}
+          >
+            设 B
+          </button>
+          <button
+            onClick={() => {
+              clearAbLoop();
+              showToast('已清除 A-B 复读');
+            }}
+          >
+            清除
+          </button>
+        </div>
+      </div>
+
+      <div className="melo-player-setting-row">
+        <span>智能续播</span>
+        <div className="melo-player-winui-seg">
+          {(
+            [
+              ['off', '关'],
+              ['similar-artist', '同艺人'],
+              ['forgotten', '遗珠'],
+              ['shuffle-library', '随心'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              className={guestDjMode === id ? 'active' : ''}
+              onClick={() => setGuestDjMode(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="melo-player-setting-row">
+        <span>10 段均衡器</span>
+        <Switch
+          checked={eqEnabled}
+          onChange={(_, d) => {
+            setEqEnabled(d.checked);
+            audioEngine.syncDspSettings();
+          }}
+        />
+      </div>
+
+      {eqEnabled && (
+        <div style={{ padding: '4px 0 8px' }}>
+          <div className="melo-player-winui-seg" style={{ width: '100%', flexWrap: 'wrap', marginBottom: 8 }}>
+            {(Object.keys(EQ_PRESETS) as Array<Exclude<EqPresetId, 'custom'>>).map((pid) => (
+              <button
+                key={pid}
+                style={{ flex: '1 1 auto' }}
+                className={eqPreset === pid ? 'active' : ''}
+                onClick={() => {
+                  setEqPreset(pid, EQ_PRESETS[pid].gains);
+                  audioEngine.syncDspSettings();
+                }}
+              >
+                {EQ_PRESETS[pid].label}
+              </button>
+            ))}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 }}>
+            {EQ_FREQUENCIES.map((freq, idx) => (
+              <div key={freq} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', fontSize: 10.5 }}>
+                <span style={{ opacity: 0.72 }}>{freq >= 1000 ? `${freq / 1000}k` : freq}</span>
+                <input
+                  type="range"
+                  className="melo-player-slider"
+                  min={-12}
+                  max={12}
+                  step={0.5}
+                  value={eqGains[idx] ?? 0}
+                  style={{ width: '100%' }}
+                  onChange={(e) => {
+                    setEqBandGain(idx, Number(e.target.value));
+                    audioEngine.syncDspSettings();
+                  }}
+                />
+                <span style={{ opacity: 0.6 }}>{(eqGains[idx] ?? 0) > 0 ? `+${eqGains[idx]}` : eqGains[idx]}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="melo-player-section-label">环境音叠听</div>
+      {(
+        [
+          ['rain', '细雨'],
+          ['vinyl', '黑胶'],
+          ['fireplace', '壁炉'],
+          ['cafe', '咖啡馆'],
+        ] as Array<[AmbientSoundId, string]>
+      ).map(([id, label]) => {
+        const val = Math.round((ambientVolumes[id] || 0) * 100);
+        return (
+          <div key={id} className="melo-player-setting-row">
+            <span>
+              {label} ({val}%)
+            </span>
+            <input
+              type="range"
+              className="melo-player-slider"
+              min={0}
+              max={100}
+              value={val}
+              style={{ maxWidth: 136 }}
+              onChange={(e) => audioEngine.setAmbientSoundVolume(id, Number(e.target.value) / 100)}
+            />
+          </div>
+        );
+      })}
     </div>
   );
 };

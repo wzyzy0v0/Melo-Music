@@ -125,7 +125,12 @@ export const PlayerBar: React.FC = () => {
             {activePlaybackMeta && (
               <span
                 className={`q-badge ${activePlaybackMeta.badgeTier}`}
-                style={{ flexShrink: 0, fontSize: 10, padding: '1px 5px', borderRadius: 4 }}
+                style={{ flexShrink: 0, fontSize: 10, padding: '1px 5px', borderRadius: 4, cursor: 'pointer' }}
+                title="点击查看音频信号链路 (Signal Path)"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  usePlayerStore.getState().setSignalPathModalOpen(true);
+                }}
               >
                 {formatQualityWithKhz(activePlaybackMeta, currentTrack)}
               </span>

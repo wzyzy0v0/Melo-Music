@@ -15,6 +15,7 @@ import {
   lxApi,
   neteaseApi,
   qqApi,
+  remoteApi,
   scanLocalMusicDirs,
   setCloseToTray,
   setWindowBackdrop,
@@ -33,6 +34,9 @@ import { HomeView } from './components/views/HomeView';
 
 const TagEditorModal = lazy(() =>
   import('./components/TagEditorModal').then((m) => ({ default: m.TagEditorModal }))
+);
+const SignalPathModal = lazy(() =>
+  import('./components/SignalPathModal').then((m) => ({ default: m.SignalPathModal }))
 );
 const CommandPalette = lazy(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
@@ -102,6 +106,48 @@ export const App: React.FC = () => {
   const tagEditorTrack = usePlayerStore((s) => s.tagEditorTrack);
   const commandPaletteOpen = usePlayerStore((s) => s.commandPaletteOpen);
   const miniMode = usePlayerStore((s) => s.miniMode);
+  const lanRemoteEnabled = usePlayerStore((s) => s.lanRemoteEnabled);
+  const sidecarOnline = usePlayerStore((s) => s.sidecarOnline);
+
+  // Sync playback state & execute commands from LAN mobile remote when enabled
+  useEffect(() => {
+    if (!lanRemoteEnabled || !sidecarOnline) return;
+    let active = true;
+    remoteApi.toggle(true).catch(() => {});
+    const timer = window.setInterval(async () => {
+      if (!active) return;
+      const st = usePlayerStore.getState();
+      const cur = st.currentTrack;
+      const nowMs = st.currentTimeMs;
+      const activeLine = st.lyrics.find((l) => nowMs >= l.startTime && nowMs <= l.endTime);
+      const lyricLine = activeLine ? activeLine.words.map((w) => w.word).join('').trim() : '';
+      try {
+        const res = await remoteApi.sync({
+          title: cur?.title || '未播放',
+          artist: cur?.artist || 'Melo',
+          album: cur?.album || '',
+          coverUrl: cur?.coverUrl || '',
+          isPlaying: st.isPlaying,
+          currentTimeMs: st.currentTimeMs,
+          durationMs: st.durationMs,
+          volume: st.muted ? 0 : st.volume,
+          lyricLine,
+        });
+        for (const cmd of res.commands || []) {
+          if (cmd.action === 'togglePlay') audioEngine.togglePlay();
+          else if (cmd.action === 'next') audioEngine.next(false);
+          else if (cmd.action === 'previous') audioEngine.previous();
+          else if (cmd.action === 'volume' && typeof cmd.value === 'number') {
+            audioEngine.setVolume(cmd.value);
+          }
+        }
+      } catch {}
+    }, 1100);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [lanRemoteEnabled, sidecarOnline]);
   const lyricCardOpen = usePlayerStore((s) => s.lyricCardOpen);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
@@ -351,6 +397,7 @@ export const App: React.FC = () => {
               {!windowHidden && tagEditorTrack && <TagEditorModal />}
               {!windowHidden && commandPaletteOpen && <CommandPalette />}
               {!windowHidden && lyricCardOpen && <LyricCardModal />}
+              {!windowHidden && <SignalPathModal />}
             </Suspense>
             <TrackContextMenu />
             <TermsModal />

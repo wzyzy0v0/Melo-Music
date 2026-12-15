@@ -250,25 +250,33 @@
 }
 
 .melo-player-overlay.is-fullscreen .melo-player-body {
-  max-width: 1520px;
+  max-width: min(92vw, 2000px);
   width: 100%;
   margin: 0 auto;
-  grid-template-columns: minmax(380px, 44%) 1fr;
-  gap: clamp(44px, 6vw, 104px);
-  padding: 46px clamp(68px, 7vw, 118px) 46px;
+  grid-template-columns: minmax(420px, 44%) 1fr;
+  gap: clamp(56px, 6.5vw, 136px);
+  padding: clamp(36px, 4vh, 64px) clamp(56px, 6vw, 120px);
+}
+
+.melo-player-overlay.is-fullscreen .melo-player-cover-col {
+  gap: clamp(22px, 2.6vh, 32px);
 }
 
 .melo-player-overlay.is-fullscreen .melo-player-cover-stage {
-  width: clamp(320px, min(46vh, 30vw), 460px);
-  height: clamp(320px, min(46vh, 30vw), 460px);
+  width: clamp(360px, min(52vh, 33vw), 600px);
+  height: clamp(360px, min(52vh, 33vw), 600px);
+}
+
+.melo-player-overlay.is-fullscreen .melo-player-cover-card {
+  border-radius: 18px;
 }
 
 /* Fullscreen Controls Nested Cleanly Below Album Cover */
 .melo-player-fs-controls {
-  width: clamp(320px, min(46vh, 30vw), 460px);
+  width: clamp(360px, min(52vh, 33vw), 600px);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: clamp(14px, 1.6vh, 20px);
   position: relative;
 }
 
@@ -276,7 +284,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
 .melo-player-fs-meta-text {
@@ -287,12 +295,12 @@
 .melo-player-fs-title-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 
 .melo-player-fs-title {
-  font-size: 21px;
+  font-size: clamp(22px, 1.75vw, 30px);
   font-weight: 700;
   color: #ffffff;
   white-space: nowrap;
@@ -301,9 +309,9 @@
 }
 
 .melo-player-fs-artist {
-  font-size: 13.5px;
-  color: rgba(255, 255, 255, 0.72);
-  margin-top: 2px;
+  font-size: clamp(14px, 1.05vw, 17px);
+  color: rgba(255, 255, 255, 0.74);
+  margin-top: 4px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -313,15 +321,43 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 10px;
+}
+
+.melo-player-overlay.is-fullscreen .melo-player-fs-transport .melo-player-play-btn {
+  width: clamp(48px, 3.4vw, 58px);
+  height: clamp(48px, 3.4vw, 58px);
+}
+
+.melo-player-overlay.is-fullscreen .melo-player-fs-controls .melo-player-ctrl-btn {
+  width: clamp(36px, 2.5vw, 44px);
+  height: clamp(36px, 2.5vw, 44px);
+}
+
+.melo-player-overlay.is-fullscreen .melo-player-lyrics-pane {
+  padding: 26vh 20px 34vh;
+}
+
+.melo-player-overlay.is-fullscreen .melo-player-lyric-line {
+  padding: clamp(12px, 1.3vh, 18px) 18px;
+}
+
+.melo-player-overlay.is-fullscreen .melo-player-lyric-main {
+  font-size: 1.22em;
+  line-height: 1.42;
+}
+
+.melo-player-overlay.is-fullscreen .melo-player-lyric-sub {
+  margin-top: 7px;
+  font-size: 0.68em;
 }
 
 .melo-player-fs-tools {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-top: 2px;
-  opacity: 0.85;
+  padding-top: 4px;
+  opacity: 0.88;
 }
 
 .melo-player-cover-card {

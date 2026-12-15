@@ -7,6 +7,7 @@ import {
   syncDesktopLyricsConfig,
 } from '../services/api';
 import type {
+  AiPlaylistConfig,
   AppleMusicStatus,
   BackdropMode,
   CloudServerInfo,
@@ -15,7 +16,9 @@ import type {
   DownloadTask,
   ExternalMediaState,
   GlobalHotkeysConfig,
+  GuestDjMode,
   LastFmConfig,
+  ListenBrainzConfig,
   ListeningStats,
   LxSourceInfo,
   LyricCandidate,
@@ -29,9 +32,16 @@ import type {
   QqProfile,
   SmartPlaylistRule,
   SmtcStatus,
+  SpectrumStyle,
   Track,
   VisibleSources,
+  WaveformStyle,
 } from '../types/music';
+import type {
+  AmbientSoundId,
+  CrossfeedMode,
+  EqPresetId,
+} from '../services/audio/dspChain';
 
 import {
   CURRENT_TERMS_VERSION,
@@ -107,6 +117,22 @@ interface PersistedPrefs {
   smartPlaylists: SmartPlaylistRule[];
   globalHotkeys: GlobalHotkeysConfig;
   playerSpectrumEnabled: boolean;
+  playerSpectrumStyle: SpectrumStyle;
+  waveformSeekbarEnabled: boolean;
+  waveformStyle: WaveformStyle;
+  eqEnabled: boolean;
+  eqPreset: EqPresetId;
+  eqGains: number[];
+  crossfeedMode: CrossfeedMode;
+  playbackRate: number;
+  preservePitch: boolean;
+  ramPreloadEnabled: boolean;
+  gaplessEnabled: boolean;
+  wasapiExclusiveEnabled: boolean;
+  guestDjMode: GuestDjMode;
+  aiPlaylistConfig: AiPlaylistConfig;
+  listenBrainz: ListenBrainzConfig;
+  lanRemoteEnabled: boolean;
   localTrackMetaOverrides: Record<
     string,
     { title?: string; artist?: string; album?: string; coverUrl?: string }
@@ -390,6 +416,27 @@ export interface PlayerStore {
   smartPlaylists: SmartPlaylistRule[];
   globalHotkeys: GlobalHotkeysConfig;
   playerSpectrumEnabled: boolean;
+  playerSpectrumStyle: SpectrumStyle;
+  waveformSeekbarEnabled: boolean;
+  waveformStyle: WaveformStyle;
+  eqEnabled: boolean;
+  eqPreset: EqPresetId;
+  eqGains: number[];
+  crossfeedMode: CrossfeedMode;
+  playbackRate: number;
+  preservePitch: boolean;
+  abLoopStartMs: number | null;
+  abLoopEndMs: number | null;
+  ramPreloadEnabled: boolean;
+  gaplessEnabled: boolean;
+  wasapiExclusiveEnabled: boolean;
+  wasapiExclusiveActive: boolean;
+  ambientVolumes: Record<AmbientSoundId, number>;
+  guestDjMode: GuestDjMode;
+  aiPlaylistConfig: AiPlaylistConfig;
+  listenBrainz: ListenBrainzConfig;
+  lanRemoteEnabled: boolean;
+  signalPathModalOpen: boolean;
   cloudServers: CloudServerInfo[];
   localTrackMetaOverrides: Record<
     string,
@@ -514,6 +561,27 @@ export interface PlayerStore {
   deleteSmartPlaylist: (id: string) => void;
   setGlobalHotkeys: (patch: Partial<GlobalHotkeysConfig>) => void;
   setPlayerSpectrumEnabled: (enabled: boolean) => void;
+  setPlayerSpectrumStyle: (style: SpectrumStyle) => void;
+  setWaveformSeekbarEnabled: (enabled: boolean) => void;
+  setWaveformStyle: (style: WaveformStyle) => void;
+  setEqEnabled: (enabled: boolean) => void;
+  setEqPreset: (preset: EqPresetId, gains?: number[]) => void;
+  setEqBandGain: (index: number, gain: number) => void;
+  setCrossfeedMode: (mode: CrossfeedMode) => void;
+  setPlaybackRate: (rate: number) => void;
+  setPreservePitch: (preserve: boolean) => void;
+  setAbLoop: (startMs: number | null, endMs: number | null) => void;
+  clearAbLoop: () => void;
+  setRamPreloadEnabled: (enabled: boolean) => void;
+  setGaplessEnabled: (enabled: boolean) => void;
+  setWasapiExclusiveEnabled: (enabled: boolean) => void;
+  setWasapiExclusiveActive: (active: boolean) => void;
+  setAmbientVolume: (id: AmbientSoundId, volume: number) => void;
+  setGuestDjMode: (mode: GuestDjMode) => void;
+  setAiPlaylistConfig: (patch: Partial<AiPlaylistConfig>) => void;
+  setListenBrainz: (patch: Partial<ListenBrainzConfig>) => void;
+  setLanRemoteEnabled: (enabled: boolean) => void;
+  setSignalPathModalOpen: (open: boolean) => void;
   setCloudServers: (servers: CloudServerInfo[]) => void;
   exportBackupData: () => string;
   importBackupData: (rawJson: string) => { playlists: number; likes: number; smarts: number };
@@ -653,6 +721,40 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       : DEFAULT_SMART_PLAYLISTS,
   globalHotkeys: { ...DEFAULT_GLOBAL_HOTKEYS, ...(initialPrefs.globalHotkeys || {}) },
   playerSpectrumEnabled: initialPrefs.playerSpectrumEnabled ?? false,
+  playerSpectrumStyle: initialPrefs.playerSpectrumStyle ?? 'bars',
+  waveformSeekbarEnabled: initialPrefs.waveformSeekbarEnabled ?? false,
+  waveformStyle: initialPrefs.waveformStyle ?? 'bars',
+  eqEnabled: initialPrefs.eqEnabled ?? false,
+  eqPreset: initialPrefs.eqPreset ?? 'flat',
+  eqGains:
+    Array.isArray(initialPrefs.eqGains) && initialPrefs.eqGains.length === 10
+      ? initialPrefs.eqGains
+      : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  crossfeedMode: initialPrefs.crossfeedMode ?? 'off',
+  playbackRate: initialPrefs.playbackRate ?? 1,
+  preservePitch: initialPrefs.preservePitch ?? true,
+  abLoopStartMs: null,
+  abLoopEndMs: null,
+  ramPreloadEnabled: initialPrefs.ramPreloadEnabled ?? false,
+  gaplessEnabled: initialPrefs.gaplessEnabled ?? true,
+  wasapiExclusiveEnabled: initialPrefs.wasapiExclusiveEnabled ?? false,
+  wasapiExclusiveActive: false,
+  ambientVolumes: { rain: 0, vinyl: 0, fireplace: 0, cafe: 0 },
+  guestDjMode: initialPrefs.guestDjMode ?? 'off',
+  aiPlaylistConfig: {
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: '',
+    model: 'gpt-4o-mini',
+    ...(initialPrefs.aiPlaylistConfig || {}),
+  },
+  listenBrainz: {
+    enabled: false,
+    token: '',
+    username: '',
+    ...(initialPrefs.listenBrainz || {}),
+  },
+  lanRemoteEnabled: initialPrefs.lanRemoteEnabled ?? false,
+  signalPathModalOpen: false,
   cloudServers: [],
   localTrackMetaOverrides: initialPrefs.localTrackMetaOverrides ?? {},
   sleepTimerEndAt: null,
@@ -886,6 +988,89 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     savePrefs({ playerSpectrumEnabled });
     set({ playerSpectrumEnabled });
   },
+  setPlayerSpectrumStyle: (playerSpectrumStyle) => {
+    savePrefs({ playerSpectrumStyle });
+    set({ playerSpectrumStyle });
+  },
+  setWaveformSeekbarEnabled: (waveformSeekbarEnabled) => {
+    savePrefs({ waveformSeekbarEnabled });
+    set({ waveformSeekbarEnabled });
+  },
+  setWaveformStyle: (waveformStyle) => {
+    savePrefs({ waveformStyle });
+    set({ waveformStyle });
+  },
+  setEqEnabled: (eqEnabled) => {
+    savePrefs({ eqEnabled });
+    set({ eqEnabled });
+  },
+  setEqPreset: (eqPreset, gains) => {
+    const nextGains = gains && gains.length === 10 ? [...gains] : get().eqGains;
+    savePrefs({ eqPreset, eqGains: nextGains });
+    set({ eqPreset, eqGains: nextGains });
+  },
+  setEqBandGain: (index, gain) => {
+    const next = [...get().eqGains];
+    if (index >= 0 && index < 10) {
+      next[index] = Math.max(-12, Math.min(12, Number(gain) || 0));
+    }
+    savePrefs({ eqPreset: 'custom', eqGains: next });
+    set({ eqPreset: 'custom', eqGains: next });
+  },
+  setCrossfeedMode: (crossfeedMode) => {
+    savePrefs({ crossfeedMode });
+    set({ crossfeedMode });
+  },
+  setPlaybackRate: (rate) => {
+    const playbackRate = Math.max(0.5, Math.min(2.0, Number(rate) || 1));
+    savePrefs({ playbackRate });
+    set({ playbackRate });
+  },
+  setPreservePitch: (preservePitch) => {
+    savePrefs({ preservePitch });
+    set({ preservePitch });
+  },
+  setAbLoop: (abLoopStartMs, abLoopEndMs) => set({ abLoopStartMs, abLoopEndMs }),
+  clearAbLoop: () => set({ abLoopStartMs: null, abLoopEndMs: null }),
+  setRamPreloadEnabled: (ramPreloadEnabled) => {
+    savePrefs({ ramPreloadEnabled });
+    set({ ramPreloadEnabled });
+  },
+  setGaplessEnabled: (gaplessEnabled) => {
+    savePrefs({ gaplessEnabled });
+    set({ gaplessEnabled });
+  },
+  setWasapiExclusiveEnabled: (wasapiExclusiveEnabled) => {
+    savePrefs({ wasapiExclusiveEnabled });
+    set({ wasapiExclusiveEnabled });
+  },
+  setWasapiExclusiveActive: (wasapiExclusiveActive) => set({ wasapiExclusiveActive }),
+  setAmbientVolume: (id, volume) =>
+    set((s) => ({
+      ambientVolumes: {
+        ...s.ambientVolumes,
+        [id]: Math.max(0, Math.min(1, Number(volume) || 0)),
+      },
+    })),
+  setGuestDjMode: (guestDjMode) => {
+    savePrefs({ guestDjMode });
+    set({ guestDjMode });
+  },
+  setAiPlaylistConfig: (patch) => {
+    const next = { ...get().aiPlaylistConfig, ...patch };
+    savePrefs({ aiPlaylistConfig: next });
+    set({ aiPlaylistConfig: next });
+  },
+  setListenBrainz: (patch) => {
+    const next = { ...get().listenBrainz, ...patch };
+    savePrefs({ listenBrainz: next });
+    set({ listenBrainz: next });
+  },
+  setLanRemoteEnabled: (lanRemoteEnabled) => {
+    savePrefs({ lanRemoteEnabled });
+    set({ lanRemoteEnabled });
+  },
+  setSignalPathModalOpen: (signalPathModalOpen) => set({ signalPathModalOpen }),
   setCloudServers: (cloudServers) => set({ cloudServers }),
   exportBackupData: () => {
     const s = get();

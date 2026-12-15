@@ -38,6 +38,30 @@ export interface LastFmConfig {
   sessionKey: string;
 }
 
+export type WaveformStyle = 'bars' | 'mirror' | 'line' | 'dots';
+export type SpectrumStyle = 'bars' | 'wave' | 'dots' | 'mirror';
+export type GuestDjMode = 'off' | 'similar-artist' | 'forgotten' | 'shuffle-library';
+
+export interface AiPlaylistConfig {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+export interface ListenBrainzConfig {
+  enabled: boolean;
+  token: string;
+  username?: string;
+}
+
+export interface LanRemoteStatus {
+  enabled: boolean;
+  port: number;
+  url: string;
+  pin: string;
+  clients: number;
+}
+
 export interface ListeningStatEntry {
   id: string;
   title: string;
@@ -185,6 +209,10 @@ export interface Track {
   lxPlatform?: string;
   /** Direct playable URL if already resolved */
   audioUrl?: string;
+  /** CUE sheet virtual track range (ms) */
+  cueStartMs?: number;
+  cueEndMs?: number;
+  cueSheetPath?: string;
   /** Apple Music preview or catalog ID */
   libraryId?: string;
   fee?: number;
