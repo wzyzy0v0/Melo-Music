@@ -8,7 +8,7 @@ use std::process::Command;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
-const APP_VERSION: &str = "0.3.1";
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const PAYLOAD_ZIP: &[u8] = include_bytes!("../payload.zip");
 const PAYLOAD_SHA256: &str = include_str!("../payload.sha256");
 const LOGO_ALPHA_64: &[u8] = include_bytes!("../icons/logo-alpha-64.bin");
@@ -446,155 +446,159 @@ fn emit_progress(app: &AppHandle, percent: u8, step: &str) {
     );
 }
 
+fn perform_install<F>(options: InstallOptions, mut on_progress: F) -> Result<String, String>
+where
+    F: FnMut(u8, &str),
+{
+    let target_dir = PathBuf::from(options.install_dir.trim());
+    if target_dir.as_os_str().is_empty() {
+        return Err("安装路径不能为空".into());
+    }
+
+    on_progress(5, "正在校验安装包完整性…");
+    {
+        use sha2::{Digest, Sha256};
+        let actual = hex::encode(Sha256::digest(PAYLOAD_ZIP));
+        let expected = PAYLOAD_SHA256.trim().to_ascii_lowercase();
+        if expected.len() == 64 && actual != expected {
+            return Err("安装包数据校验失败 (SHA256 不匹配)，请重新下载官方安装包".into());
+        }
+    }
+
+    on_progress(8, "正在准备安装环境…");
+    stop_running_melo();
+    std::thread::sleep(std::time::Duration::from_millis(250));
+
+    fs::create_dir_all(&target_dir).map_err(|e| format!("无法创建安装目录: {e}"))?;
+    let _ = fs::remove_dir_all(target_dir.join("sidecar"));
+
+    on_progress(12, "正在解压核心程序与内置运行时…");
+    let reader = Cursor::new(PAYLOAD_ZIP);
+    let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("安装包数据损坏: {e}"))?;
+    let total = archive.len().max(1);
+    let mut total_bytes: u64 = 0;
+
+    for i in 0..total {
+        let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
+        let Some(rel_path) = file.enclosed_name().map(|p| p.to_path_buf()) else {
+            continue;
+        };
+        let out_path = target_dir.join(rel_path);
+        if file.is_dir() {
+            fs::create_dir_all(&out_path).map_err(|e| e.to_string())?;
+        } else {
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let mut out_file = fs::File::create(&out_path)
+                .map_err(|e| format!("写入文件失败 ({}): {e}", out_path.display()))?;
+            let mut buf = [0u8; 32768];
+            loop {
+                let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    break;
+                }
+                out_file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+                total_bytes += n as u64;
+            }
+        }
+
+        if i % 8 == 0 || i + 1 == total {
+            let pct = 12 + ((i + 1) * 68 / total) as u8;
+            on_progress(pct.min(80), "正在释放程序文件…");
+        }
+    }
+
+    on_progress(84, "正在按当前系统配色生成应用图标…");
+    let colors = read_system_colors();
+    let ico_path = target_dir.join("Melo.ico");
+    write_dynamic_ico(&ico_path, colors.r, colors.g, colors.b)?;
+
+    on_progress(89, "正在配置卸载程序…");
+    let uninstall_exe = target_dir.join("Uninstall.exe");
+    if let Ok(self_exe) = std::env::current_exe() {
+        if self_exe != uninstall_exe {
+            let _ = fs::copy(&self_exe, &uninstall_exe);
+        }
+    }
+
+    let melo_exe = target_dir.join("Melo.exe");
+    let exe_str = ps_escape(&melo_exe.to_string_lossy());
+    let dir_str = ps_escape(&target_dir.to_string_lossy());
+    let ico_str = ps_escape(&ico_path.to_string_lossy());
+    let uninst_str = ps_escape(&uninstall_exe.to_string_lossy());
+
+    on_progress(93, "正在创建快捷方式与系统注册信息…");
+    let mut ps_lines = vec![
+        "$ErrorActionPreference = 'Continue'".to_string(),
+        "$ws = New-Object -ComObject WScript.Shell".to_string(),
+    ];
+    if options.desktop_shortcut {
+        ps_lines.push(format!(
+            "try {{ $d = [Environment]::GetFolderPath('Desktop'); \
+             $s = $ws.CreateShortcut((Join-Path $d 'Melo.lnk')); \
+             $s.TargetPath = '{exe_str}'; \
+             $s.WorkingDirectory = '{dir_str}'; \
+             $s.IconLocation = '{ico_str},0'; \
+             $s.Description = 'Melo'; \
+             $s.Save() }} catch {{}}"
+        ));
+    }
+    if options.start_menu_shortcut {
+        ps_lines.push(format!(
+            "try {{ $sm = [Environment]::GetFolderPath('CommonPrograms'); \
+             if (-not $sm) {{ $sm = [Environment]::GetFolderPath('Programs') }}; \
+             $s2 = $ws.CreateShortcut((Join-Path $sm 'Melo.lnk')); \
+             $s2.TargetPath = '{exe_str}'; \
+             $s2.WorkingDirectory = '{dir_str}'; \
+             $s2.IconLocation = '{ico_str},0'; \
+             $s2.Description = 'Melo'; \
+             $s2.Save() }} catch {{}}"
+        ));
+    }
+    let est_kb = (total_bytes / 1024).max(4096);
+    ps_lines.push(format!(
+        "try {{ \
+         $reg = 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo'; \
+         New-Item -Path $reg -Force | Out-Null; \
+         Set-ItemProperty -Path $reg -Name 'DisplayName' -Value 'Melo'; \
+         Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value '{APP_VERSION}'; \
+         Set-ItemProperty -Path $reg -Name 'Publisher' -Value 'Melo'; \
+         Set-ItemProperty -Path $reg -Name 'InstallLocation' -Value '{dir_str}'; \
+         Set-ItemProperty -Path $reg -Name 'DisplayIcon' -Value '{ico_str}'; \
+         Set-ItemProperty -Path $reg -Name 'UninstallString' -Value '\"{uninst_str}\" --uninstall'; \
+         Set-ItemProperty -Path $reg -Name 'NoModify' -Type DWord -Value 1; \
+         Set-ItemProperty -Path $reg -Name 'NoRepair' -Type DWord -Value 1; \
+         Set-ItemProperty -Path $reg -Name 'EstimatedSize' -Type DWord -Value {est_kb}; \
+         Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo' -Recurse -Force -ErrorAction SilentlyContinue \
+         }} catch {{ \
+         $reg = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo'; \
+         New-Item -Path $reg -Force | Out-Null; \
+         Set-ItemProperty -Path $reg -Name 'DisplayName' -Value 'Melo'; \
+         Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value '{APP_VERSION}'; \
+         Set-ItemProperty -Path $reg -Name 'Publisher' -Value 'Melo'; \
+         Set-ItemProperty -Path $reg -Name 'InstallLocation' -Value '{dir_str}'; \
+         Set-ItemProperty -Path $reg -Name 'DisplayIcon' -Value '{ico_str}'; \
+         Set-ItemProperty -Path $reg -Name 'UninstallString' -Value '\"{uninst_str}\" --uninstall'; \
+         Set-ItemProperty -Path $reg -Name 'NoModify' -Type DWord -Value 1; \
+         Set-ItemProperty -Path $reg -Name 'NoRepair' -Type DWord -Value 1; \
+         Set-ItemProperty -Path $reg -Name 'EstimatedSize' -Type DWord -Value {est_kb} \
+         }}"
+    ));
+    ps_lines.push("exit 0".to_string());
+
+    let _ = run_hidden_powershell(&ps_lines.join("; "));
+
+    on_progress(100, "安装完成");
+    Ok(melo_exe.to_string_lossy().to_string())
+}
+
 #[tauri::command]
 async fn run_install(app: AppHandle, options: InstallOptions) -> Result<String, String> {
     let handle = app.clone();
-    std::thread::spawn(move || -> Result<String, String> {
-        let target_dir = PathBuf::from(options.install_dir.trim());
-        if target_dir.as_os_str().is_empty() {
-            return Err("安装路径不能为空".into());
-        }
-
-        emit_progress(&handle, 5, "正在校验安装包完整性…");
-        {
-            use sha2::{Digest, Sha256};
-            let actual = hex::encode(Sha256::digest(PAYLOAD_ZIP));
-            let expected = PAYLOAD_SHA256.trim().to_ascii_lowercase();
-            if expected.len() == 64 && actual != expected {
-                return Err("安装包数据校验失败 (SHA256 不匹配)，请重新下载官方安装包".into());
-            }
-        }
-
-        emit_progress(&handle, 8, "正在准备安装环境…");
-        stop_running_melo();
-        std::thread::sleep(std::time::Duration::from_millis(250));
-
-        fs::create_dir_all(&target_dir).map_err(|e| format!("无法创建安装目录: {e}"))?;
-        // Remove legacy unbundled sidecar/node_modules when upgrading over older versions
-        let _ = fs::remove_dir_all(target_dir.join("sidecar"));
-
-        emit_progress(&handle, 12, "正在解压核心程序与内置运行时…");
-        let reader = Cursor::new(PAYLOAD_ZIP);
-        let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("安装包数据损坏: {e}"))?;
-        let total = archive.len().max(1);
-        let mut total_bytes: u64 = 0;
-
-        for i in 0..total {
-            let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
-            let Some(rel_path) = file.enclosed_name().map(|p| p.to_path_buf()) else {
-                continue;
-            };
-            let out_path = target_dir.join(rel_path);
-            if file.is_dir() {
-                fs::create_dir_all(&out_path).map_err(|e| e.to_string())?;
-            } else {
-                if let Some(parent) = out_path.parent() {
-                    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-                }
-                let mut out_file = fs::File::create(&out_path)
-                    .map_err(|e| format!("写入文件失败 ({}): {e}", out_path.display()))?;
-                let mut buf = [0u8; 32768];
-                loop {
-                    let n = file.read(&mut buf).map_err(|e| e.to_string())?;
-                    if n == 0 {
-                        break;
-                    }
-                    out_file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-                    total_bytes += n as u64;
-                }
-            }
-
-            if i % 8 == 0 || i + 1 == total {
-                let pct = 12 + ((i + 1) * 68 / total) as u8;
-                emit_progress(&handle, pct.min(80), "正在释放程序文件…");
-            }
-        }
-
-        emit_progress(&handle, 84, "正在按当前系统配色生成应用图标…");
-        let colors = read_system_colors();
-        let ico_path = target_dir.join("Melo.ico");
-        write_dynamic_ico(&ico_path, colors.r, colors.g, colors.b)?;
-
-        emit_progress(&handle, 89, "正在配置卸载程序…");
-        let uninstall_exe = target_dir.join("Uninstall.exe");
-        if let Ok(self_exe) = std::env::current_exe() {
-            if self_exe != uninstall_exe {
-                let _ = fs::copy(&self_exe, &uninstall_exe);
-            }
-        }
-
-        let melo_exe = target_dir.join("Melo.exe");
-        let exe_str = ps_escape(&melo_exe.to_string_lossy());
-        let dir_str = ps_escape(&target_dir.to_string_lossy());
-        let ico_str = ps_escape(&ico_path.to_string_lossy());
-        let uninst_str = ps_escape(&uninstall_exe.to_string_lossy());
-
-        emit_progress(&handle, 93, "正在创建快捷方式与系统注册信息…");
-        let mut ps_lines = vec![
-            "$ErrorActionPreference = 'Continue'".to_string(),
-            "$ws = New-Object -ComObject WScript.Shell".to_string(),
-        ];
-        if options.desktop_shortcut {
-            ps_lines.push(format!(
-                "try {{ $d = [Environment]::GetFolderPath('Desktop'); \
-                 $s = $ws.CreateShortcut((Join-Path $d 'Melo.lnk')); \
-                 $s.TargetPath = '{exe_str}'; \
-                 $s.WorkingDirectory = '{dir_str}'; \
-                 $s.IconLocation = '{ico_str},0'; \
-                 $s.Description = 'Melo'; \
-                 $s.Save() }} catch {{}}"
-            ));
-        }
-        if options.start_menu_shortcut {
-            ps_lines.push(format!(
-                "try {{ $sm = [Environment]::GetFolderPath('CommonPrograms'); \
-                 if (-not $sm) {{ $sm = [Environment]::GetFolderPath('Programs') }}; \
-                 $s2 = $ws.CreateShortcut((Join-Path $sm 'Melo.lnk')); \
-                 $s2.TargetPath = '{exe_str}'; \
-                 $s2.WorkingDirectory = '{dir_str}'; \
-                 $s2.IconLocation = '{ico_str},0'; \
-                 $s2.Description = 'Melo'; \
-                 $s2.Save() }} catch {{}}"
-            ));
-        }
-        let est_kb = (total_bytes / 1024).max(4096);
-        ps_lines.push(format!(
-            "try {{ \
-             $reg = 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo'; \
-             New-Item -Path $reg -Force | Out-Null; \
-             Set-ItemProperty -Path $reg -Name 'DisplayName' -Value 'Melo'; \
-             Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value '{APP_VERSION}'; \
-             Set-ItemProperty -Path $reg -Name 'Publisher' -Value 'Melo'; \
-             Set-ItemProperty -Path $reg -Name 'InstallLocation' -Value '{dir_str}'; \
-             Set-ItemProperty -Path $reg -Name 'DisplayIcon' -Value '{ico_str}'; \
-             Set-ItemProperty -Path $reg -Name 'UninstallString' -Value '\"{uninst_str}\" --uninstall'; \
-             Set-ItemProperty -Path $reg -Name 'NoModify' -Type DWord -Value 1; \
-             Set-ItemProperty -Path $reg -Name 'NoRepair' -Type DWord -Value 1; \
-             Set-ItemProperty -Path $reg -Name 'EstimatedSize' -Type DWord -Value {est_kb}; \
-             Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo' -Recurse -Force -ErrorAction SilentlyContinue \
-             }} catch {{ \
-             $reg = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo'; \
-             New-Item -Path $reg -Force | Out-Null; \
-             Set-ItemProperty -Path $reg -Name 'DisplayName' -Value 'Melo'; \
-             Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value '{APP_VERSION}'; \
-             Set-ItemProperty -Path $reg -Name 'Publisher' -Value 'Melo'; \
-             Set-ItemProperty -Path $reg -Name 'InstallLocation' -Value '{dir_str}'; \
-             Set-ItemProperty -Path $reg -Name 'DisplayIcon' -Value '{ico_str}'; \
-             Set-ItemProperty -Path $reg -Name 'UninstallString' -Value '\"{uninst_str}\" --uninstall'; \
-             Set-ItemProperty -Path $reg -Name 'NoModify' -Type DWord -Value 1; \
-             Set-ItemProperty -Path $reg -Name 'NoRepair' -Type DWord -Value 1; \
-             Set-ItemProperty -Path $reg -Name 'EstimatedSize' -Type DWord -Value {est_kb} \
-             }}"
-        ));
-        ps_lines.push("exit 0".to_string());
-
-        let _ = run_hidden_powershell(&ps_lines.join("; "));
-
-        emit_progress(&handle, 100, "安装完成");
-        Ok(melo_exe.to_string_lossy().to_string())
-    })
-    .join()
-    .map_err(|_| "安装线程异常退出".to_string())?
+    std::thread::spawn(move || perform_install(options, |pct, step| emit_progress(&handle, pct, step)))
+        .join()
+        .map_err(|_| "安装线程异常退出".to_string())?
 }
 
 #[tauri::command]
@@ -609,61 +613,144 @@ fn launch_melo(app: AppHandle, exe_path: String) -> Result<(), String> {
     Ok(())
 }
 
+fn perform_uninstall<F>(options: UninstallOptions, mut on_progress: F) -> Result<(), String>
+where
+    F: FnMut(u8, &str),
+{
+    let dir = PathBuf::from(options.install_dir.trim());
+    on_progress(15, "正在关闭运行中的 Melo…");
+    stop_running_melo();
+    std::thread::sleep(std::time::Duration::from_millis(250));
+
+    on_progress(45, "正在移除快捷方式与卸载注册项…");
+    let cleanup_script = "Remove-Item -Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Melo.lnk') -Force -ErrorAction SilentlyContinue; \
+         Remove-Item -Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'Melo.lnk') -Force -ErrorAction SilentlyContinue; \
+         Remove-Item -Path (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Melo.lnk') -Force -ErrorAction SilentlyContinue; \
+         Remove-Item -Path 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo' -Recurse -Force -ErrorAction SilentlyContinue; \
+         Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo' -Recurse -Force -ErrorAction SilentlyContinue";
+    let _ = run_hidden_powershell(cleanup_script);
+
+    on_progress(75, "正在清理程序文件…");
+    if dir.exists() {
+        let _ = fs::remove_file(dir.join("Melo.exe"));
+        let _ = fs::remove_file(dir.join("Melo.ico"));
+        let _ = fs::remove_dir_all(dir.join("runtime"));
+        let _ = fs::remove_dir_all(dir.join("sidecar"));
+    }
+
+    if options.remove_user_data {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let local_p = PathBuf::from(&local);
+            // Align with all canonical & legacy credential/vault directories
+            for sub in ["Melo", "com.melo.music", "MeloSidecar", "AuraMusic"] {
+                let _ = fs::remove_dir_all(local_p.join(sub));
+            }
+        }
+    }
+
+    // Wait for the current Uninstall.exe process to exit completely, then remove Uninstall.exe & install dir
+    let pid = std::process::id();
+    let dir_esc = ps_escape(&dir.to_string_lossy());
+    let self_del_script = format!(
+        "try {{ Wait-Process -Id {pid} -ErrorAction SilentlyContinue }} catch {{}}; \
+         for ($i = 0; $i -lt 12; $i++) {{ \
+           Start-Sleep -Milliseconds 350; \
+           Remove-Item -LiteralPath '{dir_esc}' -Recurse -Force -ErrorAction SilentlyContinue; \
+           if (-not (Test-Path -LiteralPath '{dir_esc}')) {{ break }} \
+         }}"
+    );
+    let mut self_del = Command::new("powershell");
+    self_del.args([
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        &self_del_script,
+    ]);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        self_del.creation_flags(CREATE_NO_WINDOW);
+    }
+    let _ = self_del.spawn();
+
+    on_progress(100, "卸载完成");
+    Ok(())
+}
+
 #[tauri::command]
 async fn run_uninstall(app: AppHandle, options: UninstallOptions) -> Result<(), String> {
     let handle = app.clone();
-    std::thread::spawn(move || -> Result<(), String> {
-        let dir = PathBuf::from(options.install_dir.trim());
-        emit_progress(&handle, 15, "正在关闭运行中的 Melo…");
-        stop_running_melo();
-        std::thread::sleep(std::time::Duration::from_millis(250));
+    std::thread::spawn(move || perform_uninstall(options, |pct, step| emit_progress(&handle, pct, step)))
+        .join()
+        .map_err(|_| "卸载线程异常".to_string())?
+}
 
-        emit_progress(&handle, 45, "正在移除快捷方式与卸载注册项…");
-        let cleanup_script = "Remove-Item -Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Melo.lnk') -Force -ErrorAction SilentlyContinue; \
-             Remove-Item -Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'Melo.lnk') -Force -ErrorAction SilentlyContinue; \
-             Remove-Item -Path (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Melo.lnk') -Force -ErrorAction SilentlyContinue; \
-             Remove-Item -Path 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo' -Recurse -Force -ErrorAction SilentlyContinue; \
-             Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Melo' -Recurse -Force -ErrorAction SilentlyContinue";
-        let _ = run_hidden_powershell(cleanup_script);
+fn try_run_silent_cli() -> Option<i32> {
+    let args: Vec<String> = std::env::args().collect();
+    let silent = args
+        .iter()
+        .any(|a| a.eq_ignore_ascii_case("--silent") || a.eq_ignore_ascii_case("/S"));
+    if !silent {
+        return None;
+    }
 
-        emit_progress(&handle, 75, "正在清理程序文件…");
-        if dir.exists() {
-            let _ = fs::remove_file(dir.join("Melo.exe"));
-            let _ = fs::remove_file(dir.join("Melo.ico"));
-            let _ = fs::remove_dir_all(dir.join("runtime"));
-            let _ = fs::remove_dir_all(dir.join("sidecar"));
+    let uninstall = is_uninstall_mode();
+    let mut custom_dir: Option<String> = None;
+    for i in 0..args.len() {
+        if args[i].eq_ignore_ascii_case("--dir") && i + 1 < args.len() {
+            custom_dir = Some(args[i + 1].clone());
         }
+    }
 
-        if options.remove_user_data {
-            if let Ok(local) = std::env::var("LOCALAPPDATA") {
-                let _ = fs::remove_dir_all(PathBuf::from(&local).join("com.melo.music"));
-                let _ = fs::remove_dir_all(PathBuf::from(&local).join("MeloSidecar"));
-            }
-        }
+    if uninstall {
+        let remove_user_data = args
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case("--remove-data"));
+        let dir = custom_dir.unwrap_or_else(detect_installed_dir);
+        return match perform_uninstall(
+            UninstallOptions {
+                install_dir: dir,
+                remove_user_data,
+            },
+            |_, _| {},
+        ) {
+            Ok(_) => Some(0),
+            Err(_) => Some(1),
+        };
+    }
 
-        // Schedule delayed self-removal of Uninstall.exe & install directory after exit
-        let dir_esc = ps_escape(&dir.to_string_lossy());
-        let mut self_del = Command::new("cmd");
-        self_del.args([
-            "/C",
-            &format!("ping 127.0.0.1 -n 3 > nul & rmdir /S /Q \"{}\"", dir_esc),
-        ]);
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
-            self_del.creation_flags(CREATE_NO_WINDOW);
-        }
-        let _ = self_del.spawn();
+    let accepted = args
+        .iter()
+        .any(|a| a.eq_ignore_ascii_case("--accept-terms"));
+    if !accepted {
+        return Some(2);
+    }
 
-        emit_progress(&handle, 100, "卸载完成");
-        Ok(())
-    })
-    .join()
-    .map_err(|_| "卸载线程异常".to_string())?
+    let dir = custom_dir.unwrap_or_else(default_install_dir);
+    let no_desktop = args.iter().any(|a| a.eq_ignore_ascii_case("--no-desktop"));
+    let no_start = args.iter().any(|a| a.eq_ignore_ascii_case("--no-startmenu"));
+
+    match perform_install(
+        InstallOptions {
+            install_dir: dir,
+            desktop_shortcut: !no_desktop,
+            start_menu_shortcut: !no_start,
+        },
+        |_, _| {},
+    ) {
+        Ok(_) => Some(0),
+        Err(_) => Some(1),
+    }
 }
 
 fn main() {
+    if let Some(code) = try_run_silent_cli() {
+        std::process::exit(code);
+    }
     #[cfg(target_os = "windows")]
     if !ensure_webview2_runtime() {
         return;

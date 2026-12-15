@@ -851,6 +851,16 @@ fn get_sidecar_token() -> String {
     sidecar::current_sidecar_token()
 }
 
+#[tauri::command]
+fn get_terms_accepted_version() -> Option<String> {
+    dpapi::load_terms_accepted_version()
+}
+
+#[tauri::command]
+fn save_terms_accepted_version(version: String) -> Result<(), String> {
+    dpapi::save_terms_accepted_version(&version)
+}
+
 #[cfg(target_os = "windows")]
 fn ensure_single_instance() -> Option<isize> {
     use std::ffi::c_void;
@@ -1097,6 +1107,8 @@ pub fn run() {
             get_system_theme,
             get_sidecar_status,
             get_sidecar_token,
+            get_terms_accepted_version,
+            save_terms_accepted_version,
             probe_wasapi_exclusive,
             set_desktop_lyrics_config,
             update_desktop_lyrics_line,

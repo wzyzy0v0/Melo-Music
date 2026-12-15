@@ -174,20 +174,39 @@ export async function validateSafeRemoteUrl(rawUrl, { requireCoverHost = true } 
 const MAX_COVER_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_REDIRECTS = 3;
 
-export async function fetchSafeCoverImage(rawUrl) {
+/**
+ * Generic SSRF-hardened remote fetch:
+ * - Validates http/https protocol
+ * - DNS resolves & blocks all private/loopback/link-local/reserved IPs on every redirect hop
+ * - Enforces total timeout across headers & redirects
+ */
+export async function safeFetchRemote(
+  rawUrl,
+  {
+    requireCoverHost = false,
+    headers = {},
+    method = 'GET',
+    body = undefined,
+    timeoutMs = 12000,
+    maxRedirects = MAX_REDIRECTS,
+  } = {}
+) {
   let currentUrl = rawUrl;
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    await validateSafeRemoteUrl(currentUrl, { requireCoverHost: true });
+  const deadline = Date.now() + timeoutMs;
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    await validateSafeRemoteUrl(currentUrl, { requireCoverHost });
+    const remaining = Math.max(500, deadline - Date.now());
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), remaining);
     let upstream;
     try {
       upstream = await fetch(currentUrl, {
+        method,
+        headers,
+        body,
         signal: controller.signal,
         redirect: 'manual',
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-        },
       });
     } finally {
       clearTimeout(timer);
@@ -195,36 +214,77 @@ export async function fetchSafeCoverImage(rawUrl) {
 
     if (upstream.status >= 300 && upstream.status < 400) {
       const location = upstream.headers.get('location');
-      if (!location || hop === MAX_REDIRECTS) {
-        return { status: 502 };
+      if (!location || hop === maxRedirects) {
+        throw new Error('Too many redirects');
       }
       currentUrl = new URL(location, currentUrl).toString();
       continue;
     }
 
-    if (!upstream.ok) {
-      return { status: upstream.status };
-    }
+    return { upstream, finalUrl: currentUrl };
+  }
+  throw new Error('Too many redirects');
+}
 
-    const ct = (upstream.headers.get('content-type') || '').toLowerCase();
-    if (!ct.startsWith('image/')) {
-      return { status: 415 };
+export async function fetchSafeCoverImage(rawUrl) {
+  const deadline = Date.now() + 8000;
+  let upstream;
+  try {
+    const res = await safeFetchRemote(rawUrl, {
+      requireCoverHost: true,
+      timeoutMs: 6000,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+      },
+    });
+    upstream = res.upstream;
+  } catch (err) {
+    const msg = String(err?.message || '');
+    if (
+      msg.includes('not allowed') ||
+      msg.includes('blocked') ||
+      msg.includes('Invalid') ||
+      msg.includes('Unsupported')
+    ) {
+      throw err;
     }
+    return { status: 502 };
+  }
 
-    const contentLength = Number(upstream.headers.get('content-length') || '0');
-    if (contentLength > MAX_COVER_BYTES) {
-      return { status: 413 };
-    }
+  if (!upstream.ok) {
+    return { status: upstream.status };
+  }
 
-    if (!upstream.body) {
-      return { status: 502 };
-    }
+  const ct = (upstream.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
+  // Explicitly disallow SVG to prevent embedded script XSS
+  if (!ct.startsWith('image/') || ct === 'image/svg+xml') {
+    return { status: 415 };
+  }
 
-    const chunks = [];
-    let total = 0;
-    const reader = upstream.body.getReader();
+  const contentLength = Number(upstream.headers.get('content-length') || '0');
+  if (contentLength > MAX_COVER_BYTES) {
+    return { status: 413 };
+  }
+
+  if (!upstream.body) {
+    return { status: 502 };
+  }
+
+  const chunks = [];
+  let total = 0;
+  const reader = upstream.body.getReader();
+  try {
     while (true) {
-      const { done, value } = await reader.read();
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        reader.cancel().catch(() => {});
+        return { status: 504 };
+      }
+      const readRes = await Promise.race([
+        reader.read(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Body timeout')), remaining)),
+      ]);
+      const { done, value } = readRes;
       if (done) break;
       total += value.byteLength;
       if (total > MAX_COVER_BYTES) {
@@ -233,12 +293,14 @@ export async function fetchSafeCoverImage(rawUrl) {
       }
       chunks.push(Buffer.from(value));
     }
-
-    return {
-      status: 200,
-      contentType: ct.split(';')[0].trim() || 'image/jpeg',
-      buffer: Buffer.concat(chunks, total),
-    };
+  } catch {
+    reader.cancel().catch(() => {});
+    return { status: 504 };
   }
-  return { status: 502 };
+
+  return {
+    status: 200,
+    contentType: ct || 'image/jpeg',
+    buffer: Buffer.concat(chunks, total),
+  };
 }

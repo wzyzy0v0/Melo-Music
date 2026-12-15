@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import vm from 'node:vm';
 import crypto from 'node:crypto';
-import zlib from 'node:zlib';
-import { initDataDir, LX_SOURCES_DIR } from './paths.mjs';
+import { spawn } from 'node:child_process';
+import { initDataDir, LX_SOURCES_DIR, getSanitizedChildEnv } from './paths.mjs';
+import { safeFetchRemote } from './security.mjs';
 
 initDataDir();
 const LX_DIR = LX_SOURCES_DIR;
@@ -144,6 +144,121 @@ function lxRequest(url, options = {}, callback) {
   };
 }
 
+const LX_ISOLATED_WORKER_CODE = `
+const vm = require('node:vm');
+const crypto = require('node:crypto');
+const zlib = require('node:zlib');
+
+const EVENT_NAMES = { request: 'request', inited: 'inited', updateAlert: 'updateAlert' };
+let requestHandler = null;
+
+function createLxUtils() {
+  return {
+    crypto: {
+      aesEncrypt(buffer, mode, key, iv) {
+        const cipher = crypto.createCipheriv(mode, key, iv);
+        return Buffer.concat([cipher.update(buffer), cipher.final()]);
+      },
+      rsaEncrypt(buffer, key) {
+        const padded = Buffer.concat([Buffer.alloc(128 - buffer.length), buffer]);
+        return crypto.publicEncrypt({ key, padding: crypto.constants.RSA_NO_PADDING }, padded);
+      },
+      randomBytes: (size) => crypto.randomBytes(size),
+      md5: (str) => crypto.createHash('md5').update(String(str)).digest('hex'),
+    },
+    buffer: {
+      from: (...args) => Buffer.from(...args),
+      bufToString: (buf, format) => Buffer.from(buf, 'binary').toString(format),
+    },
+    zlib: {
+      inflate: (buf) => new Promise((res, rej) => zlib.inflate(buf, (e, d) => (e ? rej(e) : res(d)))),
+      deflate: (data) => new Promise((res, rej) => zlib.deflate(data, (e, d) => (e ? rej(e) : res(d)))),
+    },
+  };
+}
+
+function lxRequest(url, options, callback) {
+  let opts = options;
+  let cb = callback;
+  if (typeof options === 'function') { cb = options; opts = {}; }
+  opts = opts || {};
+  const method = (opts.method || 'GET').toUpperCase();
+  const headers = { ...(opts.headers || {}) };
+  const timeout = Number(opts.timeout || 15000);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  let body;
+  if (opts.body !== undefined && opts.body !== null) {
+    if (typeof opts.body === 'string' || Buffer.isBuffer(opts.body)) body = opts.body;
+    else {
+      body = JSON.stringify(opts.body);
+      if (!headers['Content-Type'] && !headers['content-type']) headers['Content-Type'] = 'application/json';
+    }
+  } else if (opts.form && typeof opts.form === 'object') {
+    body = new URLSearchParams(opts.form).toString();
+    if (!headers['Content-Type'] && !headers['content-type']) headers['Content-Type'] = 'application/x-www-form-urlencoded';
+  }
+  fetch(url, { method, headers, body: ['GET', 'HEAD'].includes(method) ? undefined : body, signal: controller.signal })
+    .then(async (res) => {
+      clearTimeout(timer);
+      const rawText = await res.text();
+      let parsedBody = rawText;
+      try { parsedBody = JSON.parse(rawText); } catch {}
+      const respHeaders = {};
+      res.headers.forEach((v, k) => { respHeaders[k] = v; });
+      cb && cb(null, { statusCode: res.status, statusMessage: res.statusText, headers: respHeaders, raw: rawText, body: parsedBody }, parsedBody);
+    })
+    .catch((err) => { clearTimeout(timer); cb && cb(err, null, null); });
+  return () => { clearTimeout(timer); controller.abort(); };
+}
+
+process.on('message', async (msg) => {
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'init') {
+    const lxObject = {
+      EVENT_NAMES,
+      env: 'desktop',
+      version: '2.0.0',
+      currentScriptInfo: { ...(msg.meta || {}), rawScript: msg.rawScript },
+      request: lxRequest,
+      utils: createLxUtils(),
+      on(eventName, handler) {
+        if (eventName === EVENT_NAMES.request && typeof handler === 'function') requestHandler = handler;
+      },
+      send(eventName, data) {
+        if (eventName === EVENT_NAMES.inited) process.send({ type: 'inited', data });
+        else if (eventName === EVENT_NAMES.updateAlert) process.send({ type: 'updateAlert', data });
+      },
+    };
+    const sandbox = {
+      globalThis: null, window: null, lx: lxObject,
+      console: { log() {}, warn() {}, error() {} },
+      Buffer, URL, URLSearchParams, TextEncoder, TextDecoder, atob, btoa, setTimeout, clearTimeout, Promise,
+    };
+    sandbox.globalThis = sandbox;
+    sandbox.window = sandbox;
+    try {
+      const ctx = vm.createContext(sandbox);
+      new vm.Script(String(msg.rawScript || ''), { filename: String(msg.id || 'lx') + '.js', timeout: 8000 }).runInContext(ctx);
+    } catch (err) {
+      process.send({ type: 'initError', message: err && err.message ? err.message : String(err) });
+    }
+  } else if (msg.type === 'resolve') {
+    const reqId = msg.reqId;
+    if (!requestHandler) {
+      process.send({ type: 'resolveResult', reqId, error: '音源未注册 request 处理器' });
+      return;
+    }
+    try {
+      const url = await requestHandler(msg.payload);
+      process.send({ type: 'resolveResult', reqId, url });
+    } catch (err) {
+      process.send({ type: 'resolveResult', reqId, error: err && err.message ? err.message : String(err) });
+    }
+  }
+});
+`;
+
 class LxSourceRuntime {
   constructor(id, rawScript, meta) {
     this.id = id;
@@ -152,15 +267,28 @@ class LxSourceRuntime {
     this.status = 'loading';
     this.error = null;
     this.sources = {};
-    this.requestHandler = null;
     this.updateAlert = null;
+    this.worker = null;
+    this.pending = new Map();
+    this.reqSeq = 0;
+  }
+
+  dispose() {
+    if (this.worker) {
+      try { this.worker.kill(); } catch {}
+      this.worker = null;
+    }
+    for (const [, p] of this.pending) {
+      p.reject(new Error('音源进程已关闭'));
+    }
+    this.pending.clear();
   }
 
   async init() {
+    this.dispose();
     this.status = 'loading';
     this.error = null;
     this.sources = {};
-    this.requestHandler = null;
 
     return new Promise((resolve) => {
       let settled = false;
@@ -175,83 +303,97 @@ class LxSourceRuntime {
         if (this.status === 'loading') {
           this.status = 'error';
           this.error = '音源脚本初始化超时（未触发 lx.send(EVENT_NAMES.inited)）';
+          this.dispose();
         }
         done();
       }, 10000);
 
-      const lxObject = {
-        EVENT_NAMES,
-        env: 'desktop',
-        version: '2.0.0',
-        currentScriptInfo: {
-          ...this.meta,
-          rawScript: this.rawScript,
-        },
-        request: lxRequest,
-        utils: createLxUtils(),
-        on: (eventName, handler) => {
-          if (eventName === EVENT_NAMES.request && typeof handler === 'function') {
-            this.requestHandler = handler;
-          }
-        },
-        send: (eventName, data) => {
-          if (eventName === EVENT_NAMES.inited) {
-            clearTimeout(initTimeout);
-            if (data?.status === false) {
-              this.status = 'error';
-              this.error = data.message || '音源脚本返回初始化失败';
-            } else {
-              this.status = 'ready';
-              this.sources = data?.sources || {};
-            }
-            done();
-          } else if (eventName === EVENT_NAMES.updateAlert) {
-            this.updateAlert = data;
-          }
-        },
-      };
+      // Run community LX script in an isolated child process with ALL Melo secrets stripped from env
+      const child = spawn(process.execPath, ['-e', LX_ISOLATED_WORKER_CODE], {
+        env: getSanitizedChildEnv({ NODE_ENV: 'production' }),
+        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        windowsHide: true,
+      });
+      this.worker = child;
 
-      const sandbox = {
-        globalThis: null,
-        window: null,
-        lx: lxObject,
-        console: {
-          log: (...a) => console.log(`[LX:${this.meta.name}]`, ...a),
-          warn: (...a) => console.warn(`[LX:${this.meta.name}]`, ...a),
-          error: (...a) => console.error(`[LX:${this.meta.name}]`, ...a),
-        },
-        Buffer,
-        URL,
-        URLSearchParams,
-        TextEncoder,
-        TextDecoder,
-        atob,
-        btoa,
-        setTimeout,
-        clearTimeout,
-        Promise,
-      };
-      sandbox.globalThis = sandbox;
-      sandbox.window = sandbox;
+      child.on('message', (msg) => {
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'inited') {
+          clearTimeout(initTimeout);
+          if (msg.data?.status === false) {
+            this.status = 'error';
+            this.error = msg.data.message || '音源脚本返回初始化失败';
+          } else {
+            this.status = 'ready';
+            this.sources = msg.data?.sources || {};
+          }
+          done();
+        } else if (msg.type === 'initError') {
+          clearTimeout(initTimeout);
+          this.status = 'error';
+          this.error = `脚本执行异常: ${msg.message}`;
+          done();
+        } else if (msg.type === 'updateAlert') {
+          this.updateAlert = msg.data;
+        } else if (msg.type === 'resolveResult') {
+          const p = this.pending.get(msg.reqId);
+          if (p) {
+            this.pending.delete(msg.reqId);
+            clearTimeout(p.timer);
+            if (msg.error) p.reject(new Error(msg.error));
+            else p.resolve(msg.url);
+          }
+        }
+      });
+
+      child.on('exit', () => {
+        clearTimeout(initTimeout);
+        if (this.status === 'loading') {
+          this.status = 'error';
+          this.error = '音源隔离进程异常退出';
+          done();
+        }
+        for (const [, p] of this.pending) {
+          clearTimeout(p.timer);
+          p.reject(new Error('音源隔离进程已退出'));
+        }
+        this.pending.clear();
+      });
 
       try {
-        const context = vm.createContext(sandbox);
-        const script = new vm.Script(this.rawScript, {
-          filename: `${this.id}.js`,
-          timeout: 8000,
-        });
-        script.runInContext(context);
+        child.send({ type: 'init', id: this.id, meta: this.meta, rawScript: this.rawScript });
       } catch (err) {
         clearTimeout(initTimeout);
         this.status = 'error';
-        this.error = `脚本执行异常: ${err.message}`;
+        this.error = `启动隔离音源失败: ${err?.message || err}`;
         done();
       }
     });
   }
 
+  invokeWorkerResolve(payload) {
+    return new Promise((resolve, reject) => {
+      if (!this.worker || !this.worker.connected) {
+        return reject(new Error('当前 LX 音源隔离进程未就绪'));
+      }
+      const reqId = ++this.reqSeq;
+      const timer = setTimeout(() => {
+        this.pending.delete(reqId);
+        reject(new Error('音源解析超时'));
+      }, 16000);
+      this.pending.set(reqId, { resolve, reject, timer });
+      try {
+        this.worker.send({ type: 'resolve', reqId, payload });
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(reqId);
+        reject(err);
+      }
+    });
+  }
+
   async resolveMusicUrl(source, quality, musicInfo) {
-    if (this.status !== 'ready' || !this.requestHandler) {
+    if (this.status !== 'ready' || !this.worker) {
       throw new Error(this.error || '当前 LX 音源未就绪');
     }
     const sourceCfg = this.sources[source];
@@ -300,7 +442,7 @@ class LxSourceRuntime {
     let lastErr = null;
     for (const q of orderedCandidates) {
       try {
-        const url = await this.requestHandler({
+        const url = await this.invokeWorkerResolve({
           source,
           action: 'musicUrl',
           info: {
@@ -391,17 +533,14 @@ class LxSourceManager {
     if (!/^https?:\/\//i.test(url)) {
       throw new Error('请输入以 http:// 或 https:// 开头的有效 .js 音源链接');
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
     try {
-      const res = await fetch(url, {
-        redirect: 'follow',
-        signal: controller.signal,
+      const { upstream: res } = await safeFetchRemote(url, {
+        requireCoverHost: false,
+        timeoutMs: 15000,
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         },
       });
-      clearTimeout(timer);
       if (!res.ok) throw new Error(`下载音源失败: HTTP ${res.status}`);
       const text = await res.text();
       if (/^\s*<!doctype html|^\s*<html/i.test(text)) {

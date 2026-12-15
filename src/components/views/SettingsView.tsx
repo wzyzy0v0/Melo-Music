@@ -53,7 +53,7 @@ import { MeloLogo } from '../MeloLogo';
 import { DesktopLyricsView } from './DesktopLyricsView';
 import { AdvancedAudioAndRemoteSection } from '../settings/AdvancedAudioAndRemoteSection';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 
 const OPEN_SOURCE_CREDITS: Array<{ name: string; url: string }> = [
   { name: 'Tauri 2', url: 'https://github.com/tauri-apps/tauri' },

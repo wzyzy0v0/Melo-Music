@@ -10,6 +10,7 @@
  */
 
 import { getSidecarToken } from './paths.mjs';
+import { safeFetchRemote } from './security.mjs';
 
 const UA_DESKTOP =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -17,17 +18,28 @@ const UA_MOBILE =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, {
-      redirect: 'follow',
-      ...options,
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
+  // Allow loopback only for internal sidecar calls (already protected by X-Melo-Token)
+  if (/^http:\/\/127\.0\.0\.1:\d+\//i.test(String(url))) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, {
+        redirect: 'manual',
+        ...options,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  const { upstream } = await safeFetchRemote(url, {
+    requireCoverHost: false,
+    timeoutMs,
+    method: options.method || 'GET',
+    headers: options.headers || {},
+    body: options.body,
+  });
+  return upstream;
 }
 
 function extractFirstUrl(text) {

@@ -2,8 +2,10 @@ import { create } from 'zustand';
 import type { LyricLine } from '@applemusic-like-lyrics/lyric';
 import type { DesktopLyricsConfig, DesktopLyricsMode } from '../services/api';
 import {
+  saveTermsAcceptedVersionNative,
   setDiscordRpcConfig,
   setExternalSmtcEnabled,
+  stripSidecarToken,
   syncDesktopLyricsConfig,
 } from '../services/api';
 import type {
@@ -372,10 +374,36 @@ function loadPrefs(): Partial<PersistedPrefs> {
   }
 }
 
+function sanitizeTrackForStorage(t: Track): Track {
+  if (!t) return t;
+  const coverUrl = stripSidecarToken(t.coverUrl);
+  const audioUrl = t.audioUrl ? stripSidecarToken(t.audioUrl) : t.audioUrl;
+  if (coverUrl === t.coverUrl && audioUrl === t.audioUrl) return t;
+  return { ...t, coverUrl, ...(audioUrl !== undefined ? { audioUrl } : {}) };
+}
+
 function savePrefs(partial: Partial<PersistedPrefs>) {
   try {
+    const sanitized: Partial<PersistedPrefs> = { ...partial };
+    if (sanitized.recentTracks) {
+      sanitized.recentTracks = sanitized.recentTracks.map(sanitizeTrackForStorage);
+    }
+    if (sanitized.localPlaylists) {
+      sanitized.localPlaylists = sanitized.localPlaylists.map((pl) => ({
+        ...pl,
+        coverUrl: stripSidecarToken(pl.coverUrl),
+        tracks: pl.tracks.map(sanitizeTrackForStorage),
+      }));
+    }
+    if (sanitized.lastPlayback) {
+      sanitized.lastPlayback = {
+        ...sanitized.lastPlayback,
+        currentTrack: sanitizeTrackForStorage(sanitized.lastPlayback.currentTrack),
+        queue: sanitized.lastPlayback.queue.map(sanitizeTrackForStorage),
+      };
+    }
     const current = loadPrefs();
-    writePersistedRaw(JSON.stringify({ ...current, ...partial }));
+    writePersistedRaw(JSON.stringify({ ...current, ...sanitized }));
   } catch {}
 }
 
@@ -1178,6 +1206,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   },
   acceptTerms: () => {
     savePrefs({ termsAccepted: true, termsAcceptedVersion: CURRENT_TERMS_VERSION });
+    saveTermsAcceptedVersionNative(CURRENT_TERMS_VERSION).catch(() => {});
     set({ termsAccepted: true, termsModalOpen: false });
   },
   setTermsModalOpen: (termsModalOpen) => set({ termsModalOpen }),

@@ -20,11 +20,15 @@ export const isTauri = () =>
 let cachedSidecarToken: string | null = null;
 let tokenPromise: Promise<string> | null = null;
 
-export async function initSidecarToken(): Promise<string> {
-  if (cachedSidecarToken !== null) return cachedSidecarToken;
+export async function initSidecarToken(forceRefresh = false): Promise<string> {
+  if (!forceRefresh && cachedSidecarToken !== null) return cachedSidecarToken;
   if (!isTauri()) {
     cachedSidecarToken = '';
     return '';
+  }
+  if (forceRefresh) {
+    cachedSidecarToken = null;
+    tokenPromise = null;
   }
   if (!tokenPromise) {
     tokenPromise = invoke<string>('get_sidecar_token')
@@ -33,11 +37,33 @@ export async function initSidecarToken(): Promise<string> {
         return cachedSidecarToken;
       })
       .catch(() => {
-        cachedSidecarToken = '';
+        cachedSidecarToken = null;
+        tokenPromise = null;
         return '';
       });
   }
   return tokenPromise;
+}
+
+export function stripSidecarToken(url?: string | null): string {
+  if (!url || !url.includes('token=')) return url || '';
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.delete('token');
+    return parsed.toString();
+  } catch {
+    return url.replace(/([?&])token=[^&]*(&?)/g, (_m, p1, p2) => (p2 ? p1 : '')).replace(/[?&]$/, '');
+  }
+}
+
+export async function getTermsAcceptedVersionNative(): Promise<string | null> {
+  if (!isTauri()) return null;
+  return invoke<string | null>('get_terms_accepted_version').catch(() => null);
+}
+
+export async function saveTermsAcceptedVersionNative(version: string): Promise<void> {
+  if (!isTauri()) return;
+  await invoke('save_terms_accepted_version', { version }).catch(() => {});
 }
 
 export function getCachedSidecarToken(): string {
@@ -67,8 +93,8 @@ export function toLocalAudioStreamUrl(filePath?: string | null): string {
   return withSidecarToken(`${SIDECAR_BASE}/api/local-audio?path=${encodeURIComponent(filePath)}`);
 }
 
-async function sidecarFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = await initSidecarToken();
+async function sidecarFetch<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
+  const token = await initSidecarToken(retried);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...((init?.headers as Record<string, string>) || {}),
@@ -80,6 +106,9 @@ async function sidecarFetch<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers,
   });
+  if (res.status === 403 && !retried && isTauri()) {
+    return sidecarFetch<T>(path, init, true);
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data?.error || `侧车请求失败: HTTP ${res.status}`);

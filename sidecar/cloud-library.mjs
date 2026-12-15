@@ -459,13 +459,26 @@ export function registerCloudLibraryRoutes(app, port = 41920) {
         qs.set('id', songId);
         upstreamUrl = `${normalizeBaseUrl(srv.url)}/rest/stream?${qs.toString()}`;
       } else if (srv.type === 'webdav' && target) {
-        upstreamUrl = target;
+        // Strict origin check: never send WebDAV Basic credentials to any host other than the configured server
+        let parsedSrv;
+        let parsedTarget;
+        try {
+          parsedSrv = new URL(normalizeBaseUrl(srv.url));
+          parsedTarget = new URL(target);
+        } catch {
+          return res.status(400).end();
+        }
+        if (parsedTarget.origin !== parsedSrv.origin) {
+          return res.status(403).end();
+        }
+        upstreamUrl = parsedTarget.toString();
         Object.assign(headers, buildWebdavAuthHeader(srv));
       } else {
         return res.status(400).end();
       }
 
-      const upstream = await fetch(upstreamUrl, { headers, redirect: 'follow' });
+      // Do not auto-follow redirects with Authorization header to prevent credential leak
+      const upstream = await fetch(upstreamUrl, { headers, redirect: 'manual' });
       applyCorsHeaders(req, res);
       for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
         const v = upstream.headers.get(h);

@@ -11,8 +11,25 @@ function getVaultKeyBuffer() {
   return Buffer.from(hexKey, 'hex');
 }
 
+function isPlaintextDevAllowed() {
+  return String(process.env.MELO_ALLOW_PLAINTEXT_DEV || '').trim() === '1';
+}
+
+function isFileEncryptedEnvelope(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return false;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Boolean(parsed && typeof parsed === 'object' && parsed.__melo_enc === ENVELOPE_MAGIC);
+  } catch {
+    return false;
+  }
+}
+
 export function encryptJsonPayload(value, keyBuf = getVaultKeyBuffer()) {
-  if (!keyBuf) return JSON.stringify(value, null, 2);
+  if (!keyBuf) {
+    throw new Error('Vault key missing: refusing to serialize plaintext credentials');
+  }
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', keyBuf, iv);
   const plaintext = Buffer.from(JSON.stringify(value), 'utf8');
@@ -48,19 +65,48 @@ export function decryptJsonPayload(rawText, keyBuf = getVaultKeyBuffer()) {
 }
 
 /**
- * Write credentials atomically; encrypted with DPAPI-protected vault key when available.
+ * Write credentials atomically with fsync.
+ * NEVER writes plaintext unless MELO_ALLOW_PLAINTEXT_DEV=1 AND target is not already encrypted.
  */
 export function writeSecretJson(filePath, value) {
   ensureDir(path.dirname(filePath));
-  const payload = encryptJsonPayload(value);
+  const keyBuf = getVaultKeyBuffer();
+  if (!keyBuf) {
+    if (isFileEncryptedEnvelope(filePath)) {
+      throw new Error('Vault key unavailable: refusing to overwrite existing encrypted credentials');
+    }
+    if (!isPlaintextDevAllowed()) {
+      throw new Error('Vault key unavailable: refusing to store credentials in plaintext');
+    }
+    console.warn(`[Melo Vault] DEV mode plaintext write enabled for ${path.basename(filePath)}`);
+    const tmpPath = `${filePath}.tmp`;
+    const fd = fs.openSync(tmpPath, 'w');
+    try {
+      fs.writeFileSync(fd, JSON.stringify(value, null, 2), 'utf8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmpPath, filePath);
+    return;
+  }
+
+  const payload = encryptJsonPayload(value, keyBuf);
   const tmpPath = `${filePath}.tmp`;
-  fs.writeFileSync(tmpPath, payload, 'utf8');
+  const fd = fs.openSync(tmpPath, 'w');
+  try {
+    fs.writeFileSync(fd, payload, 'utf8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
   fs.renameSync(tmpPath, filePath);
 }
 
 /**
- * Read credentials from disk. If a legacy plaintext JSON file is found while DPAPI vault key
- * is active, it is automatically re-encrypted in place so plaintext is removed from disk.
+ * Read credentials from disk.
+ * - If encrypted and decryption fails, logs an explicit error and preserves the file untouched.
+ * - If legacy plaintext is found while vault key is active, atomically encrypts it in place.
  */
 export function readSecretJson(filePath, fallback) {
   try {
@@ -72,12 +118,16 @@ export function readSecretJson(filePath, fallback) {
     if (wasPlaintext && keyBuf) {
       try {
         writeSecretJson(filePath, value);
-      } catch {
-        // Non-fatal migration write error
+      } catch (err) {
+        console.warn(`[Melo Vault] Plaintext migration failed for ${path.basename(filePath)}:`, err?.message);
       }
     }
     return value;
-  } catch {
+  } catch (err) {
+    console.error(
+      `[Melo Vault] Failed to decrypt ${path.basename(filePath)} (original file preserved):`,
+      err?.message || err
+    );
     return fallback;
   }
 }

@@ -28,31 +28,32 @@ fn set_sidecar_token(token: String) {
     }
 }
 
-fn generate_random_token() -> String {
-    let mut bytes = [0u8; 32];
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::Security::Cryptography::{
-            BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
-        };
-        let status = unsafe {
-            BCryptGenRandom(None, &mut bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG)
-        };
-        if status.is_ok() {
-            return hex::encode(bytes);
-        }
+fn generate_random_token() -> Result<String, String> {
+    let bytes = crate::dpapi::generate_32_random_bytes()?;
+    Ok(hex::encode(bytes))
+}
+
+fn verify_external_sidecar(expected_token: &str) -> bool {
+    if expected_token.is_empty() {
+        return false;
     }
-    // Fallback entropy hash
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    hasher.update(now.to_le_bytes());
-    hasher.update(std::process::id().to_le_bytes());
-    hasher.update(&bytes);
-    hex::encode(hasher.finalize())
+    use std::io::{Read, Write};
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], SIDECAR_PORT));
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(200)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
+    let req = format!(
+        "GET /api/cache/stats HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Melo-Token: {}\r\nConnection: close\r\n\r\n",
+        SIDECAR_PORT, expected_token
+    );
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut resp = String::new();
+    let _ = stream.read_to_string(&mut resp);
+    resp.starts_with("HTTP/1.1 200") && resp.contains("\"audioCacheDir\"")
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -91,24 +92,46 @@ impl SidecarManager {
             }
         }
 
-        // If 127.0.0.1:41920 is already serving (e.g. external dev sidecar), verify health
+        // If 127.0.0.1:41920 is already occupied, ONLY adopt it if caller explicitly supplied
+        // MELO_SIDECAR_TOKEN AND the listener proves ownership of that token. Never blindly adopt!
         if TcpStream::connect_timeout(
             &std::net::SocketAddr::from(([127, 0, 0, 1], SIDECAR_PORT)),
             Duration::from_millis(120),
         )
         .is_ok()
         {
-            set_sidecar_token(std::env::var("MELO_SIDECAR_TOKEN").unwrap_or_default());
+            let ext_token = std::env::var("MELO_SIDECAR_TOKEN").unwrap_or_default();
+            if verify_external_sidecar(&ext_token) {
+                set_sidecar_token(ext_token);
+                return Self {
+                    inner: Mutex::new(SidecarInner {
+                        child: None,
+                        status: SidecarStatus {
+                            running: true,
+                            mode: "external".to_string(),
+                            node_path: String::new(),
+                            script_path: String::new(),
+                            log_path: log_path.to_string_lossy().to_string(),
+                            error: None,
+                        },
+                        #[cfg(target_os = "windows")]
+                        job_handle: 0,
+                    }),
+                };
+            }
             return Self {
                 inner: Mutex::new(SidecarInner {
                     child: None,
                     status: SidecarStatus {
-                        running: true,
-                        mode: "external".to_string(),
+                        running: false,
+                        mode: "error".to_string(),
                         node_path: String::new(),
                         script_path: String::new(),
                         log_path: log_path.to_string_lossy().to_string(),
-                        error: None,
+                        error: Some(format!(
+                            "本地端口 {} 已被未知程序占用，已拒绝连接以保护账号凭证安全，请关闭占用进程后重试",
+                            SIDECAR_PORT
+                        )),
                     },
                     #[cfg(target_os = "windows")]
                     job_handle: 0,
@@ -162,8 +185,48 @@ impl SidecarManager {
             }
         };
 
-        let token = generate_random_token();
+        let token = match generate_random_token() {
+            Ok(t) => t,
+            Err(err) => {
+                return Self {
+                    inner: Mutex::new(SidecarInner {
+                        child: None,
+                        status: SidecarStatus {
+                            running: false,
+                            mode: "error".to_string(),
+                            node_path: node_bin.to_string_lossy().to_string(),
+                            script_path: script.to_string_lossy().to_string(),
+                            log_path: log_path.to_string_lossy().to_string(),
+                            error: Some(err),
+                        },
+                        #[cfg(target_os = "windows")]
+                        job_handle: 0,
+                    }),
+                };
+            }
+        };
         set_sidecar_token(token.clone());
+
+        let vault_key = match crate::dpapi::load_or_create_vault_key() {
+            Ok(k) => k,
+            Err(err) => {
+                return Self {
+                    inner: Mutex::new(SidecarInner {
+                        child: None,
+                        status: SidecarStatus {
+                            running: false,
+                            mode: "error".to_string(),
+                            node_path: node_bin.to_string_lossy().to_string(),
+                            script_path: script.to_string_lossy().to_string(),
+                            log_path: log_path.to_string_lossy().to_string(),
+                            error: Some(err),
+                        },
+                        #[cfg(target_os = "windows")]
+                        job_handle: 0,
+                    }),
+                };
+            }
+        };
 
         let mut cmd = Command::new(&node_bin);
         cmd.arg("--max-old-space-size=96")
@@ -172,11 +235,8 @@ impl SidecarManager {
             .env("AURA_SIDECAR_PORT", SIDECAR_PORT.to_string())
             .env("MELO_SIDECAR_TOKEN", &token)
             .env("MELO_APP_VERSION", env!("CARGO_PKG_VERSION"))
+            .env("MELO_VAULT_KEY", &vault_key)
             .stdin(Stdio::null());
-
-        if let Some(vault_key) = crate::dpapi::load_or_create_vault_key() {
-            cmd.env("MELO_VAULT_KEY", vault_key);
-        }
 
         if let Ok(out_file) = OpenOptions::new().create(true).append(true).open(&log_path) {
             if let Ok(err_file) = out_file.try_clone() {

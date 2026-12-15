@@ -1,8 +1,13 @@
 import { execFile } from 'node:child_process';
+import { getSanitizedChildEnv } from './paths.mjs';
 
 function runFpcalc(filePath) {
   return new Promise((resolve) => {
-    execFile('fpcalc', ['-json', filePath], { windowsHide: true, timeout: 15000 }, (err, stdout) => {
+    execFile(
+      'fpcalc',
+      ['-json', filePath],
+      { windowsHide: true, timeout: 15000, env: getSanitizedChildEnv() },
+      (err, stdout) => {
       if (err || !stdout) return resolve(null);
       try {
         const parsed = JSON.parse(stdout);

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { initDataDir, STEM_CACHE_DIR, appendSidecarToken } from './paths.mjs';
+import { initDataDir, STEM_CACHE_DIR, appendSidecarToken, getSanitizedChildEnv } from './paths.mjs';
 import { applyCorsHeaders } from './security.mjs';
 
 const BASE_DIR = initDataDir();
@@ -97,7 +97,11 @@ function ensureDir(dir) {
 function runProbe(cmd, args, timeoutMs = 5000) {
   return new Promise((resolve) => {
     try {
-      execFile(cmd, args, { timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) => {
+      execFile(
+        cmd,
+        args,
+        { timeout: timeoutMs, windowsHide: true, env: getSanitizedChildEnv() },
+        (err, stdout, stderr) => {
         if (err) return resolve({ ok: false, out: String(stderr || stdout || '').trim() });
         resolve({ ok: true, out: String(stdout || stderr || '').trim() });
       });
@@ -111,7 +115,7 @@ function spawnPromise(cmd, args, onLog, extraEnv = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, {
       windowsHide: true,
-      env: { ...process.env, ...extraEnv },
+      env: getSanitizedChildEnv(extraEnv),
     });
     let stderrTail = '';
     const handleChunk = (chunk) => {

@@ -15,6 +15,7 @@ import {
   applyCorsHeaders,
   sidecarAuthMiddleware,
   fetchSafeCoverImage,
+  safeFetchRemote,
 } from './security.mjs';
 import { registerNeteaseRoutes } from './netease.mjs';
 import { registerLxRoutes } from './lx-engine.mjs';
@@ -205,16 +206,13 @@ function triggerBackgroundAudioCache(cacheKey, url) {
   activeBgCaching.add(cacheKey);
   (async () => {
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 90000);
-      const upstream = await fetch(url, {
-        signal: controller.signal,
-        redirect: 'follow',
+      const { upstream } = await safeFetchRemote(url, {
+        requireCoverHost: false,
+        timeoutMs: 90000,
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         },
       });
-      clearTimeout(timer);
       if (!upstream.ok || !upstream.body) return;
       const contentType = upstream.headers.get('content-type') || 'audio/mpeg';
       const contentLen = Number(upstream.headers.get('content-length') || '0');
@@ -360,6 +358,7 @@ app.get('/api/cover-proxy', async (req, res) => {
     }
     applyCorsHeaders(req, res);
     res.setHeader('Content-Type', result.contentType || 'image/jpeg');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'public, max-age=600');
     res.send(result.buffer);
   } catch (err) {
@@ -410,7 +409,11 @@ app.get('/api/audio-proxy', async (req, res) => {
     if (req.headers.range) {
       headers.Range = String(req.headers.range);
     }
-    const upstream = await fetch(url, { headers, redirect: 'follow' });
+    const { upstream } = await safeFetchRemote(url, {
+      requireCoverHost: false,
+      timeoutMs: 25000,
+      headers,
+    });
     applyCorsHeaders(req, res);
     for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
       const v = upstream.headers.get(h);
@@ -439,8 +442,11 @@ app.get('/api/audio-proxy', async (req, res) => {
       reader.cancel().catch(() => {});
     });
     await pump();
-  } catch {
-    if (!res.headersSent) res.status(502).end();
+  } catch (err) {
+    const msg = String(err?.message || '');
+    const status =
+      msg.includes('blocked') || msg.includes('Invalid') || msg.includes('Unsupported') ? 403 : 502;
+    if (!res.headersSent) res.status(status).end();
     else res.end();
   }
 });

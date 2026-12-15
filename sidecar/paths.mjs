@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { execFile } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 
 const LOCAL_APP_DATA =
   process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
@@ -13,11 +13,17 @@ export const CACHE_CONFIG_PATH = path.join(MELO_DATA_DIR, 'cache-config.json');
 export const STEM_CACHE_DIR = path.join(MELO_DATA_DIR, 'stems-cache');
 export const LX_SOURCES_DIR = path.join(MELO_DATA_DIR, 'lx_sources');
 
-/** Legacy directories from pre-rename versions */
+/** Legacy directories from pre-rename versions (newest first so newer files take precedence) */
 const LEGACY_DATA_DIRS = [
+  path.join(LOCAL_APP_DATA, 'MeloSidecar'),
   path.join(LOCAL_APP_DATA, 'AuraMusic'),
   path.join(os.homedir(), '.aura-music', 'AuraMusic'),
-  path.join(LOCAL_APP_DATA, 'MeloSidecar'),
+];
+
+const SENSITIVE_ENV_KEYS = [
+  'MELO_VAULT_KEY',
+  'MELO_SIDECAR_TOKEN',
+  'AURA_SIDECAR_TOKEN',
 ];
 
 let initialized = false;
@@ -28,13 +34,49 @@ export function ensureDir(dir) {
   }
 }
 
-function copyFileIfMissing(src, dst) {
+/**
+ * Build a sanitized environment object for child processes (uv, python, fpcalc, LX worker).
+ * Strips all Melo secret keys & sidecar tokens so untrusted code cannot read them.
+ */
+export function getSanitizedChildEnv(extra = {}) {
+  const clean = { ...process.env };
+  for (const key of SENSITIVE_ENV_KEYS) {
+    delete clean[key];
+  }
+  return { ...clean, ...extra };
+}
+
+function isNonEmptyFile(filePath) {
   try {
-    if (!fs.existsSync(src) || fs.existsSync(dst)) return;
-    ensureDir(path.dirname(dst));
-    fs.copyFileSync(src, dst);
+    if (!fs.existsSync(filePath)) return false;
+    const st = fs.statSync(filePath);
+    if (!st.isFile() || st.size === 0) return false;
+    const content = fs.readFileSync(filePath, 'utf8').trim();
+    if (!content || content === '{}' || content === '[]') return false;
+    return true;
   } catch {
-    // Non-fatal migration error
+    return false;
+  }
+}
+
+function migrateSecretFileAndRemoveLegacy(src, dst) {
+  try {
+    if (!fs.existsSync(src)) return;
+    const dstHasValid = isNonEmptyFile(dst);
+    if (!dstHasValid && isNonEmptyFile(src)) {
+      ensureDir(path.dirname(dst));
+      fs.copyFileSync(src, dst);
+    }
+    // Remove legacy plaintext file once target holds valid data (or legacy itself is empty)
+    if (isNonEmptyFile(dst) || !isNonEmptyFile(src)) {
+      try {
+        fs.unlinkSync(src);
+      } catch (err) {
+        console.warn(`[Melo Migration] Failed to delete legacy file ${src}:`, err?.message);
+      }
+    }
+  } catch (err) {
+    console.warn(`[Melo Migration] Failed migrating ${src}:`, err?.message);
   }
 }
 
@@ -47,8 +89,8 @@ function copyDirRecursiveIfMissing(srcDir, dstDir) {
       const dstPath = path.join(dstDir, ent.name);
       if (ent.isDirectory()) {
         copyDirRecursiveIfMissing(srcPath, dstPath);
-      } else if (ent.isFile()) {
-        copyFileIfMissing(srcPath, dstPath);
+      } else if (ent.isFile() && !fs.existsSync(dstPath)) {
+        fs.copyFileSync(srcPath, dstPath);
       }
     }
   } catch {
@@ -57,8 +99,8 @@ function copyDirRecursiveIfMissing(srcDir, dstDir) {
 }
 
 /**
- * Restrict data directory ACL to current user on Windows (non-blocking).
- * Prevents other local user accounts on the same machine from reading credentials.
+ * Restrict data directory ACL synchronously while preserving SYSTEM & Administrators
+ * so Windows services/installers/backups are never broken.
  */
 function tightenDirectoryPermissions(dir) {
   if (process.platform !== 'win32') {
@@ -70,23 +112,23 @@ function tightenDirectoryPermissions(dir) {
   const username = process.env.USERNAME || os.userInfo().username;
   if (!username) return;
   try {
-    execFile(
+    execFileSync(
       'icacls',
-      [dir, '/inheritance:r', '/grant:r', `${username}:(OI)(CI)F`],
-      { windowsHide: true, timeout: 5000 },
-      () => {
-        // Best-effort hardening; ignore errors on restricted shells
-      }
+      [
+        dir,
+        '/inheritance:r',
+        '/grant:r',
+        `${username}:(OI)(CI)F`,
+        '*S-1-5-18:(OI)(CI)F', // SYSTEM
+        '*S-1-5-32-544:(OI)(CI)F', // Administrators
+      ],
+      { windowsHide: true, timeout: 5000, stdio: 'ignore', env: getSanitizedChildEnv() }
     );
-  } catch {
-    // Ignore
+  } catch (err) {
+    console.warn('[Melo Security] Failed to tighten data directory ACL:', err?.message || err);
   }
 }
 
-/**
- * Initialize canonical Melo data directory, migrate legacy AuraMusic / MeloSidecar files
- * without losing user logins or imported LX sources, and tighten ACLs.
- */
 export function initDataDir() {
   if (initialized) return MELO_DATA_DIR;
   initialized = true;
@@ -102,7 +144,7 @@ export function initDataDir() {
   for (const legacyDir of LEGACY_DATA_DIRS) {
     if (!fs.existsSync(legacyDir)) continue;
     for (const fileName of migrationFiles) {
-      copyFileIfMissing(
+      migrateSecretFileAndRemoveLegacy(
         path.join(legacyDir, fileName),
         path.join(MELO_DATA_DIR, fileName)
       );

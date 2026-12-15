@@ -5,6 +5,38 @@ import crypto from 'node:crypto';
 const REMOTE_PORT = 41925;
 let remoteServer = null;
 let remotePin = '';
+const failedAttemptsByIp = new Map();
+const MAX_PIN_FAILURES = 5;
+const LOCKOUT_MS = 5 * 60 * 1000;
+
+function checkPinRateLimit(ip) {
+  const rec = failedAttemptsByIp.get(ip);
+  if (!rec) return { blocked: false };
+  if (rec.lockedUntil && Date.now() < rec.lockedUntil) {
+    return { blocked: true };
+  }
+  if (rec.lockedUntil && Date.now() >= rec.lockedUntil) {
+    failedAttemptsByIp.delete(ip);
+  }
+  return { blocked: false };
+}
+
+function recordPinFailure(ip) {
+  const rec = failedAttemptsByIp.get(ip) || { count: 0, lockedUntil: 0 };
+  rec.count += 1;
+  if (rec.count >= MAX_PIN_FAILURES) {
+    rec.lockedUntil = Date.now() + LOCKOUT_MS;
+  }
+  failedAttemptsByIp.set(ip, rec);
+}
+
+function safePinEqual(a, b) {
+  if (!a || !b) return false;
+  const ba = Buffer.from(String(a), 'utf8');
+  const bb = Buffer.from(String(b), 'utf8');
+  if (ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
 let latestState = {
   title: '未播放',
   artist: 'Melo',
@@ -130,15 +162,24 @@ const MOBILE_HTML = `<!DOCTYPE html>
 
 function startRemoteServer() {
   if (remoteServer) return getRemoteStatus();
-  remotePin = String(crypto.randomInt(100000, 999999));
+  remotePin = crypto.randomBytes(6).toString('hex'); // 12-char cryptographic pairing code
+  failedAttemptsByIp.clear();
   remoteServer = http.createServer((req, res) => {
+    const clientIp = req.socket?.remoteAddress || 'unknown';
+    if (checkPinRateLimit(clientIp).blocked) {
+      res.writeHead(429, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Too Many Requests: PIN temporarily locked');
+      return;
+    }
     const parsed = new URL(req.url || '/', `http://127.0.0.1:${REMOTE_PORT}`);
     const pin = parsed.searchParams.get('pin') || '';
-    if (pin !== remotePin) {
+    if (!safePinEqual(pin, remotePin)) {
+      recordPinFailure(clientIp);
       res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Forbidden: invalid PIN');
       return;
     }
+    failedAttemptsByIp.delete(clientIp);
 
     if (parsed.pathname === '/' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
