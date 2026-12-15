@@ -1,4 +1,4 @@
-#![allow(unused_imports, dead_code)]
+#![allow(unused_imports, dead_code, clippy::approx_constant)]
 use super::*;
 
 impl WindowState {

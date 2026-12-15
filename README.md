@@ -11,6 +11,20 @@
 
 > 本项目以 GNU AGPL-3.0 协议开源，仅用于学习交流和个人曲库管理，禁止闭源商用。软件本身不带任何音频文件或音源脚本，在线功能需要自行登录对应账号或导入脚本，详见 [DISCLAIMER.md](./DISCLAIMER.md)。
 
+## 界面预览
+
+<p align="center">
+  <img src="./docs/screenshots/04-player.png" alt="Melo 沉浸式流光播放页" width="92%" />
+</p>
+
+| WinUI 3 主页发现 | 本地无损曲库 |
+| :---: | :---: |
+| <img src="./docs/screenshots/01-home.png" alt="主页发现" width="100%" /> | <img src="./docs/screenshots/02-local.png" alt="本地无损曲库" width="100%" /> |
+
+| WinUI 3 设置与 FlowMix 智能过渡 | 沉浸式流光播放页与景深歌词 |
+| :---: | :---: |
+| <img src="./docs/screenshots/03-settings.png" alt="WinUI 3 设置页" width="100%" /> | <img src="./docs/screenshots/04-player.png" alt="沉浸式播放页" width="100%" /> |
+
 ## 下载安装
 
 去 [Releases](https://github.com/wzyzy0v0/Melo-Music/releases/latest) 下载 `Melo-Setup-x.x.x-x64.exe` 直接运行即可。
