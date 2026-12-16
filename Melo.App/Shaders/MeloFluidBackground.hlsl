@@ -160,12 +160,16 @@ D2D_PS_ENTRY(main)
     float2 scenePos = D2DGetScenePosition().xy;
     float2 uv = saturate(scenePos / max(u_res, float2(1.0, 1.0)));
     int mode = (int)round(u_mode);
-    float3 col = (mode == 1) ? renderFluid(uv, u_time)
-               : (mode == 2) ? renderAurora(uv, u_time)
-               : (mode == 3) ? renderCoverMesh(uv, u_time)
-               : (mode == 4) ? renderParticles(uv, u_time)
-               : (mode == 5) ? renderGradient(uv, u_time)
-               : renderSoftFlow(uv, u_time);
+    // Dynamic branch (not ternary): only one mode path is compiled into each
+    // execution path, keeping constant-register usage within ps_4_0_level_9_3 limits.
+    float3 col;
+    [branch]
+    if (mode == 1) col = renderFluid(uv, u_time);
+    else if (mode == 2) col = renderAurora(uv, u_time);
+    else if (mode == 3) col = renderCoverMesh(uv, u_time);
+    else if (mode == 4) col = renderParticles(uv, u_time);
+    else if (mode == 5) col = renderGradient(uv, u_time);
+    else col = renderSoftFlow(uv, u_time);
     float vig = 1.0 - smoothstep(0.45, 1.35, length((uv - 0.5) * float2(1.15, 1.05)));
     col *= lerp(0.74, 1.0, vig);
     return float4(saturate(col + (hash21(scenePos + frac(u_time) * 100.0) - 0.5) * 0.022), 1.0);
