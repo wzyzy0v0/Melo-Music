@@ -16,11 +16,11 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
-        // CI smoke test: MELO_SMOKE_PAGE=immersive opens the immersive page directly.
+        ContentFrame.Navigate(typeof(LocalLibraryView));
+        // CI smoke test: MELO_SMOKE_PAGE=immersive opens the immersive page after load
+        // (navigating in the constructor gets overridden by NavigationView default selection).
         if (Environment.GetEnvironmentVariable("MELO_SMOKE_PAGE") == "immersive")
-            ContentFrame.Navigate(typeof(ImmersivePlayerView));
-        else
-            ContentFrame.Navigate(typeof(LocalLibraryView));
+            ContentFrame.Loaded += (_, _) => ContentFrame.Navigate(typeof(ImmersivePlayerView));
         _ = VerifySidecarAsync();
     }
 
