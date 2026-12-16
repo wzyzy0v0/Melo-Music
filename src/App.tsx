@@ -16,6 +16,7 @@ import {
   neteaseApi,
   qqApi,
   remoteApi,
+  registerLocalDirs,
   scanLocalMusicDirs,
   setCloseToTray,
   setWindowBackdrop,
@@ -229,8 +230,13 @@ export const App: React.FC = () => {
     // Defer local folder scan slightly so cold start stays snappy
     const scanTimer = window.setTimeout(() => {
       const { localDirs: savedDirs, autoScanLocal } = usePlayerStore.getState();
-      if (autoScanLocal && savedDirs.length > 0 && isTauri()) {
-        scanLocalMusicDirs(savedDirs).then(setLocalTracks).catch(() => {});
+      if (savedDirs.length > 0 && isTauri()) {
+        // Register with sidecar allowlist first so restored local tracks play
+        // even when auto-scan is off.
+        registerLocalDirs(savedDirs).catch(() => {});
+        if (autoScanLocal) {
+          scanLocalMusicDirs(savedDirs).then(setLocalTracks).catch(() => {});
+        }
       }
     }, 450);
 

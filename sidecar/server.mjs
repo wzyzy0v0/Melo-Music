@@ -336,6 +336,22 @@ app.get('/api/cache/has', (req, res) => {
   res.json({ cached: fs.existsSync(audioFile) });
 });
 
+// Fail-closed allowlist for /api/local-audio: only files under directories the
+// client explicitly registered (local music folders, download dir) are served.
+// Registration is additive so independent callers do not clear each other.
+const ALLOWED_LOCAL_DIRS = new Set();
+app.post('/api/local-dirs', (req, res) => {
+  const dirs = Array.isArray(req.body?.dirs) ? req.body.dirs.slice(0, 64) : [];
+  if (req.body?.replace) ALLOWED_LOCAL_DIRS.clear();
+  for (const d of dirs) {
+    try {
+      const real = fs.realpathSync(path.resolve(String(d)));
+      if (fs.statSync(real).isDirectory()) ALLOWED_LOCAL_DIRS.add(real);
+    } catch {}
+  }
+  res.json({ ok: true, count: ALLOWED_LOCAL_DIRS.size });
+});
+
 app.get('/api/local-audio', (req, res) => {
   const rawPath = String(req.query.path || '').trim();
   if (!rawPath) return res.status(400).end();
@@ -343,7 +359,14 @@ app.get('/api/local-audio', (req, res) => {
   const ext = path.extname(resolved).toLowerCase();
   const mime = AUDIO_MIME_MAP[ext];
   if (!mime) return res.status(403).end();
-  streamFileWithRange(resolved, mime, req, res);
+  let realTarget;
+  try { realTarget = fs.realpathSync(resolved); } catch { return res.status(404).end(); }
+  const inAllowedDir = Array.from(ALLOWED_LOCAL_DIRS).some((base) => {
+    const rel = path.relative(base, realTarget);
+    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  });
+  if (!inAllowedDir) return res.status(403).end();
+  streamFileWithRange(realTarget, mime, req, res);
 });
 
 app.get('/api/cover-proxy', async (req, res) => {

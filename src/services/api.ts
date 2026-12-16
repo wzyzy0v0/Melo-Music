@@ -145,6 +145,20 @@ export async function checkSidecarHealth(): Promise<boolean> {
   }
 }
 
+// Register local folders with the sidecar fail-closed allowlist for
+// /api/local-audio. Awaited by callers so playback right after a scan or
+// app start does not race registration and 403.
+export async function registerLocalDirs(directories: string[]): Promise<void> {
+  if (!isTauri() || directories.length === 0) return;
+  try {
+    await sidecarFetch('/api/local-dirs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dirs: directories }),
+    });
+  } catch {}
+}
+
 export async function scanLocalMusicDirs(directories: string[]): Promise<Track[]> {
   if (!isTauri()) return [];
   const raw = await invoke<
@@ -166,6 +180,8 @@ export async function scanLocalMusicDirs(directories: string[]): Promise<Track[]
       cueSheetPath?: string;
     }>
   >('scan_local_music', { directories });
+
+  await registerLocalDirs(directories);
 
   return raw.map((item) => ({
     id: item.id,

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { initDataDir, LX_SOURCES_DIR, getSanitizedChildEnv } from './paths.mjs';
 import { safeFetchRemote } from './security.mjs';
@@ -105,13 +106,14 @@ function lxRequest(url, options = {}, callback) {
     }
   }
 
-  fetch(url, {
+  safeFetchRemote(url, {
+    requireCoverHost: false,
     method,
     headers,
     body: ['GET', 'HEAD'].includes(method) ? undefined : body,
-    signal: controller.signal,
+    timeoutMs,
   })
-    .then(async (res) => {
+    .then(async ({ upstream: res }) => {
       clearTimeout(timer);
       const rawText = await res.text();
       let parsedBody = rawText;
@@ -198,8 +200,9 @@ function lxRequest(url, options, callback) {
     body = new URLSearchParams(opts.form).toString();
     if (!headers['Content-Type'] && !headers['content-type']) headers['Content-Type'] = 'application/x-www-form-urlencoded';
   }
-  fetch(url, { method, headers, body: ['GET', 'HEAD'].includes(method) ? undefined : body, signal: controller.signal })
-    .then(async (res) => {
+  import(process.env.MELO_SECURITY_URL)
+    .then(({ safeFetchRemote }) => safeFetchRemote(url, { requireCoverHost: false, method, headers, body: ['GET', 'HEAD'].includes(method) ? undefined : body, timeoutMs: timeout }))
+    .then(async ({ upstream: res }) => {
       clearTimeout(timer);
       const rawText = await res.text();
       let parsedBody = rawText;
@@ -310,7 +313,7 @@ class LxSourceRuntime {
 
       // Run community LX script in an isolated child process with ALL Melo secrets stripped from env
       const child = spawn(process.execPath, ['-e', LX_ISOLATED_WORKER_CODE], {
-        env: getSanitizedChildEnv({ NODE_ENV: 'production' }),
+        env: getSanitizedChildEnv({ NODE_ENV: 'production', MELO_SECURITY_URL: pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'security.mjs')).href }),
         stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
         windowsHide: true,
       });
