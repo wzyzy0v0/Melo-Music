@@ -135,15 +135,20 @@ public sealed partial class FluidBackgroundCanvas : UserControl
     {
         var effect = EnsureEffect((int)Mode);
         if (effect == null) return;
-        effect.Properties["u_time"] = _phase;
-        effect.Properties["u_hasCover"] = _hasCover;
-        effect.Properties["u_res"] = new Vector2((float)sender.Size.Width, (float)sender.Size.Height);
-        effect.Properties["u_coverSize"] = _coverSize;
-        effect.Properties["u_base"] = _curBase;
-        effect.Properties["u_c0"] = _curOrbs[0];
-        effect.Properties["u_c1"] = _curOrbs[1];
-        effect.Properties["u_c2"] = _curOrbs[2];
-        effect.Properties["u_c3"] = _curOrbs[3];
+        // Defensive: a uniform optimized out of a mode's shader must not crash Draw.
+        void Set(string name, object value)
+        {
+            try { effect.Properties[name] = value; } catch { }
+        }
+        Set("u_time", _phase);
+        Set("u_hasCover", _hasCover);
+        Set("u_res", new Vector2((float)sender.Size.Width, (float)sender.Size.Height));
+        Set("u_coverSize", _coverSize);
+        Set("u_base", _curBase);
+        Set("u_c0", _curOrbs[0]);
+        Set("u_c1", _curOrbs[1]);
+        Set("u_c2", _curOrbs[2]);
+        Set("u_c3", _curOrbs[3]);
         args.DrawingSession.DrawImage(effect);
     }
 }

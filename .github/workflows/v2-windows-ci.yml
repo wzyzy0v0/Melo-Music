@@ -57,6 +57,7 @@ jobs:
       - name: Smoke test launch and screenshot
         shell: pwsh
         run: |
+          $env:MELO_SMOKE_PAGE = "immersive"
           $proc = Start-Process -FilePath publish\Melo.App.exe -WorkingDirectory publish -PassThru
           Start-Sleep -Seconds 20
           if ($proc.HasExited) { throw "Melo.App.exe exited early with code $($proc.ExitCode)" }

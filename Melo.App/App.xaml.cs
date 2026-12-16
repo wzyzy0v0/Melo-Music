@@ -15,7 +15,23 @@ public partial class App : Application
     public static LibraryViewModel LibraryVM { get; private set; } = null!;
     public static Window? MainAppWindow { get; private set; }
 
-    public App() => InitializeComponent();
+    public App()
+    {
+        InitializeComponent();
+        UnhandledException += (_, e) =>
+        {
+            try
+            {
+                string dir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "SimonLabs", "Melo");
+                Directory.CreateDirectory(dir);
+                File.AppendAllText(Path.Combine(dir, "crash.log"),
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {e.Exception}\n\n");
+            }
+            catch { }
+        };
+    }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
