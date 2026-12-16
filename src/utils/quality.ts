@@ -75,3 +75,21 @@ export function formatQualityWithKhz(
   if (meta.badgeTier === 'hq') return `${meta.badgeLabel} · 320 kbps`;
   return `${meta.badgeLabel} · 128 kbps`;
 }
+
+/** NetEase levels to try, in order, when the sky (immersive) stream cannot be decoded. */
+export const NETEASE_SKY_DOWNGRADE_LEVELS = ['hires', 'lossless', 'exhigh', 'standard'] as const;
+
+export function isSkyLevel(level?: string | null): boolean {
+  return (level || '').toLowerCase() === 'sky';
+}
+
+/** True when playback failed because the client cannot decode the stream (e.g. E-AC-3 sky). */
+export function isDecodeFailure(err: unknown, mediaErrorCode?: number | null): boolean {
+  if (mediaErrorCode === 3 || mediaErrorCode === 4) return true; // MEDIA_ERR_DECODE / SRC_NOT_SUPPORTED
+  const name = (err as { name?: string } | null)?.name || '';
+  const msg = String((err as { message?: string } | null)?.message || err || '');
+  return (
+    name === 'NotSupportedError' ||
+    /not supported|no supported source|failed to load because no supported/i.test(msg)
+  );
+}

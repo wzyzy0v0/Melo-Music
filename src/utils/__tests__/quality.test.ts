@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resolveQualityBadge, formatQualityWithKhz } from '../quality';
+import { resolveQualityBadge, formatQualityWithKhz, isSkyLevel, isDecodeFailure, NETEASE_SKY_DOWNGRADE_LEVELS } from '../quality';
 import { evaluateSmartPlaylist } from '../smartPlaylists';
 import type { Track } from '../../types/music';
 
@@ -77,5 +77,21 @@ describe('smart playlist evaluator', () => {
       }
     );
     expect(result.map((t) => t.id)).toEqual(['local_1']);
+  });
+});
+
+describe('sky decode fallback helpers', () => {
+  it('identifies sky level and downgrade chain', () => {
+    expect(isSkyLevel('sky')).toBe(true);
+    expect(isSkyLevel('lossless')).toBe(false);
+    expect(NETEASE_SKY_DOWNGRADE_LEVELS[0]).toBe('hires');
+    expect(NETEASE_SKY_DOWNGRADE_LEVELS).not.toContain('sky');
+  });
+  it('detects decode failures only', () => {
+    expect(isDecodeFailure({ name: 'NotSupportedError' })).toBe(true);
+    expect(isDecodeFailure(new Error('Failed to load because no supported source was found'))).toBe(true);
+    expect(isDecodeFailure(null, 4)).toBe(true);
+    expect(isDecodeFailure(new Error('network timeout'))).toBe(false);
+    expect(isDecodeFailure(null, 2)).toBe(false);
   });
 });

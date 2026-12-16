@@ -90,9 +90,9 @@ export const AdvancedAudioAndRemoteSection: React.FC = () => {
                 <DirectHardwareIcon />
               </div>
               <div className="win-settings-text">
-                <div className="win-settings-title">硬件直通输出</div>
+                <div className="win-settings-title">独占模式检测</div>
                 <div className="win-settings-desc">
-                  {wasapiHint || '开启后协商音频设备独占直通（若提示未允许，点右侧「打开声音设置」→ 双击当前设备 → 高级 → 勾选独占控制）'}
+                  {wasapiHint || '检测当前设备是否支持 WASAPI 独占模式；播放仍经系统混音，不会直通 DAC'}
                 </div>
               </div>
             </div>

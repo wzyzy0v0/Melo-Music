@@ -127,7 +127,7 @@ pub fn probe_wasapi_exclusive(
                         sample_rate_hz: native_sr,
                         bit_depth: bits,
                         message: format!(
-                            "硬件支持 WASAPI 独占直通 ({}-bit / {} kHz)",
+                            "设备支持 WASAPI 独占模式 ({}-bit / {} kHz)，播放仍经系统混音",
                             bits,
                             native_sr as f32 / 1000.0
                         ),
@@ -179,7 +179,7 @@ pub fn probe_wasapi_exclusive(
                         sample_rate_hz: cand_sr,
                         bit_depth: valid_bits,
                         message: format!(
-                            "硬件支持 WASAPI 独占直通 ({}-bit / {} kHz)",
+                            "设备支持 WASAPI 独占模式 ({}-bit / {} kHz)，播放仍经系统混音",
                             valid_bits,
                             cand_sr as f32 / 1000.0
                         ),
@@ -211,7 +211,7 @@ pub fn probe_wasapi_exclusive(
                     sample_rate_hz: cand_sr,
                     bit_depth: 16,
                     message: format!(
-                        "硬件支持 WASAPI 独占直通 (16-bit / {} kHz)",
+                        "设备支持 WASAPI 独占模式 (16-bit / {} kHz)，播放仍经系统混音",
                         cand_sr as f32 / 1000.0
                     ),
                 };
@@ -239,6 +239,6 @@ pub fn probe_wasapi_exclusive(
         device_name: "非 Windows 平台".to_string(),
         sample_rate_hz: sample_rate_hz.unwrap_or(44100),
         bit_depth: bit_depth.unwrap_or(16),
-        message: "仅 Windows 平台支持硬件直通检测".to_string(),
+        message: "仅 Windows 平台支持独占模式检测".to_string(),
     }
 }

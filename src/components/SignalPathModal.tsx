@@ -119,16 +119,11 @@ export const SignalPathModal: React.FC = () => {
   }
 
   nodes.push({
-    title: wasapiExclusiveActive
-      ? '硬件直通输出（独占模式）'
-      : wasapiExclusiveEnabled
-      ? '系统共享输出（独占待机/回退）'
-      : 'Windows 音频输出',
-    detail:
-      wasapiExclusiveActive
-        ? '绕过系统混音器直通 DAC / 硬件声卡'
-        : `设备：${audioOutputDeviceId === 'default' ? '系统默认输出设备' : '已选定物理输出设备'}`,
-    quality: wasapiExclusiveActive ? 'lossless' : 'standard',
+    title: 'Windows 音频输出（系统共享）',
+    detail: wasapiExclusiveActive
+      ? '设备支持独占模式（播放仍经系统混音）'
+      : `设备：${audioOutputDeviceId === 'default' ? '系统默认输出设备' : '已选定物理输出设备'}`,
+    quality: 'standard',
   });
 
   const dotColor = (q: SignalNode['quality']) =>

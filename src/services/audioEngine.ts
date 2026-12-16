@@ -54,7 +54,7 @@ import {
 } from './audio/lyricService';
 import { readPersistedRaw, writePersistedRaw } from '../constants/storage';
 import { usePlayerStore } from '../store/playerStore';
-import { resolveQualityBadge } from '../utils/quality';
+import { resolveQualityBadge, isSkyLevel, isDecodeFailure, NETEASE_SKY_DOWNGRADE_LEVELS } from '../utils/quality';
 import { buildSmartShuffleOrder } from '../utils/smartShuffle';
 import {
   analyzeTrackForFlowMix,
@@ -115,6 +115,7 @@ class MeloAudioEngine {
   private initialized = false;
   private lastAppleTrackId = '';
   private playSeq = 0;
+  private skyFallbackKey = '';
   private shuffleOrder: number[] = [];
   private shufflePos = 0;
   private shuffleQueueSig = '';
@@ -1153,6 +1154,18 @@ class MeloAudioEngine {
     el.addEventListener('error', () => {
       if (el !== this.audio) return;
       const store = usePlayerStore.getState();
+      const meta = store.activePlaybackMeta;
+      const track = store.currentTrack;
+      if (track?.source === 'netease' && track.rawId && isSkyLevel(meta?.level) && isDecodeFailure(null, el.error?.code)) {
+        void this.fallbackFromSky(track, this.playSeq, el.currentTime || store.currentTimeMs / 1000).then((ok) => {
+          if (!ok) {
+            store.setIsLoadingTrack(false);
+            store.setIsPlaying(false);
+            store.showToast('沉浸环绕声无法解码，且无可用降级音质');
+          }
+        });
+        return;
+      }
       store.setIsLoadingTrack(false);
       store.setIsPlaying(false);
     });
@@ -1316,6 +1329,61 @@ class MeloAudioEngine {
         setDesktopLyricsCover(0, 0, []);
       }
     });
+  }
+
+
+  /** Sky (E-AC-3) stream undecodable on this client: downgrade quality, then LX. */
+  private async fallbackFromSky(track: Track, seq: number, resumeSec: number, fadeMs = 0): Promise<boolean> {
+    if (!track.rawId) return false;
+    const key = `${track.id}:${seq}`;
+    if (this.skyFallbackKey === key) return false;
+    this.skyFallbackKey = key;
+    const store = usePlayerStore.getState();
+    for (const level of NETEASE_SKY_DOWNGRADE_LEVELS) {
+      if (seq !== this.playSeq) return false;
+      try {
+        const res = await neteaseApi.songUrl(track.rawId, level);
+        if (!res.url || res.isTrial || isSkyLevel(res.level)) continue;
+        const badge = resolveQualityBadge({ level: res.level || level, format: res.type, bitrateKbps: res.bitrate });
+        await this.startStreamAt(res.url, {
+          sourceName: '网易云', badgeLabel: badge.label, badgeTier: badge.tier,
+          detailText: res.bitrate ? `${res.bitrate}kbps` : (res.type || '').toUpperCase(),
+          level: res.level || level, activeEngine: 'netease',
+        }, seq, resumeSec, fadeMs);
+        store.showToast(`沉浸环绕声无法解码，已自动切换至 ${badge.label}`);
+        return true;
+      } catch { /* try next level */ }
+    }
+    if (store.autoLxFallback && store.activeLxSourceId) {
+      try {
+        const lxRes = await lxApi.resolveMusicUrl({
+          platform: 'wy', quality: store.lxQuality,
+          musicInfo: { songmid: track.rawId, id: track.rawId, name: track.title, singer: track.artist, albumName: track.album, interval: track.durationMs },
+        });
+        const badge = resolveQualityBadge({ level: lxRes.quality });
+        await this.startStreamAt(lxRes.url, {
+          sourceName: `LX·${lxRes.sourceName}`, badgeLabel: badge.label, badgeTier: badge.tier,
+          detailText: lxRes.quality.toUpperCase(), level: lxRes.quality, activeEngine: 'lx',
+          lxSourceId: store.activeLxSourceId, lxPlatform: 'wy',
+        }, seq, resumeSec, fadeMs);
+        store.showToast('沉浸环绕声无法解码，已自动换源播放');
+        return true;
+      } catch { /* fall through */ }
+    }
+    return false;
+  }
+
+  /** If a sky stream stalls without progressing, treat it as undecodable and downgrade. */
+  private watchSkyStall(track: Track, seq: number) {
+    const startPos = this.audio.currentTime;
+    window.setTimeout(() => {
+      const store = usePlayerStore.getState();
+      if (seq !== this.playSeq || store.currentTrack?.id !== track.id) return;
+      if (!store.isPlaying || !isSkyLevel(store.activePlaybackMeta?.level)) return;
+      if (this.audio.currentTime <= startPos + 0.5 && this.audio.readyState < 3) {
+        void this.fallbackFromSky(track, seq, this.audio.currentTime || store.currentTimeMs / 1000);
+      }
+    }, 8000);
   }
 
   private async startStreamAt(
@@ -1866,20 +1934,29 @@ class MeloAudioEngine {
             format: res.type,
             bitrateKbps: res.bitrate,
           });
-          await this.startStreamAt(
-            res.url,
-            {
-              sourceName: '网易云',
-              badgeLabel: badge.label,
-              badgeTier: badge.tier,
-              detailText: res.bitrate ? `${res.bitrate}kbps` : (res.type || '').toUpperCase(),
-              level: res.level || store.neteaseQuality,
-              activeEngine: 'netease',
-            },
-            seq,
-            resumeSec,
-            fadeMs
-          );
+          try {
+            await this.startStreamAt(
+              res.url,
+              {
+                sourceName: '网易云',
+                badgeLabel: badge.label,
+                badgeTier: badge.tier,
+                detailText: res.bitrate ? `${res.bitrate}kbps` : (res.type || '').toUpperCase(),
+                level: res.level || store.neteaseQuality,
+                activeEngine: 'netease',
+              },
+              seq,
+              resumeSec,
+              fadeMs
+            );
+          } catch (err) {
+            if (isSkyLevel(res.level || store.neteaseQuality) && isDecodeFailure(err, this.audio.error?.code)) {
+              if (await this.fallbackFromSky(track, seq, resumeSec, fadeMs)) return;
+              store.showToast('沉浸环绕声无法解码，且无可用降级音质');
+            }
+            throw err;
+          }
+          if (isSkyLevel(res.level || store.neteaseQuality)) this.watchSkyStall(track, seq);
           return;
         }
         if (store.autoLxFallback && store.activeLxSourceId) {
@@ -1969,18 +2046,26 @@ class MeloAudioEngine {
           format: res.type,
           bitrateKbps: res.bitrate,
         });
-        await this.startStreamAt(
-          res.url,
-          {
-            ...meta,
-            badgeLabel: badge.label,
-            badgeTier: badge.tier,
-            detailText: res.bitrate ? `${res.bitrate}kbps` : '',
-            level: res.level || level,
-          },
-          seq,
-          resumeSec
-        );
+        try {
+          await this.startStreamAt(
+            res.url,
+            {
+              ...meta,
+              badgeLabel: badge.label,
+              badgeTier: badge.tier,
+              detailText: res.bitrate ? `${res.bitrate}kbps` : '',
+              level: res.level || level,
+            },
+            seq,
+            resumeSec
+          );
+        } catch (err) {
+          if (isSkyLevel(res.level || level) && isDecodeFailure(err, this.audio.error?.code)) {
+            if (await this.fallbackFromSky(track, seq, resumeSec)) return;
+          }
+          throw err;
+        }
+        if (isSkyLevel(res.level || level)) this.watchSkyStall(track, seq);
         store.showToast(`已切换音质：${badge.label} ${res.bitrate ? `${res.bitrate}kbps` : ''}`);
         return;
       }
