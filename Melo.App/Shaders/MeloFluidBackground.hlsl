@@ -42,13 +42,15 @@ float noise(float2 p)
                 lerp(hash21(i + float2(0.0, 1.0)), hash21(i + float2(1.0, 1.0)), f.x), f.y);
 }
 
+// 2 octaves only: ps_4_0_level_9_3 allows 512 arithmetic instruction slots,
+// and renderFluid calls fbm 5 times. 4 octaves compiled to 1013 slots.
 float fbm(float2 p)
 {
-    float v = 0.0, a = 0.5;
     float2x2 rot = float2x2(0.80, 0.60, -0.60, 0.80);
-    [unroll]
-    for (int i = 0; i < 4; i++) { v += a * noise(p); p = mul(p, rot) * 2.02 + float2(1.7, 9.2); a *= 0.5; }
-    return v;
+    float v = 0.5 * noise(p);
+    p = mul(p, rot) * 2.02 + float2(1.7, 9.2);
+    v += 0.25 * noise(p);
+    return v * 1.3333;
 }
 
 float3 renderSoftFlow(float2 uv, float t)
@@ -104,7 +106,7 @@ float3 renderAurora(float2 uv, float t)
 
 float3 renderCoverMesh(float2 uv, float t)
 {
-    if (u_hasCover < 0.5) return renderFluid(uv, t);
+    if (u_hasCover < 0.5) return renderSoftFlow(uv, t);
     float2 p = uv - 0.5;
     float ang = t * 0.12 + length(p) * 1.1;
     float ca = cos(ang), sa = sin(ang);
