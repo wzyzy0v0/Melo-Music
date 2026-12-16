@@ -133,8 +133,10 @@ public sealed partial class FluidBackgroundCanvas : UserControl
 
     private void BgCanvas_Draw(ICanvasAnimatedControl sender, CanvasAnimatedDrawEventArgs args)
     {
+      try
+      {
         var effect = EnsureEffect((int)Mode);
-        if (effect == null) return;
+        if (effect == null || effect.Source1 == null) return;
         // Defensive: a uniform optimized out of a mode's shader must not crash Draw.
         void Set(string name, object value)
         {
@@ -150,5 +152,19 @@ public sealed partial class FluidBackgroundCanvas : UserControl
         Set("u_c2", _curOrbs[2]);
         Set("u_c3", _curOrbs[3]);
         args.DrawingSession.DrawImage(effect);
+      }
+      catch (Exception ex)
+      {
+        try
+        {
+            string dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "SimonLabs", "Melo");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(Path.Combine(dir, "crash.log"),
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] FluidDraw: {ex}\n\n");
+        }
+        catch { }
+      }
     }
 }

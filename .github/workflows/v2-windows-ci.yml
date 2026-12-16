@@ -62,7 +62,11 @@ jobs:
           $env:MELO_SMOKE_PAGE = "immersive"
           $proc = Start-Process -FilePath publish\Melo.App.exe -WorkingDirectory publish -PassThru
           Start-Sleep -Seconds 20
-          if ($proc.HasExited) { throw "Melo.App.exe exited early with code $($proc.ExitCode)" }
+          if ($proc.HasExited) {
+            $log = "$env:LOCALAPPDATA\SimonLabs\Melo\crash.log"
+            if (Test-Path $log) { Write-Host "--- crash.log ---"; Get-Content $log }
+            throw "Melo.App.exe exited early with code $($proc.ExitCode)"
+          }
           Write-Host "process alive, pid $($proc.Id), title: $($proc.MainWindowTitle)"
           try {
             $health = Invoke-RestMethod -Uri http://127.0.0.1:41920/api/health -TimeoutSec 5
