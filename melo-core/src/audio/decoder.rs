@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
-use symphonia::core::audio::{AudioBufferRef, SampleBuffer, SignalSpec};
+use symphonia::core::audio::{SampleBuffer, SignalSpec};
 use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
@@ -264,15 +264,6 @@ impl SymphoniaTrack {
         Ok(())
     }
 
-    fn ensure_buf(&mut self, decoded: &AudioBufferRef<'_>) {
-        let spec = *decoded.spec();
-        let cap = decoded.capacity();
-        if self.sample_buf.is_none() || self.last_spec != Some(spec) || cap > self.last_cap {
-            self.sample_buf = Some(SampleBuffer::<f32>::new(cap as u64, spec));
-            self.last_spec = Some(spec);
-            self.last_cap = cap;
-        }
-    }
 
     pub fn next_stereo_packet(&mut self, out_stereo: &mut Vec<f32>) -> Result<Option<usize>, String> {
         out_stereo.clear();
@@ -292,8 +283,14 @@ impl SymphoniaTrack {
             };
 
             let spec = *decoded.spec();
+            let cap = decoded.capacity();
             let ch = spec.channels.count().max(1);
-            self.ensure_buf(&decoded);
+            // Field-level borrow: `decoded` borrows self.decoder, buffer fields are disjoint.
+            if self.sample_buf.is_none() || self.last_spec != Some(spec) || cap > self.last_cap {
+                self.sample_buf = Some(SampleBuffer::<f32>::new(cap as u64, spec));
+                self.last_spec = Some(spec);
+                self.last_cap = cap;
+            }
             let sbuf = self.sample_buf.as_mut().unwrap();
             sbuf.copy_interleaved_ref(decoded);
             let samples = sbuf.samples();
