@@ -52,6 +52,8 @@ jobs:
           npm install --omit=dev --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { throw "sidecar npm install failed" }
           Pop-Location
+          # Keep only Chinese/English language resource folders
+          Get-ChildItem publish -Directory | Where-Object { $_.Name -match '^[a-z]{2,3}(-[A-Za-z]{2,4})+$' -and $_.Name -notin @('zh-Hans','zh-CN','en-US') } | Remove-Item -Recurse -Force
           Get-ChildItem publish | Select-Object Name
 
       - name: Smoke test launch and screenshot
