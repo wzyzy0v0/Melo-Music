@@ -79,6 +79,8 @@ jobs:
           $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
           $bmp.Save("$PWD\smoke-screenshot.png")
           $g.Dispose(); $bmp.Dispose()
+          $log = "$env:LOCALAPPDATA\SimonLabs\Melo\crash.log"
+          if (Test-Path $log) { Write-Host "--- crash.log ---"; Get-Content $log } else { Write-Host "no crash.log" }
           Stop-Process -Id $proc.Id -Force
 
       - name: Upload smoke screenshot
