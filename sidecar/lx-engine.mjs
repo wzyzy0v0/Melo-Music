@@ -1,10 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { initDataDir, LX_SOURCES_DIR, getSanitizedChildEnv } from './paths.mjs';
 import { safeFetchRemote } from './security.mjs';
+
+const MODULE_URL =
+  typeof __filename === 'string' ? pathToFileURL(__filename).href : import.meta.url;
 
 initDataDir();
 const LX_DIR = LX_SOURCES_DIR;
@@ -313,7 +316,10 @@ class LxSourceRuntime {
 
       // Run community LX script in an isolated child process with ALL Melo secrets stripped from env
       const child = spawn(process.execPath, ['-e', LX_ISOLATED_WORKER_CODE], {
-        env: getSanitizedChildEnv({ NODE_ENV: 'production', MELO_SECURITY_URL: pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'security.mjs')).href }),
+        env: getSanitizedChildEnv({
+          NODE_ENV: 'production',
+          MELO_SECURITY_URL: new URL('./security.mjs', MODULE_URL).href,
+        }),
         stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
         windowsHide: true,
       });

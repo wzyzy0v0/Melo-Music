@@ -61,7 +61,7 @@ import {
   StorageGaugeIcon,
 } from '../icons/CustomIcons';
 
-const APP_VERSION = '1.2.3';
+const APP_VERSION = '1.2.4';
 
 const OPEN_SOURCE_CREDITS: Array<{ name: string; url: string }> = [
   { name: 'Tauri 2', url: 'https://github.com/tauri-apps/tauri' },

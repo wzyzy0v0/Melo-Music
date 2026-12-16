@@ -57,6 +57,8 @@ Pop-Location
 
 $sidecarBundle = Join-Path $root 'sidecar-dist\index.cjs'
 if (!(Test-Path $sidecarBundle)) { throw "Missing sidecar bundle: $sidecarBundle" }
+$sidecarSecurityBundle = Join-Path $root 'sidecar-dist\security.mjs'
+if (!(Test-Path $sidecarSecurityBundle)) { throw "Missing sidecar security bundle: $sidecarSecurityBundle" }
 
 # 4. Build main Melo binary (with latest frontend + Rust backend)
 Write-Host "=== Building main Melo binary ===" -ForegroundColor Cyan
@@ -78,6 +80,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $stageDir 'sidecar') | Out-
 Copy-Item $mainExe (Join-Path $stageDir 'Melo.exe') -Force
 Copy-Item $bundledNode (Join-Path $stageDir 'runtime\node.exe') -Force
 Copy-Item $sidecarBundle (Join-Path $stageDir 'sidecar\index.cjs') -Force
+Copy-Item $sidecarSecurityBundle (Join-Path $stageDir 'sidecar\security.mjs') -Force
 Copy-Item (Join-Path $root 'src-tauri\icons\icon.ico') (Join-Path $dropkitCfgDir 'melo.ico') -Force
 
 # Sync version in dropkit/installer.toml

@@ -1379,6 +1379,89 @@ body,
   margin-top: 2px;
 }
 
+/* Playlist header: allow long names and metadata to wrap instead of being clipped. */
+.win-playlist-hero-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 24px;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.win-playlist-hero-cover {
+  width: 156px;
+  height: 156px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--win-nav-active);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+}
+
+.win-playlist-hero-info {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.win-playlist-hero-title {
+  margin: 0 0 6px;
+  font-size: clamp(24px, 2.2vw, 30px);
+  font-weight: 700;
+  line-height: 1.28;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.win-playlist-hero-rename {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.win-playlist-hero-subtitle {
+  margin-bottom: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.win-playlist-hero-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin-bottom: 16px;
+  align-items: flex-start;
+}
+
+.win-playlist-hero-stat {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.win-playlist-hero-stat-value {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.win-playlist-hero-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
 .win-detail-hero-pill {
   height: 36px;
   padding: 0 14px;

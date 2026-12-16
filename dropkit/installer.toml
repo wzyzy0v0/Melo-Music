@@ -2,7 +2,7 @@ schema_version = 1
 
 [app]
 name = "Melo"
-version = "1.2.3"
+version = "1.2.4"
 publisher = "wzyzy0v0"
 id = "fun.wzy0v0.melo"
 install_dir = "{ProgramFiles}\\Melo"
@@ -20,6 +20,10 @@ dest = "runtime/node.exe"
 [[files]]
 source = "stage/sidecar/index.cjs"
 dest = "sidecar/index.cjs"
+
+[[files]]
+source = "stage/sidecar/security.mjs"
+dest = "sidecar/security.mjs"
 
 [[files]]
 source = "melo.ico"

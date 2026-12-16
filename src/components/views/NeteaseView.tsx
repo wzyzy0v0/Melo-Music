@@ -16,6 +16,25 @@ import { TrackTable } from '../TrackTable';
 
 type NcmTab = 'daily' | 'playlists' | 'cloud' | 'toplists' | 'recommend' | 'fm';
 
+const CLOUD_PAGE_SIZE = 200;
+const CLOUD_MAX_SONGS = 5000;
+
+async function fetchAllCloudSongs(): Promise<{ songs: Track[]; count: number }> {
+  const first = await neteaseApi.cloud(CLOUD_PAGE_SIZE, 0);
+  const songs = [...(first.songs || [])];
+  const total = Math.max(Number(first.count) || 0, songs.length);
+
+  while (songs.length > 0 && songs.length < total && songs.length < CLOUD_MAX_SONGS) {
+    const page = await neteaseApi.cloud(CLOUD_PAGE_SIZE, songs.length);
+    const batch = page.songs || [];
+    if (batch.length === 0) break;
+    songs.push(...batch);
+    if (batch.length < CLOUD_PAGE_SIZE) break;
+  }
+
+  return { songs, count: Math.max(total, songs.length) };
+}
+
 export const NeteaseView: React.FC = () => {
   const neteaseProfile = usePlayerStore((s) => s.neteaseProfile);
   const setNeteaseProfile = usePlayerStore((s) => s.setNeteaseProfile);
@@ -35,6 +54,7 @@ export const NeteaseView: React.FC = () => {
   const [fmSongs, setFmSongs] = useState<Track[]>([]);
   const [cloudSongs, setCloudSongs] = useState<Track[]>([]);
   const [cloudLoading, setCloudLoading] = useState(false);
+  const [cloudError, setCloudError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const [qrImg, setQrImg] = useState('');
@@ -63,9 +83,14 @@ export const NeteaseView: React.FC = () => {
 
   const refreshCloudSongs = async () => {
     setCloudLoading(true);
+    setCloudError(null);
     try {
-      const res = await neteaseApi.cloud(200, 0).catch(() => ({ songs: [] as Track[], count: 0 }));
+      const res = await fetchAllCloudSongs();
       setCloudSongs(res.songs || []);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '音乐云盘加载失败';
+      setCloudError(message);
+      showToast(`音乐云盘加载失败：${message}`);
     } finally {
       setCloudLoading(false);
     }
@@ -73,12 +98,17 @@ export const NeteaseView: React.FC = () => {
 
   const refreshUserContent = async (uid: number) => {
     setLoading(true);
+    setCloudError(null);
     try {
       const [daily, pls, fm, cloud] = await Promise.all([
         neteaseApi.recommendSongs().catch(() => ({ songs: [] })),
         neteaseApi.userPlaylists(uid).catch(() => []),
         neteaseApi.personalFm().catch(() => ({ songs: [] })),
-        neteaseApi.cloud(200, 0).catch(() => ({ songs: [] as Track[], count: 0 })),
+        fetchAllCloudSongs().catch((err) => {
+          const message = err instanceof Error ? err.message : '音乐云盘加载失败';
+          setCloudError(message);
+          return { songs: [] as Track[], count: 0 };
+        }),
       ]);
       setNeteaseDailySongs(daily.songs || []);
       setNeteasePlaylists(pls || []);
@@ -160,6 +190,7 @@ export const NeteaseView: React.FC = () => {
     setNeteaseDailySongs([]);
     setFmSongs([]);
     setCloudSongs([]);
+    setCloudError(null);
     showToast('已退出登录');
   };
 
@@ -373,9 +404,31 @@ export const NeteaseView: React.FC = () => {
               </Button>
             )}
           </div>
+          {cloudError && (
+            <div
+              role="alert"
+              style={{
+                marginBottom: 12,
+                padding: '9px 12px',
+                borderRadius: 8,
+                border: '1px solid rgba(196, 43, 28, 0.28)',
+                background: 'rgba(196, 43, 28, 0.08)',
+                color: 'var(--win-text-primary)',
+                fontSize: 12.5,
+              }}
+            >
+              音乐云盘加载失败：{cloudError}
+            </div>
+          )}
           <TrackTable
             tracks={cloudSongs}
-            emptyText={cloudLoading ? '正在加载音乐云盘…' : '音乐云盘里还没有歌曲'}
+            emptyText={
+              cloudLoading
+                ? '正在加载音乐云盘…'
+                : cloudError
+                ? '音乐云盘加载失败，请重试'
+                : '音乐云盘里还没有歌曲'
+            }
           />
         </div>
       )}

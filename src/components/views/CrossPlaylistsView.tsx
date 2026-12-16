@@ -335,7 +335,7 @@ export const CrossPlaylistsView: React.FC = () => {
           </Button>
         </div>
 
-        <div className="win-detail-hero">
+        <div className="win-detail-hero win-playlist-hero">
           {cover && (
             <div
               className="win-detail-hero-bg"
@@ -343,30 +343,8 @@ export const CrossPlaylistsView: React.FC = () => {
             />
           )}
 
-          <div
-            style={{
-              position: 'relative',
-              zIndex: 1,
-              display: 'flex',
-              gap: 24,
-              alignItems: 'center',
-              flexWrap: 'wrap',
-            }}
-          >
-            <div
-              style={{
-                width: 156,
-                height: 156,
-                borderRadius: 12,
-                overflow: 'hidden',
-                background: 'var(--win-nav-active)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-                boxShadow: '0 10px 28px rgba(0,0,0,0.18)',
-              }}
-            >
+          <div className="win-playlist-hero-content">
+            <div className="win-playlist-hero-cover">
               {cover ? (
                 <img
                   src={cover}
@@ -378,9 +356,9 @@ export const CrossPlaylistsView: React.FC = () => {
               )}
             </div>
 
-            <div style={{ flex: 1, minWidth: 240 }}>
+            <div className="win-playlist-hero-info">
               {renaming ? (
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
+                <div className="win-playlist-hero-rename">
                   <Input
                     size="small"
                     value={renameText}
@@ -407,35 +385,37 @@ export const CrossPlaylistsView: React.FC = () => {
                   </Button>
                 </div>
               ) : (
-                <h2 className="win-ellipsis" style={{ margin: '0 0 6px', fontSize: 26 }}>
+                <h2 className="win-playlist-hero-title">
                   {selectedPlaylist.name}
                 </h2>
               )}
 
-              <div className="win-detail-hero-sub" style={{ fontSize: 13, marginBottom: 14 }}>
+              <div className="win-detail-hero-sub win-playlist-hero-subtitle">
                 {selectedPlaylist.sourcePlatform || 'Melo 跨源歌单'}
               </div>
 
-              <div style={{ display: 'flex', gap: 28, marginBottom: 16 }}>
-                <div>
-                  <div style={{ fontSize: 17, fontWeight: 700 }}>{selectedPlaylist.tracks.length}</div>
+              <div className="win-playlist-hero-stats">
+                <div className="win-playlist-hero-stat">
+                  <div className="win-playlist-hero-stat-value">
+                    {selectedPlaylist.tracks.length}
+                  </div>
                   <div className="win-detail-hero-label">歌曲</div>
                 </div>
-                <div>
-                  <div style={{ fontSize: 17, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                <div className="win-playlist-hero-stat">
+                  <div className="win-playlist-hero-stat-value">
                     {totalDurText}
                   </div>
-                  <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.58)', marginTop: 2 }}>时长</div>
+                  <div className="win-detail-hero-label">时长</div>
                 </div>
-                <div>
-                  <div style={{ fontSize: 17, fontWeight: 700 }}>
+                <div className="win-playlist-hero-stat">
+                  <div className="win-playlist-hero-stat-value">
                     {selectedPlaylist.sourcePlatform || '跨源'}
                   </div>
-                  <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.58)', marginTop: 2 }}>来源</div>
+                  <div className="win-detail-hero-label">来源</div>
                 </div>
               </div>
 
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <div className="win-playlist-hero-actions">
                 <button
                   style={pillBtnStyle}
                   disabled={selectedPlaylist.tracks.length === 0}

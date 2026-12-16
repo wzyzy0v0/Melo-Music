@@ -18,6 +18,7 @@ import {
   Image16Regular,
   Info16Regular,
   Maximize16Regular,
+  MoreHorizontal20Regular,
   MusicNote224Regular,
   Next20Filled,
   Options16Regular,
@@ -28,6 +29,7 @@ import {
   SpeakerMute16Regular,
   SquareMultiple16Regular,
   Subtract16Regular,
+  TextBulletListLtr20Regular,
   TextQuote16Regular,
   Translate16Regular,
 } from '@fluentui/react-icons';
@@ -72,6 +74,9 @@ export const ImmersivePlayer: React.FC = () => {
   const openPlaylistPicker = usePlayerStore((s) => s.openPlaylistPicker);
   const openContextMenu = usePlayerStore((s) => s.openContextMenu);
   const setLyricCardOpen = usePlayerStore((s) => s.setLyricCardOpen);
+  const queueDrawerOpen = usePlayerStore((s) => s.queueDrawerOpen);
+  const setQueueDrawerOpen = usePlayerStore((s) => s.setQueueDrawerOpen);
+  const queueLength = usePlayerStore((s) => s.queue.length);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const likedTrackIds = usePlayerStore((s) => s.likedTrackIds);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
@@ -161,6 +166,7 @@ export const ImmersivePlayer: React.FC = () => {
   const [showCustomPanel, setShowCustomPanel] = useState(false);
   const [showSwitcher, setShowSwitcher] = useState(false);
   const [showVolPopover, setShowVolPopover] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [switcherTab, setSwitcherTab] = useState<SwitcherTab>('quality');
   const [loadingLyricsList, setLoadingLyricsList] = useState(false);
   const [availableQualities, setAvailableQualities] = useState<QualityOption[]>([]);
@@ -209,7 +215,14 @@ export const ImmersivePlayer: React.FC = () => {
       setUiIdle(false);
     }
     if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
-    if (!pinControls && !showCustomPanel && !showSwitcher && !showVolPopover) {
+    if (
+      !pinControls &&
+      !showCustomPanel &&
+      !showSwitcher &&
+      !showVolPopover &&
+      !showMoreMenu &&
+      !queueDrawerOpen
+    ) {
       idleTimerRef.current = window.setTimeout(() => {
         uiIdleRef.current = true;
         setUiIdle(true);
@@ -222,7 +235,7 @@ export const ImmersivePlayer: React.FC = () => {
     return () => {
       if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
     };
-  }, [pinControls, showCustomPanel, showSwitcher, showVolPopover]);
+  }, [pinControls, showCustomPanel, showSwitcher, showVolPopover, showMoreMenu, queueDrawerOpen]);
 
   // Mount zero-dependency WebGL Fragment Shader renderer (5 crisp 60fps effects)
   useEffect(() => {
@@ -474,12 +487,15 @@ export const ImmersivePlayer: React.FC = () => {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (isFullscreen) {
-          toggleFullscreen();
-        } else if (showSwitcher || showCustomPanel || showVolPopover) {
+        if (showSwitcher || showCustomPanel || showVolPopover || showMoreMenu) {
           setShowSwitcher(false);
           setShowCustomPanel(false);
           setShowVolPopover(false);
+          setShowMoreMenu(false);
+        } else if (queueDrawerOpen) {
+          setQueueDrawerOpen(false);
+        } else if (isFullscreen) {
+          toggleFullscreen();
         } else {
           setFullPlayerOpen(false);
         }
@@ -487,10 +503,12 @@ export const ImmersivePlayer: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isFullscreen, showSwitcher, showCustomPanel, showVolPopover]);
+  }, [isFullscreen, showSwitcher, showCustomPanel, showVolPopover, showMoreMenu, queueDrawerOpen]);
 
   const toggleFullscreen = async () => {
     const next = !isFullscreen;
+    setShowMoreMenu(false);
+    setShowVolPopover(false);
     setIsFullscreen(next);
     if (isTauri()) {
       try {
@@ -504,6 +522,8 @@ export const ImmersivePlayer: React.FC = () => {
   };
 
   const handleClose = async () => {
+    setShowMoreMenu(false);
+    setShowVolPopover(false);
     if (isFullscreen && isTauri()) {
       try {
         await getCurrentWindow().setFullscreen(false);
@@ -690,12 +710,116 @@ export const ImmersivePlayer: React.FC = () => {
     setShowCustomPanel(true);
     setShowSwitcher(false);
     setShowVolPopover(false);
+    setShowMoreMenu(false);
     if (tab === 'lyrics' && lyricCandidates.length === 0) {
       setLoadingLyricsList(true);
       await audioEngine.fetchLyricCandidates().catch(() => {});
       setLoadingLyricsList(false);
     }
   };
+
+  const closeMoreMenu = () => setShowMoreMenu(false);
+
+  const renderMoreMenu = () => (
+    <div
+      className="melo-player-winui-flyout melo-player-more-menu"
+      role="menu"
+      aria-label="更多播放工具"
+    >
+      <button
+        type="button"
+        role="menuitem"
+        className={`melo-player-more-item ${showTranslation ? 'is-active' : ''}`}
+        onClick={() => {
+          closeMoreMenu();
+          setShowTranslation(!showTranslation);
+        }}
+      >
+        <span className="melo-player-more-item-icon">
+          <Translate16Regular />
+        </span>
+        <span>{showTranslation ? '隐藏歌词翻译' : '显示歌词翻译'}</span>
+        {showTranslation && <span className="melo-player-more-item-state">已开启</span>}
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="melo-player-more-item"
+        onClick={() => {
+          closeMoreMenu();
+          openSwitcher('lyrics');
+        }}
+      >
+        <span className="melo-player-more-item-icon">
+          <TextQuote16Regular />
+        </span>
+        <span>切换歌词来源</span>
+      </button>
+
+      <div className="melo-player-more-divider" role="separator" />
+
+      <button
+        type="button"
+        role="menuitem"
+        className="melo-player-more-item"
+        disabled={!currentTrack}
+        onClick={() => {
+          closeMoreMenu();
+          if (currentTrack) openPlaylistPicker(currentTrack);
+        }}
+      >
+        <span className="melo-player-more-item-icon">
+          <AddSquareMultiple16Regular />
+        </span>
+        <span>添加到歌单</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="melo-player-more-item"
+        disabled={!currentTrack}
+        onClick={() => {
+          closeMoreMenu();
+          if (currentTrack) downloadTrackToLocal(currentTrack);
+        }}
+      >
+        <span className="melo-player-more-item-icon">
+          <ArrowDownload16Regular />
+        </span>
+        <span>{currentTrack?.source === 'local' ? '打开文件位置' : '下载到本地'}</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="melo-player-more-item"
+        disabled={!currentTrack}
+        onClick={() => {
+          closeMoreMenu();
+          setLyricCardOpen(true);
+        }}
+      >
+        <span className="melo-player-more-item-icon">
+          <Image16Regular />
+        </span>
+        <span>生成歌词卡片</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="melo-player-more-item"
+        disabled={!currentTrack}
+        onClick={() => {
+          closeMoreMenu();
+          openSwitcher('info');
+        }}
+      >
+        <span className="melo-player-more-item-icon">
+          <Info16Regular />
+        </span>
+        <span>歌曲详细信息</span>
+      </button>
+    </div>
+  );
 
   const handleCoverMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (coverStyle === 'vinyl' || !isPlaying || !coverCardRef.current) return;
@@ -780,6 +904,7 @@ export const ImmersivePlayer: React.FC = () => {
               setShowCustomPanel((v) => !v);
               setShowSwitcher(false);
               setShowVolPopover(false);
+              setShowMoreMenu(false);
             }}
             title="播放设置"
             aria-label="播放设置"
@@ -1017,6 +1142,7 @@ export const ImmersivePlayer: React.FC = () => {
                       setShowVolPopover((v) => !v);
                       setShowSwitcher(false);
                       setShowCustomPanel(false);
+                      setShowMoreMenu(false);
                     }}
                     title="音量"
                   >
@@ -1026,52 +1152,36 @@ export const ImmersivePlayer: React.FC = () => {
 
                 <div className="melo-player-fs-tools">
                   <button
-                    className={`melo-player-ctrl-btn ${showTranslation ? 'active' : ''}`}
-                    onClick={() => setShowTranslation(!showTranslation)}
-                    title={showTranslation ? '隐藏翻译' : '显示翻译'}
+                    className={`melo-player-ctrl-btn ${queueDrawerOpen ? 'active' : ''}`}
+                    onClick={() => {
+                      setQueueDrawerOpen(!queueDrawerOpen);
+                      setShowMoreMenu(false);
+                      setShowVolPopover(false);
+                    }}
+                    title={`播放列表 (${queueLength})`}
+                    aria-label={`播放列表 (${queueLength})`}
+                    aria-expanded={queueDrawerOpen}
                   >
-                    <Translate16Regular />
+                    <TextBulletListLtr20Regular />
                   </button>
                   <button
-                    className="melo-player-ctrl-btn"
-                    onClick={() => openSwitcher('lyrics')}
-                    title="切换歌词来源"
+                    className={`melo-player-ctrl-btn ${showMoreMenu ? 'active' : ''}`}
+                    onClick={() => {
+                      setShowMoreMenu((v) => !v);
+                      setShowVolPopover(false);
+                      setShowSwitcher(false);
+                      setShowCustomPanel(false);
+                    }}
+                    title="更多播放工具"
+                    aria-label="更多播放工具"
+                    aria-haspopup="menu"
+                    aria-expanded={showMoreMenu}
                   >
-                    <TextQuote16Regular />
-                  </button>
-                  <button
-                    className="melo-player-ctrl-btn"
-                    onClick={() => currentTrack && openPlaylistPicker(currentTrack)}
-                    disabled={!currentTrack}
-                    title="添加到歌单"
-                  >
-                    <AddSquareMultiple16Regular />
-                  </button>
-                  <button
-                    className="melo-player-ctrl-btn"
-                    onClick={() => currentTrack && downloadTrackToLocal(currentTrack)}
-                    disabled={!currentTrack}
-                    title={currentTrack?.source === 'local' ? '打开文件位置' : '下载到本地'}
-                  >
-                    <ArrowDownload16Regular />
-                  </button>
-                  <button
-                    className="melo-player-ctrl-btn"
-                    onClick={() => setLyricCardOpen(true)}
-                    disabled={!currentTrack}
-                    title="生成歌词卡片"
-                  >
-                    <Image16Regular />
-                  </button>
-                  <button
-                    className="melo-player-ctrl-btn"
-                    onClick={() => openSwitcher('info')}
-                    disabled={!currentTrack}
-                    title="歌曲详细信息"
-                  >
-                    <Info16Regular />
+                    <MoreHorizontal20Regular />
                   </button>
                 </div>
+
+                {showMoreMenu && renderMoreMenu()}
 
                 {showVolPopover && (
                   <div
@@ -1333,62 +1443,46 @@ export const ImmersivePlayer: React.FC = () => {
 
             <div className="melo-player-dock-tools">
               <button
+                className={`melo-player-ctrl-btn ${queueDrawerOpen ? 'active' : ''}`}
+                onClick={() => {
+                  setQueueDrawerOpen(!queueDrawerOpen);
+                  setShowMoreMenu(false);
+                  setShowVolPopover(false);
+                }}
+                title={`播放列表 (${queueLength})`}
+                aria-label={`播放列表 (${queueLength})`}
+                aria-expanded={queueDrawerOpen}
+              >
+                <TextBulletListLtr20Regular />
+              </button>
+              <button
                 className={`melo-player-ctrl-btn ${showVolPopover ? 'active' : ''}`}
                 onClick={() => {
                   setShowVolPopover((v) => !v);
                   setShowSwitcher(false);
                   setShowCustomPanel(false);
+                  setShowMoreMenu(false);
                 }}
                 title="音量"
               >
                 {muted || volume === 0 ? <SpeakerMute16Regular /> : <Speaker216Regular />}
               </button>
               <button
-                className={`melo-player-ctrl-btn ${showTranslation ? 'active' : ''}`}
-                onClick={() => setShowTranslation(!showTranslation)}
-                title={showTranslation ? '隐藏翻译' : '显示翻译'}
+                className={`melo-player-ctrl-btn ${showMoreMenu ? 'active' : ''}`}
+                onClick={() => {
+                  setShowMoreMenu((v) => !v);
+                  setShowVolPopover(false);
+                  setShowSwitcher(false);
+                  setShowCustomPanel(false);
+                }}
+                title="更多播放工具"
+                aria-label="更多播放工具"
+                aria-haspopup="menu"
+                aria-expanded={showMoreMenu}
               >
-                <Translate16Regular />
+                <MoreHorizontal20Regular />
               </button>
-              <button
-                className="melo-player-ctrl-btn"
-                onClick={() => openSwitcher('lyrics')}
-                title="切换歌词来源"
-              >
-                <TextQuote16Regular />
-              </button>
-              <button
-                className="melo-player-ctrl-btn"
-                onClick={() => currentTrack && openPlaylistPicker(currentTrack)}
-                disabled={!currentTrack}
-                title="添加到歌单"
-              >
-                <AddSquareMultiple16Regular />
-              </button>
-              <button
-                className="melo-player-ctrl-btn"
-                onClick={() => currentTrack && downloadTrackToLocal(currentTrack)}
-                disabled={!currentTrack}
-                title={currentTrack?.source === 'local' ? '打开文件位置' : '下载到本地'}
-              >
-                <ArrowDownload16Regular />
-              </button>
-              <button
-                className="melo-player-ctrl-btn"
-                onClick={() => setLyricCardOpen(true)}
-                disabled={!currentTrack}
-                title="生成歌词卡片"
-              >
-                <Image16Regular />
-              </button>
-              <button
-                className="melo-player-ctrl-btn"
-                onClick={() => openSwitcher('info')}
-                disabled={!currentTrack}
-                title="歌曲详细信息"
-              >
-                <Info16Regular />
-              </button>
+              {showMoreMenu && renderMoreMenu()}
             </div>
           </div>
 

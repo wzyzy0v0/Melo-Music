@@ -424,6 +424,16 @@ export function registerNeteaseRoutes(app) {
       const limit = Math.min(200, Math.max(10, Number(req.query.limit || 200)));
       const offset = Math.max(0, Number(req.query.offset || 0));
       const data = await callApi('user_cloud', { limit, offset });
+      if (Number(data?.code) !== 200) {
+        const expired = Number(data?.code) === 301;
+        return res.status(expired ? 401 : 502).json({
+          error: expired
+            ? '网易云登录已失效，请重新登录后再试'
+            : data?.message || `音乐云盘加载失败（错误码 ${data?.code ?? 'unknown'}）`,
+          songs: [],
+          count: 0,
+        });
+      }
       const rawList = Array.isArray(data?.data) ? data.data : [];
       const songs = rawList.map((item) => {
         const s = item.simpleSong || {};

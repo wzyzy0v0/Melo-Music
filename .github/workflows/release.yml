@@ -39,10 +39,20 @@ jobs:
           $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $($exe.Name)" | Set-Content -Path dist-release/SHA256SUMS.txt -Encoding ascii
 
+      - name: Prepare release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $notes = Join-Path '.github/release-notes' "$env:GITHUB_REF_NAME.md"
+          if (!(Test-Path -LiteralPath $notes)) { throw "Missing release notes: $notes" }
+          Copy-Item -LiteralPath $notes -Destination 'dist-release/release-notes.md'
+
       - name: Upload installer to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: Melo ${{ github.ref_name }}
+          body_path: dist-release/release-notes.md
           files: |
             dist-release/Melo-Setup-*.exe
             dist-release/SHA256SUMS.txt

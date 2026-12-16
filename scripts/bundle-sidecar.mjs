@@ -1,13 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const sidecarDir = path.join(rootDir, 'sidecar');
 const outDir = path.join(rootDir, 'sidecar-dist');
 const outFile = path.join(outDir, 'index.cjs');
+const securityOutFile = path.join(outDir, 'security.mjs');
 
 // Reuse esbuild bundled inside root node_modules (installed via Vite)
 const require = createRequire(import.meta.url);
@@ -20,33 +21,18 @@ try {
   esbuild = createRequire(vitePath)('esbuild');
 }
 
-// Exact NetEase API modules used by sidecar/netease.mjs (static require eliminates fs.readdirSync)
+// Derive the static module list from sidecar/netease.mjs so newly added API calls
+// can never be silently omitted from the production bundle.
+const neteaseSource = fs.readFileSync(path.join(sidecarDir, 'netease.mjs'), 'utf-8');
 const NETEASE_MODULES = [
-  'login_status',
-  'login_qr_key',
-  'login_qr_create',
-  'login_qr_check',
-  'logout',
-  'recommend_songs',
-  'personalized',
-  'user_playlist',
-  'playlist_detail',
-  'playlist_track_all',
-  'cloudsearch',
-  'song_url_v1',
-  'song_music_detail',
-  'lyric_new',
-  'artists',
-  'artist_album',
-  'album',
-  'toplist',
-  'personal_fm',
-  'likelist',
-  'like',
-  'playlist_tracks',
-  'playmode_intelligence_list',
-  'simi_song',
+  ...new Set(
+    Array.from(neteaseSource.matchAll(/\bcallApi\(\s*['"]([a-z0-9_]+)['"]/gi), (match) => match[1])
+  ),
 ];
+
+if (NETEASE_MODULES.length === 0) {
+  throw new Error('No NetEase API modules were found in sidecar/netease.mjs');
+}
 
 const ncmPkgDir = path.join(sidecarDir, 'node_modules', '@neteasecloudmusicapienhanced', 'api');
 if (!fs.existsSync(ncmPkgDir)) {
@@ -130,12 +116,31 @@ await esbuild.build({
   outfile: outFile,
   minify: true,
   sourcemap: false,
+  // lx-engine uses __filename at runtime in CJS; this replaces the ESM-only fallback.
+  define: { 'import.meta.url': JSON.stringify(pathToFileURL(outFile).href) },
   nodePaths: [path.join(sidecarDir, 'node_modules')],
   plugins: [staticNeteasePlugin],
+  logLevel: 'info',
+});
+
+// The isolated LX worker imports the SSRF guard in a separate Node process.
+// Emit it next to index.cjs so packaged installs do not depend on source files.
+await esbuild.build({
+  entryPoints: [path.join(sidecarDir, 'security.mjs')],
+  bundle: true,
+  platform: 'node',
+  target: 'node22',
+  format: 'esm',
+  outfile: securityOutFile,
+  minify: true,
+  sourcemap: false,
   logLevel: 'info',
 });
 
 const stat = fs.statSync(outFile);
 console.log(
   `[Sidecar Bundle] Built ${outFile} (${(stat.size / (1024 * 1024)).toFixed(2)} MB)`
+);
+console.log(
+  `[Sidecar Bundle] Built ${securityOutFile} (${(fs.statSync(securityOutFile).size / 1024).toFixed(1)} KB)`
 );
