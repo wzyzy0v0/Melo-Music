@@ -182,7 +182,9 @@ D2D_PS_ENTRY(main)
 #endif
     // Keep cover uniforms in cbuffer reflection for every mode; otherwise fxc
     // strips them and Win2D Properties[...] assignment throws at runtime.
+#if MELO_MODE != 1
     col *= 1.0 + (u_hasCover + u_coverSize.x + u_coverSize.y) * 1e-7;
+#endif
     float vig = 1.0 - smoothstep(0.45, 1.35, length((uv - 0.5) * float2(1.15, 1.05)));
     col *= lerp(0.74, 1.0, vig);
 #if MELO_MODE == 1
