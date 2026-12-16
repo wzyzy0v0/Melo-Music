@@ -54,6 +54,35 @@ jobs:
           Pop-Location
           Get-ChildItem publish | Select-Object Name
 
+      - name: Smoke test launch and screenshot
+        shell: pwsh
+        run: |
+          $proc = Start-Process -FilePath publish\Melo.App.exe -WorkingDirectory publish -PassThru
+          Start-Sleep -Seconds 20
+          if ($proc.HasExited) { throw "Melo.App.exe exited early with code $($proc.ExitCode)" }
+          Write-Host "process alive, pid $($proc.Id), title: $($proc.MainWindowTitle)"
+          try {
+            $health = Invoke-RestMethod -Uri http://127.0.0.1:41920/api/health -TimeoutSec 5
+            Write-Host "sidecar health: $($health | ConvertTo-Json -Compress)"
+          } catch { Write-Host "sidecar health check failed: $_" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          $bmp.Save("$PWD\smoke-screenshot.png")
+          $g.Dispose(); $bmp.Dispose()
+          Stop-Process -Id $proc.Id -Force
+
+      - name: Upload smoke screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Melo-v2-smoke-screenshot
+          path: smoke-screenshot.png
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Upload test package artifact
         uses: actions/upload-artifact@v4
         with:
