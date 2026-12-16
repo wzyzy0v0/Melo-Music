@@ -103,6 +103,8 @@ float3 renderAurora(float2 uv, float t)
     return col;
 }
 
+float3 renderGradient(float2 uv, float t);
+
 float3 renderCoverMesh(float2 uv, float t)
 {
     if (u_hasCover < 0.5) return renderGradient(uv, t);
