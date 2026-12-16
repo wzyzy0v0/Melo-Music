@@ -1,5 +1,10 @@
-// Melo-Music v2.0 — 6-Mode Immersive Fluid Background Pixel Shader (Win2D D2D1)
-// Fixed dynamic `u_coverSize` sampling for arbitrary cover dimensions & 1x1 fallback.
+// Melo-Music v2.0 — Immersive Fluid Background Pixel Shader (Win2D D2D1)
+// One mode per compiled .cso (MELO_MODE 0..5): ps_4_0_level_9_3 has only 32
+// constant registers and no dynamic flow control, so all six modes cannot
+// live in a single shader. compile_shaders.ps1 builds MeloFluidBackground{0..5}.cso.
+#ifndef MELO_MODE
+#define MELO_MODE 0
+#endif
 
 #define D2D_INPUT_COUNT 1
 #define D2D_INPUT0_COMPLEX
@@ -10,7 +15,7 @@
 cbuffer constants : register(b0)
 {
     float  u_time;
-    float  u_mode;
+    float  _padMode;
     float  u_hasCover;
     float  _pad0;
     float2 u_res;
@@ -159,17 +164,19 @@ D2D_PS_ENTRY(main)
 {
     float2 scenePos = D2DGetScenePosition().xy;
     float2 uv = saturate(scenePos / max(u_res, float2(1.0, 1.0)));
-    int mode = (int)round(u_mode);
-    // Dynamic branch (not ternary): only one mode path is compiled into each
-    // execution path, keeping constant-register usage within ps_4_0_level_9_3 limits.
-    float3 col;
-    [branch]
-    if (mode == 1) col = renderFluid(uv, u_time);
-    else if (mode == 2) col = renderAurora(uv, u_time);
-    else if (mode == 3) col = renderCoverMesh(uv, u_time);
-    else if (mode == 4) col = renderParticles(uv, u_time);
-    else if (mode == 5) col = renderGradient(uv, u_time);
-    else col = renderSoftFlow(uv, u_time);
+#if MELO_MODE == 1
+    float3 col = renderFluid(uv, u_time);
+#elif MELO_MODE == 2
+    float3 col = renderAurora(uv, u_time);
+#elif MELO_MODE == 3
+    float3 col = renderCoverMesh(uv, u_time);
+#elif MELO_MODE == 4
+    float3 col = renderParticles(uv, u_time);
+#elif MELO_MODE == 5
+    float3 col = renderGradient(uv, u_time);
+#else
+    float3 col = renderSoftFlow(uv, u_time);
+#endif
     float vig = 1.0 - smoothstep(0.45, 1.35, length((uv - 0.5) * float2(1.15, 1.05)));
     col *= lerp(0.74, 1.0, vig);
     return float4(saturate(col + (hash21(scenePos + frac(u_time) * 100.0) - 0.5) * 0.022), 1.0);

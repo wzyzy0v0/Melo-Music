@@ -25,8 +25,8 @@
   <Target Name="VerifyNativeAssets" BeforeTargets="BeforeBuild">
     <Error Condition="!Exists('..\melo-core\target\release\melo_core.dll')"
            Text="缺少 melo_core.dll：请先在 melo-core 目录执行 `cargo build --release`。" />
-    <Error Condition="!Exists('Assets\Shaders\MeloFluidBackground.cso')"
-           Text="缺少 MeloFluidBackground.cso：请先执行 `Melo.App\Shaders\compile_shaders.ps1`。" />
+    <Error Condition="!Exists('Assets\Shaders\MeloFluidBackground0.cso') Or !Exists('Assets\Shaders\MeloFluidBackground5.cso')"
+           Text="缺少 MeloFluidBackground{0..5}.cso：请先执行 `Melo.App\Shaders\compile_shaders.ps1`。" />
   </Target>
 
   <ItemGroup>
@@ -34,7 +34,7 @@
       <Link>melo_core.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="Assets\Shaders\MeloFluidBackground.cso">
+    <Content Include="Assets\Shaders\MeloFluidBackground*.cso">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

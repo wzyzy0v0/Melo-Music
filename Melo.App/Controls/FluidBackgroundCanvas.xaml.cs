@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Numerics;
 using System.Threading.Tasks;
@@ -14,7 +15,7 @@ public enum BgEffectStyle { Soft = 0, Fluid = 1, Aurora = 2, Cover = 3, Particle
 
 public sealed partial class FluidBackgroundCanvas : UserControl
 {
-    private PixelShaderEffect? _effect;
+    private readonly Dictionary<int, PixelShaderEffect> _effects = new();
     private CanvasBitmap? _fallbackPixel;
     private CanvasBitmap? _coverBitmap;
     private float _hasCover;
@@ -34,7 +35,7 @@ public sealed partial class FluidBackgroundCanvas : UserControl
     public FluidBackgroundCanvas()
     {
         InitializeComponent();
-        Unloaded += (_, _) => { BgCanvas.RemoveFromVisualTree(); _effect?.Dispose(); _fallbackPixel?.Dispose(); _coverBitmap?.Dispose(); };
+        Unloaded += (_, _) => { BgCanvas.RemoveFromVisualTree(); foreach (var e in _effects.Values) e.Dispose(); _effects.Clear(); _fallbackPixel?.Dispose(); _coverBitmap?.Dispose(); };
     }
 
     public void SetPalette(Vector3 baseRgb01, Vector3[] orbsRgb01)
@@ -45,12 +46,12 @@ public sealed partial class FluidBackgroundCanvas : UserControl
 
     public async Task SetCoverFileAsync(string? filePath)
     {
-        if (_effect == null) return;
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
         {
             _hasCover = 0f;
             _coverSize = new Vector2(1f, 1f);
-            if (_fallbackPixel != null) _effect.Source1 = _fallbackPixel;
+            if (_fallbackPixel != null)
+                foreach (var e in _effects.Values) e.Source1 = _fallbackPixel;
             return;
         }
         try
@@ -58,7 +59,7 @@ public sealed partial class FluidBackgroundCanvas : UserControl
             var bmp = await CanvasBitmap.LoadAsync(BgCanvas, filePath);
             _coverBitmap?.Dispose();
             _coverBitmap = bmp;
-            _effect.Source1 = _coverBitmap;
+            foreach (var e in _effects.Values) e.Source1 = _coverBitmap;
             _coverSize = new Vector2(bmp.SizeInPixels.Width, bmp.SizeInPixels.Height);
             _hasCover = 1.0f;
             ExtractQuadrantPalette(bmp);
@@ -100,11 +101,25 @@ public sealed partial class FluidBackgroundCanvas : UserControl
 
     private void BgCanvas_CreateResources(CanvasAnimatedControl sender, CanvasCreateResourcesEventArgs args)
     {
-        string path = Path.Combine(AppContext.BaseDirectory, "Assets", "Shaders", "MeloFluidBackground.cso");
-        if (!File.Exists(path)) return;
-        _effect = new PixelShaderEffect(File.ReadAllBytes(path));
+        foreach (var e in _effects.Values) e.Dispose();
+        _effects.Clear();
+        _fallbackPixel?.Dispose();
         _fallbackPixel = CanvasBitmap.CreateFromBytes(sender, new byte[] { 20, 20, 28, 255 }, 1, 1, Windows.Graphics.DirectX.DirectXPixelFormat.R8G8B8A8UIntNormalized);
-        _effect.Source1 = _fallbackPixel;
+        _hasCover = 0f;
+        _coverSize = new Vector2(1f, 1f);
+    }
+
+    // One compiled shader per mode (ps_4_0_level_9_3 cannot hold all six).
+    private PixelShaderEffect? EnsureEffect(int mode)
+    {
+        if (_effects.TryGetValue(mode, out var existing)) return existing;
+        string path = Path.Combine(AppContext.BaseDirectory, "Assets", "Shaders", $"MeloFluidBackground{mode}.cso");
+        if (!File.Exists(path)) return null;
+        var effect = new PixelShaderEffect(File.ReadAllBytes(path));
+        if (_coverBitmap != null && _hasCover > 0.5f) effect.Source1 = _coverBitmap;
+        else if (_fallbackPixel != null) effect.Source1 = _fallbackPixel;
+        _effects[mode] = effect;
+        return effect;
     }
 
     private void BgCanvas_Update(ICanvasAnimatedControl sender, CanvasAnimatedUpdateEventArgs args)
@@ -118,17 +133,17 @@ public sealed partial class FluidBackgroundCanvas : UserControl
 
     private void BgCanvas_Draw(ICanvasAnimatedControl sender, CanvasAnimatedDrawEventArgs args)
     {
-        if (_effect == null) return;
-        _effect.Properties["u_time"] = _phase;
-        _effect.Properties["u_mode"] = (float)(int)Mode;
-        _effect.Properties["u_hasCover"] = _hasCover;
-        _effect.Properties["u_res"] = new Vector2((float)sender.Size.Width, (float)sender.Size.Height);
-        _effect.Properties["u_coverSize"] = _coverSize;
-        _effect.Properties["u_base"] = _curBase;
-        _effect.Properties["u_c0"] = _curOrbs[0];
-        _effect.Properties["u_c1"] = _curOrbs[1];
-        _effect.Properties["u_c2"] = _curOrbs[2];
-        _effect.Properties["u_c3"] = _curOrbs[3];
-        args.DrawingSession.DrawImage(_effect);
+        var effect = EnsureEffect((int)Mode);
+        if (effect == null) return;
+        effect.Properties["u_time"] = _phase;
+        effect.Properties["u_hasCover"] = _hasCover;
+        effect.Properties["u_res"] = new Vector2((float)sender.Size.Width, (float)sender.Size.Height);
+        effect.Properties["u_coverSize"] = _coverSize;
+        effect.Properties["u_base"] = _curBase;
+        effect.Properties["u_c0"] = _curOrbs[0];
+        effect.Properties["u_c1"] = _curOrbs[1];
+        effect.Properties["u_c2"] = _curOrbs[2];
+        effect.Properties["u_c3"] = _curOrbs[3];
+        args.DrawingSession.DrawImage(effect);
     }
 }
