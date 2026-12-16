@@ -1,0 +1,54 @@
+<UserControl
+    x:Class="Melo.App.Views.EqualizerFlyout"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <StackPanel Width="520" Padding="16" Spacing="14">
+        <Grid>
+            <TextBlock Text="10 段均衡器与音效链 (Rust 原生 DSP)" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <ToggleSwitch HorizontalAlignment="Right" IsOn="{x:Bind VM.EqEnabled, Mode=TwoWay}" OnContent="开启" OffContent="直通" />
+        </Grid>
+
+        <StackPanel Orientation="Horizontal" Spacing="6">
+            <Button Content="平直" Tag="flat" Click="Preset_Click" />
+            <Button Content="流行" Tag="pop" Click="Preset_Click" />
+            <Button Content="人声" Tag="vocal" Click="Preset_Click" />
+            <Button Content="重低音" Tag="bass" Click="Preset_Click" />
+            <Button Content="古典" Tag="classical" Click="Preset_Click" />
+            <Button Content="摇滚" Tag="rock" Click="Preset_Click" />
+            <Button Content="监听" Tag="studio" Click="Preset_Click" />
+        </StackPanel>
+
+        <!-- Real 10-band ISO vertical sliders (populated in code-behind and synced with presets) -->
+        <Grid x:Name="EqSlidersGrid" Height="150" ColumnSpacing="4" />
+
+        <ComboBox Header="BS2B 耳机交叉馈送 (Crossfeed)" SelectedIndex="0" SelectionChanged="Crossfeed_SelectionChanged" Width="240">
+            <ComboBoxItem Content="关闭 (Off)" />
+            <ComboBoxItem Content="轻柔 (Gentle 650Hz)" />
+            <ComboBoxItem Content="标准 (Standard 700Hz / 4.5dB)" />
+            <ComboBoxItem Content="空间 (Spatial 1400Hz)" />
+        </ComboBox>
+
+        <TextBlock Text="程序化环境白噪音混音" FontSize="13" FontWeight="SemiBold" />
+        <Grid ColumnSpacing="12" RowSpacing="6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="64" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="雨声" VerticalAlignment="Center" />
+            <Slider Grid.Row="0" Grid.Column="1" Minimum="0" Maximum="1" StepFrequency="0.05" Tag="0" ValueChanged="Ambient_ValueChanged" />
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="黑胶" VerticalAlignment="Center" />
+            <Slider Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="1" StepFrequency="0.05" Tag="1" ValueChanged="Ambient_ValueChanged" />
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="壁炉" VerticalAlignment="Center" />
+            <Slider Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="1" StepFrequency="0.05" Tag="2" ValueChanged="Ambient_ValueChanged" />
+            <TextBlock Grid.Row="3" Grid.Column="0" Text="咖啡馆" VerticalAlignment="Center" />
+            <Slider Grid.Row="3" Grid.Column="1" Minimum="0" Maximum="1" StepFrequency="0.05" Tag="3" ValueChanged="Ambient_ValueChanged" />
+        </Grid>
+    </StackPanel>
+</UserControl>

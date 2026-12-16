@@ -1,0 +1,28 @@
+<Page
+    x:Class="Melo.App.Views.SettingsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer Padding="28">
+        <StackPanel Spacing="18" MaxWidth="760" HorizontalAlignment="Left">
+            <TextBlock Text="音频输出与系统设置" FontSize="24" FontWeight="SemiBold" />
+            <Border Background="{ThemeResource MeloCardBgBrush}" BorderBrush="{ThemeResource MeloStrokeBrush}" BorderThickness="1" CornerRadius="8" Padding="18">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="WASAPI 独占模式 (优先协商整型 PCM)" FontSize="15" FontWeight="SemiBold" />
+                    <TextBlock Text="独占模式优先尝试 32/16-bit 整型 PCM，若设备不支持将自动回退共享模式；开启 EQ、交叉馈送或音量衰减时状态栏会如实显示非 Bit-Perfect。" Foreground="{ThemeResource MeloTextSecondaryBrush}" TextWrapping="Wrap" />
+                    <ToggleSwitch IsOn="{x:Bind VM.ExclusiveMode, Mode=TwoWay}" OnContent="独占模式已请求" OffContent="共享模式 (默认)" />
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button Content="探测默认设备 96kHz/24bit" Click="ProbeExclusive_Click" />
+                        <TextBlock x:Name="ProbeResultText" VerticalAlignment="Center" Foreground="{ThemeResource MeloTextSecondaryBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+            <Border Background="{ThemeResource MeloCardBgBrush}" BorderBrush="{ThemeResource MeloStrokeBrush}" BorderThickness="1" CornerRadius="8" Padding="18">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="Node.js Sidecar 状态 (127.0.0.1:41920)" FontSize="15" FontWeight="SemiBold" />
+                    <TextBlock x:Name="SidecarDiagText" FontFamily="Consolas" FontSize="12" Foreground="{ThemeResource MeloTextSecondaryBrush}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

@@ -1,0 +1,36 @@
+name: Melo v2-alpha Windows CI
+
+on:
+  push:
+    branches: [v2-native]
+  pull_request:
+    branches: [v2-native]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Run Rust unit tests
+        working-directory: melo-core
+        run: cargo test
+
+      - name: Build melo_core.dll & generate csbindgen bindings
+        working-directory: melo-core
+        run: cargo build --release
+
+      - name: Compile Win2D HLSL shaders
+        shell: pwsh
+        run: .\Melo.App\Shaders\compile_shaders.ps1
+
+      - name: Build WinUI 3 app (x64)
+        run: dotnet build Melo.App\Melo.App.csproj -c Release -p:Platform=x64

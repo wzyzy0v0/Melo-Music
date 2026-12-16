@@ -1,0 +1,49 @@
+--- a/sidecar/server.mjs
++++ b/sidecar/server.mjs
+@@ -336,6 +336,14 @@
+   res.json({ cached: fs.existsSync(audioFile) });
+ });
+ 
++const ALLOWED_LOCAL_DIRS = new Set();
++app.post('/api/local-dirs', (req, res) => {
++  const dirs = Array.isArray(req.body?.dirs) ? req.body.dirs : [];
++  ALLOWED_LOCAL_DIRS.clear();
++  for (const d of dirs) { try { ALLOWED_LOCAL_DIRS.add(fs.realpathSync(path.resolve(String(d)))); } catch {} }
++  res.json({ ok: true, count: ALLOWED_LOCAL_DIRS.size });
++});
++
+ app.get('/api/local-audio', (req, res) => {
+   const rawPath = String(req.query.path || '').trim();
+   if (!rawPath) return res.status(400).end();
+@@ -343,7 +351,15 @@
+   const ext = path.extname(resolved).toLowerCase();
+   const mime = AUDIO_MIME_MAP[ext];
+   if (!mime) return res.status(403).end();
+-  streamFileWithRange(resolved, mime, req, res);
++  let realTarget;
++  try { realTarget = fs.realpathSync(resolved); } catch { return res.status(404).end(); }
++  const inAllowedDir = Array.from(ALLOWED_LOCAL_DIRS).some((base) => {
++    const rel = path.relative(base, realTarget);
++    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
++  });
++  // Fail-closed: reject when allowlist is empty or path is outside registered dirs
++  if (ALLOWED_LOCAL_DIRS.size === 0 || !inAllowedDir) return res.status(403).end();
++  streamFileWithRange(realTarget, mime, req, res);
+ });
+ 
+ app.get('/api/cover-proxy', async (req, res) => {
+--- a/src/services/api.ts
++++ b/src/services/api.ts
+@@ -166,6 +166,12 @@
+       cueSheetPath?: string;
+     }>
+   >('scan_local_music', { directories });
++  // Sync authorized local directories to Sidecar fail-closed allowlist
++  fetch(`${SIDECAR_BASE}/api/local-dirs`, {
++    method: 'POST',
++    headers: { 'Content-Type': 'application/json', ...(SIDECAR_TOKEN ? { 'X-Melo-Token': SIDECAR_TOKEN } : {}) },
++    body: JSON.stringify({ dirs: directories }),
++  }).catch(() => {});
+ 
+   return raw.map((item) => ({
+     id: item.id,
