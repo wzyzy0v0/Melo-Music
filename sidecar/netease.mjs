@@ -287,7 +287,7 @@ export function registerNeteaseRoutes(app) {
         { key: 'sq', id: 'lossless', label: '无损 FLAC', tag: 'SQ', tier: 'sq' },
         { key: 'hr', id: 'hires', label: 'Hi-Res', tag: 'Hi-Res', tier: 'hires' },
         { key: 'je', id: 'jyeffect', label: '高清臻音', tag: '臻音', tier: 'master' },
-        { key: 'sk', id: 'sky', label: '沉浸环绕声', tag: '空间', tier: 'master' },
+        { key: 'sk', id: 'sky', label: '沉浸环绕声 (杜比/空间)', tag: '空间', tier: 'master' },
         { key: 'jm', id: 'jymaster', label: '超清母带', tag: '母带', tier: 'master' },
       ];
 
@@ -416,6 +416,47 @@ export function registerNeteaseRoutes(app) {
       res.json({ playlists: lists });
     } catch (err) {
       res.status(500).json({ error: err.message, playlists: [] });
+    }
+  });
+
+  app.get('/api/netease/cloud', async (req, res) => {
+    try {
+      const limit = Math.min(200, Math.max(10, Number(req.query.limit || 200)));
+      const offset = Math.max(0, Number(req.query.offset || 0));
+      const data = await callApi('user_cloud', { limit, offset });
+      const rawList = Array.isArray(data?.data) ? data.data : [];
+      const songs = rawList.map((item) => {
+        const s = item.simpleSong || {};
+        const rawId = String(item.songId || s.id || '');
+        const arList = Array.isArray(s.ar) && s.ar.length > 0
+          ? s.ar
+          : [{ id: '', name: item.artist || '未知艺术家' }];
+        const cover = upgradeCoverUrl(s.al?.picUrl || '');
+        const dur = Number(s.dt || 0);
+        return {
+          id: `netease_${rawId}`,
+          rawId,
+          source: 'netease',
+          title: item.songName || s.name || '未命名云盘歌曲',
+          artist: arList.map((a) => a.name).filter(Boolean).join(' / ') || item.artist || '未知艺术家',
+          artists: arList.map((a) => ({ id: a.id ? String(a.id) : undefined, name: a.name || '' })),
+          album: item.album || s.al?.name || '音乐云盘',
+          albumId: s.al?.id ? String(s.al.id) : undefined,
+          coverUrl: cover,
+          durationMs: dur,
+          bitrateKbps: item.bitrate ? Math.round(Number(item.bitrate)) : undefined,
+          lossless: (item.fileName || '').toLowerCase().endsWith('.flac') || (item.fileName || '').toLowerCase().endsWith('.wav'),
+          format: (item.fileName || '').split('.').pop()?.toUpperCase() || undefined,
+        };
+      });
+      res.json({
+        songs,
+        count: Number(data?.count || songs.length),
+        size: String(data?.size || ''),
+        maxSize: String(data?.maxSize || ''),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message, songs: [], count: 0 });
     }
   });
 

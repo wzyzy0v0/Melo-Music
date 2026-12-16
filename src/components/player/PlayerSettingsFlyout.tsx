@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Switch } from '@fluentui/react-components';
-import { Dismiss16Regular } from '@fluentui/react-icons';
+import { Checkmark16Regular, Dismiss16Regular } from '@fluentui/react-icons';
 import { audioEngine } from '../../services/audioEngine';
 import {
   EQ_FREQUENCIES,
@@ -10,10 +10,20 @@ import {
 } from '../../services/audio/dspChain';
 import type { BgEffectStyle } from '../../services/fluidShader';
 import { usePlayerStore } from '../../store/playerStore';
-import type { CoverStyle, LyricAnimStyle } from './playerConstants';
+import { formatMs } from '../PlayerBar';
+import type { CoverStyle, LyricAnimStyle, QualityOption } from './playerConstants';
+
+export type FlyoutTab = 'source' | 'visual' | 'lyrics' | 'audio' | 'playback';
+export type SourceSubTab = 'quality' | 'source' | 'lyrics' | 'info';
 
 export interface PlayerSettingsFlyoutProps {
   onClose: () => void;
+  initialTab?: FlyoutTab;
+  initialSourceSubTab?: SourceSubTab;
+  loadingQualities: boolean;
+  availableQualities: QualityOption[];
+  loadingLyricsList: boolean;
+  onRefreshLyricsList: () => void;
   outputDevices: Array<{ deviceId: string; label: string; isDefault?: boolean }>;
   sleepTick: number;
   currentLyricOffsetMs: number;
@@ -26,8 +36,6 @@ export interface PlayerSettingsFlyoutProps {
   pinControls: boolean;
   setPinControls: (pin: boolean) => void;
 }
-
-type FlyoutTab = 'visual' | 'lyrics' | 'audio' | 'playback';
 
 const BG_PREVIEW_STYLES: Record<BgEffectStyle, { label: string; background: string }> = {
   soft: {
@@ -59,6 +67,15 @@ const BG_PREVIEW_STYLES: Record<BgEffectStyle, { label: string; background: stri
     label: '渐变',
     background: 'linear-gradient(135deg, #1d4ed8 0%, #4338ca 52%, #0f172a 100%)',
   },
+};
+
+const SOURCE_LABELS: Record<string, string> = {
+  local: '本地曲库',
+  netease: '网易云音乐',
+  qq: 'QQ 音乐',
+  apple: 'Apple Music',
+  lx: 'LX 自定义音源',
+  cloud: '私有云 / NAS',
 };
 
 const cardStyle = (active: boolean): React.CSSProperties => ({
@@ -106,6 +123,12 @@ const rowStyle: React.CSSProperties = {
 
 export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
   onClose,
+  initialTab = 'visual',
+  initialSourceSubTab = 'quality',
+  loadingQualities,
+  availableQualities,
+  loadingLyricsList,
+  onRefreshLyricsList,
   outputDevices,
   sleepTick,
   currentLyricOffsetMs,
@@ -118,9 +141,25 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
   pinControls,
   setPinControls,
 }) => {
-  const [activeTab, setActiveTab] = useState<FlyoutTab>('visual');
+  const [activeTab, setActiveTab] = useState<FlyoutTab>(initialTab);
+  const [sourceSubTab, setSourceSubTab] = useState<SourceSubTab>(initialSourceSubTab);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    setSourceSubTab(initialSourceSubTab);
+  }, [initialSourceSubTab]);
 
   const {
+    currentTrack,
+    activePlaybackMeta,
+    neteaseQuality,
+    lxQuality,
+    lxSources,
+    lyricCandidates,
+    activeLyricLabel,
     transitionMode,
     setTransitionMode,
     flowMixProfile,
@@ -169,6 +208,7 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
     setAbLoop,
     clearAbLoop,
     currentTimeMs,
+    durationMs,
     ambientVolumes,
     guestDjMode,
     setGuestDjMode,
@@ -176,7 +216,6 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
     showToast,
   } = usePlayerStore();
 
-  // Compute SVG polyline + area for the 10-band EQ curve visualization
   const eqCurve = useMemo(() => {
     const w = 356;
     const h = 76;
@@ -204,13 +243,13 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
       style={{
         top: 52,
         right: 18,
-        width: 422,
+        width: 432,
         maxHeight: 'calc(100vh - 82px)',
         display: 'flex',
         flexDirection: 'column',
         padding: 0,
         overflow: 'hidden',
-        background: 'rgba(15, 19, 29, 0.92)',
+        background: 'rgba(15, 19, 29, 0.93)',
         backdropFilter: 'blur(32px) saturate(165%)',
         WebkitBackdropFilter: 'blur(32px) saturate(165%)',
         border: '1px solid rgba(255, 255, 255, 0.13)',
@@ -241,11 +280,11 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
           </button>
         </div>
 
-        {/* 4-Tab Bar */}
+        {/* 5-Tab Bar */}
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(4, 1fr)',
+            gridTemplateColumns: 'repeat(5, 1fr)',
             gap: 4,
             padding: 3,
             borderRadius: 10,
@@ -254,6 +293,7 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
         >
           {(
             [
+              ['source', '音源'],
               ['visual', '外观'],
               ['lyrics', '歌词'],
               ['audio', '音效'],
@@ -297,6 +337,229 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
           flex: 1,
         }}
       >
+        {/* TAB 0: SOURCE / QUALITY / LYRICS CANDIDATES / TRACK DETAILS */}
+        {activeTab === 'source' && (
+          <>
+            <div
+              className="melo-player-winui-seg"
+              style={{ width: '100%', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)' }}
+            >
+              {(
+                [
+                  ['quality', '音质'],
+                  ['source', '换源'],
+                  ['lyrics', '歌词源'],
+                  ['info', '歌曲详情'],
+                ] as Array<[SourceSubTab, string]>
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  className={sourceSubTab === id ? 'active' : ''}
+                  onClick={() => {
+                    setSourceSubTab(id);
+                    if (id === 'lyrics' && lyricCandidates.length === 0) {
+                      onRefreshLyricsList();
+                    }
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {sourceSubTab === 'quality' && (
+              <div style={sectionBoxStyle}>
+                <div style={subLabelStyle}>切换当前歌曲音质</div>
+                {loadingQualities ? (
+                  <div style={{ padding: 10, opacity: 0.7, fontSize: 12.5 }}>
+                    正在检测该歌曲可用音质…
+                  </div>
+                ) : availableQualities.length === 0 ? (
+                  <div style={{ padding: 10, opacity: 0.7, fontSize: 12.5 }}>
+                    当前音源暂不支持手动切换音质
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {availableQualities.map((q) => {
+                      const active =
+                        activePlaybackMeta?.activeEngine === 'netease'
+                          ? neteaseQuality === q.id
+                          : lxQuality === q.id;
+                      return (
+                        <button
+                          key={q.id}
+                          className={`melo-player-list-item ${active ? 'active' : ''}`}
+                          onClick={() => {
+                            audioEngine.switchCurrentQuality(q.id);
+                          }}
+                        >
+                          <span>
+                            {q.label}{' '}
+                            {q.desc && <span style={{ opacity: 0.6, fontSize: 11.5 }}>{q.desc}</span>}
+                          </span>
+                          {active && <Checkmark16Regular />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {sourceSubTab === 'source' && (
+              <div style={sectionBoxStyle}>
+                <div style={subLabelStyle}>切换当前歌曲播放源</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <button
+                    className={`melo-player-list-item ${
+                      activePlaybackMeta?.activeEngine === 'netease' ? 'active' : ''
+                    }`}
+                    onClick={() => audioEngine.switchCurrentSource({ engine: 'netease' })}
+                  >
+                    <span>网易云音乐</span>
+                    {activePlaybackMeta?.activeEngine === 'netease' && <Checkmark16Regular />}
+                  </button>
+                  {lxSources
+                    .filter((s) => s.status === 'ready')
+                    .map((src) => {
+                      const active =
+                        activePlaybackMeta?.activeEngine === 'lx' &&
+                        activePlaybackMeta.lxSourceId === src.id;
+                      return (
+                        <button
+                          key={src.id}
+                          className={`melo-player-list-item ${active ? 'active' : ''}`}
+                          onClick={() =>
+                            audioEngine.switchCurrentSource({ engine: 'lx', lxSourceId: src.id })
+                          }
+                        >
+                          <span>LX · {src.name}</span>
+                          {active && <Checkmark16Regular />}
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
+
+            {sourceSubTab === 'lyrics' && (
+              <div style={sectionBoxStyle}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span style={subLabelStyle}>
+                    切换歌词来源{activeLyricLabel ? ` · 当前：${activeLyricLabel}` : ''}
+                  </span>
+                  <button
+                    className="melo-player-select"
+                    style={{ cursor: 'pointer', padding: '2px 8px', fontSize: 11.5 }}
+                    onClick={onRefreshLyricsList}
+                  >
+                    重新搜索
+                  </button>
+                </div>
+                {loadingLyricsList ? (
+                  <div style={{ padding: 10, opacity: 0.7, fontSize: 12.5 }}>正在匹配歌词源…</div>
+                ) : lyricCandidates.length === 0 ? (
+                  <div style={{ padding: 10, opacity: 0.7, fontSize: 12.5 }}>未找到其他歌词</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {lyricCandidates.map((cand) => (
+                      <button
+                        key={cand.id}
+                        className="melo-player-list-item"
+                        onClick={() => audioEngine.applyLyricCandidate(cand)}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 600 }}>{cand.title}</div>
+                          <div style={{ fontSize: 11.5, opacity: 0.68 }}>
+                            {cand.artist} · {cand.sourceLabel}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {sourceSubTab === 'info' && (
+              <div style={sectionBoxStyle}>
+                <div style={subLabelStyle}>歌曲详细信息</div>
+                {!currentTrack ? (
+                  <div style={{ padding: 8, opacity: 0.68, fontSize: 12.5 }}>当前未在播放歌曲</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
+                    {[
+                      ['歌名', currentTrack.title],
+                      ['歌手', currentTrack.artist || '未知艺术家'],
+                      ['专辑', currentTrack.album || '未知专辑'],
+                      ['曲库来源', SOURCE_LABELS[currentTrack.source] || currentTrack.source],
+                      [
+                        '当前播放源',
+                        activePlaybackMeta?.sourceName ||
+                          SOURCE_LABELS[currentTrack.source] ||
+                          currentTrack.source,
+                      ],
+                      [
+                        '音质等级',
+                        activePlaybackMeta
+                          ? `${activePlaybackMeta.badgeLabel}${
+                              activePlaybackMeta.detailText ? ` (${activePlaybackMeta.detailText})` : ''
+                            }`
+                          : currentTrack.lossless
+                          ? '无损'
+                          : '标准',
+                      ],
+                      ['音频格式', currentTrack.format || (currentTrack.lossless ? 'FLAC' : 'MP3 / AAC')],
+                      [
+                        '码率',
+                        currentTrack.bitrateKbps ? `${currentTrack.bitrateKbps} kbps` : '自动协商',
+                      ],
+                      [
+                        '采样率 / 位深',
+                        `${
+                          currentTrack.sampleRateHz
+                            ? `${(currentTrack.sampleRateHz / 1000).toFixed(1)} kHz`
+                            : '44.1 kHz'
+                        }${currentTrack.bitDepth ? ` / ${currentTrack.bitDepth}-bit` : ''}`,
+                      ],
+                      ['时长', formatMs(durationMs || currentTrack.durationMs)],
+                      ['当前歌词源', activeLyricLabel || '未匹配'],
+                      [
+                        currentTrack.localPath ? '本地路径' : '曲目 ID',
+                        currentTrack.localPath || currentTrack.rawId || currentTrack.id,
+                      ],
+                    ].map(([k, v]) => (
+                      <div
+                        key={k}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          gap: 12,
+                          borderBottom: '1px solid rgba(255,255,255,0.06)',
+                          paddingBottom: 6,
+                        }}
+                      >
+                        <span style={{ color: 'rgba(255,255,255,0.56)', flexShrink: 0 }}>{k}</span>
+                        <span
+                          style={{
+                            color: '#fff',
+                            textAlign: 'right',
+                            wordBreak: 'break-all',
+                            fontFamily: k === '本地路径' || k === '曲目 ID' ? 'monospace' : 'inherit',
+                            fontSize: k === '本地路径' ? 11.5 : 12.5,
+                          }}
+                        >
+                          {v}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+
         {/* TAB 1: VISUAL & LAYOUT */}
         {activeTab === 'visual' && (
           <>
@@ -520,13 +783,15 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
                 />
               </div>
               {waveformSeekbarEnabled && (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
                   {(
                     [
-                      ['bars', '条形'],
-                      ['mirror', '镜像'],
-                      ['line', '折线'],
-                      ['dots', '点阵'],
+                      ['bars', '脉冲条形'],
+                      ['mirror', '镜像声波'],
+                      ['line', '心电折线'],
+                      ['curve', '平滑曲线'],
+                      ['dots', '发光点阵'],
+                      ['ribbon', '流光波带'],
                     ] as const
                   ).map(([id, label]) => (
                     <button
@@ -547,7 +812,6 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
         {/* TAB 2: LYRICS */}
         {activeTab === 'lyrics' && (
           <>
-            {/* Live Lyric Preview Card */}
             <div
               style={{
                 ...sectionBoxStyle,
@@ -702,7 +966,6 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
 
               {eqEnabled && (
                 <>
-                  {/* Real-time SVG Frequency Response Curve */}
                   <div
                     style={{
                       borderRadius: 10,
@@ -785,15 +1048,19 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
             </div>
 
             <div style={sectionBoxStyle}>
-              <div style={subLabelStyle}>声场与输出</div>
-              <div style={rowStyle}>
-                <span>耳机声场融合</span>
-                <div className="melo-player-winui-seg">
+              <div style={subLabelStyle}>声场、空间环绕与输出</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontSize: 13 }}>声场与空间音效</span>
+                <div
+                  className="melo-player-winui-seg"
+                  style={{ width: '100%', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)' }}
+                >
                   {(
                     [
                       ['off', '关'],
                       ['gentle', '柔和'],
                       ['standard', '标准'],
+                      ['spatial', '空间环绕'],
                     ] as const
                   ).map(([id, label]) => (
                     <button

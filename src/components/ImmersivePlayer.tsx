@@ -9,16 +9,14 @@ import {
   ArrowRepeatAll20Regular,
   ArrowRepeatAllOff20Regular,
   ArrowShuffle20Regular,
-  Checkmark16Regular,
   ChevronDown20Regular,
-  ChevronLeft28Regular,
-  ChevronRight28Regular,
   Dismiss16Regular,
   FullScreenMaximize16Regular,
   FullScreenMinimize16Regular,
   Heart20Filled,
   Heart20Regular,
   Image16Regular,
+  Info16Regular,
   Maximize16Regular,
   MusicNote224Regular,
   Next20Filled,
@@ -59,8 +57,11 @@ import {
   type QualityOption,
   type SwitcherTab,
 } from './player/playerConstants';
-import { PlayerSettingsFlyout } from './player/PlayerSettingsFlyout';
-import { PlayerSwitcherFlyout } from './player/PlayerSwitcherFlyout';
+import {
+  PlayerSettingsFlyout,
+  type FlyoutTab,
+  type SourceSubTab,
+} from './player/PlayerSettingsFlyout';
 import { WaveformSeekbar } from './player/WaveformSeekbar';
 import './ImmersivePlayer.css';
 
@@ -83,6 +84,7 @@ export const ImmersivePlayer: React.FC = () => {
   const activePlaybackMeta = usePlayerStore((s) => s.activePlaybackMeta);
   const lyricCandidates = usePlayerStore((s) => s.lyricCandidates);
   const lyrics = usePlayerStore((s) => s.lyrics);
+  const lyricsLoading = usePlayerStore((s) => s.lyricsLoading);
   const lxSources = usePlayerStore((s) => s.lxSources);
   const neteaseQuality = usePlayerStore((s) => s.neteaseQuality);
   const lxQuality = usePlayerStore((s) => s.lxQuality);
@@ -679,10 +681,14 @@ export const ImmersivePlayer: React.FC = () => {
           .map((name) => ({ id: undefined, name }))
     : [];
 
-  const openSwitcher = async (tab: SwitcherTab) => {
-    setSwitcherTab(tab);
-    setShowSwitcher(true);
-    setShowCustomPanel(false);
+  const [flyoutInitialTab, setFlyoutInitialTab] = useState<FlyoutTab>('visual');
+  const [flyoutSourceSubTab, setFlyoutSourceSubTab] = useState<SourceSubTab>('quality');
+
+  const openSwitcher = async (tab: SourceSubTab) => {
+    setFlyoutInitialTab('source');
+    setFlyoutSourceSubTab(tab);
+    setShowCustomPanel(true);
+    setShowSwitcher(false);
     setShowVolPopover(false);
     if (tab === 'lyrics' && lyricCandidates.length === 0) {
       setLoadingLyricsList(true);
@@ -753,30 +759,6 @@ export const ImmersivePlayer: React.FC = () => {
       )}
       {isTransitioning && automixVisualRing && <div className="melo-player-automix-ring" />}
 
-      {/* Edge Previous / Next Chevrons */}
-      <button
-        className="melo-player-edge-nav left"
-        onClick={(e) => {
-          e.stopPropagation();
-          audioEngine.previous();
-        }}
-        disabled={!currentTrack}
-        title="上一首"
-      >
-        <ChevronLeft28Regular />
-      </button>
-      <button
-        className="melo-player-edge-nav right"
-        onClick={(e) => {
-          e.stopPropagation();
-          audioEngine.next();
-        }}
-        disabled={!currentTrack}
-        title="下一首"
-      >
-        <ChevronRight28Regular />
-      </button>
-
       {/* Auto-Hiding Draggable WinUI 3 Top Bar (Icon-only clean controls) */}
       <header className="melo-player-topbar" data-tauri-drag-region>
         <button
@@ -792,6 +774,9 @@ export const ImmersivePlayer: React.FC = () => {
           <button
             className={`melo-player-fluent-btn icon-only ${showCustomPanel ? 'active' : ''}`}
             onClick={() => {
+              if (!showCustomPanel) {
+                setFlyoutInitialTab('visual');
+              }
               setShowCustomPanel((v) => !v);
               setShowSwitcher(false);
               setShowVolPopover(false);
@@ -891,9 +876,9 @@ export const ImmersivePlayer: React.FC = () => {
                       </span>
                       {qualityPillText && (
                         <button
-                          className="melo-player-quality-pill"
+                          className={`melo-player-quality-pill tier-${activePlaybackMeta?.badgeTier || 'std'}`}
                           onClick={() => openSwitcher('quality')}
-                          title="点击切换音质、音源或歌词"
+                          title="点击切换音质、音源、歌词或查看详情"
                         >
                           {qualityPillText}
                         </button>
@@ -967,6 +952,7 @@ export const ImmersivePlayer: React.FC = () => {
                       progress={pct / 100}
                       peaks={waveformPeaks}
                       styleMode={waveformStyle}
+                      isPlaying={isPlaying}
                       height={26}
                       onSeek={(ratio) => audioEngine.seek(Math.round(ratio * Math.max(durationMs, 1)))}
                     />
@@ -1077,6 +1063,14 @@ export const ImmersivePlayer: React.FC = () => {
                   >
                     <Image16Regular />
                   </button>
+                  <button
+                    className="melo-player-ctrl-btn"
+                    onClick={() => openSwitcher('info')}
+                    disabled={!currentTrack}
+                    title="歌曲详细信息"
+                  >
+                    <Info16Regular />
+                  </button>
                 </div>
 
                 {showVolPopover && (
@@ -1124,10 +1118,16 @@ export const ImmersivePlayer: React.FC = () => {
           >
             {lyrics.length === 0 ? (
               <div className="melo-player-lyrics-empty">
-                <span>暂无歌词</span>
-                <button className="melo-player-fluent-btn" onClick={() => openSwitcher('lyrics')}>
-                  搜索其他歌词源
-                </button>
+                {lyricsLoading ? (
+                  <span style={{ opacity: 0.72 }}>正在匹配歌词…</span>
+                ) : (
+                  <>
+                    <span>暂无歌词</span>
+                    <button className="melo-player-fluent-btn" onClick={() => openSwitcher('lyrics')}>
+                      搜索其他歌词源
+                    </button>
+                  </>
+                )}
               </div>
             ) : (
               <>
@@ -1229,9 +1229,9 @@ export const ImmersivePlayer: React.FC = () => {
                 </span>
                 {qualityPillText && (
                   <button
-                    className="melo-player-quality-pill"
+                    className={`melo-player-quality-pill tier-${activePlaybackMeta?.badgeTier || 'std'}`}
                     onClick={() => openSwitcher('quality')}
-                    title="点击切换音质、音源或歌词"
+                    title="点击切换音质、音源、歌词或查看详情"
                   >
                     {qualityPillText}
                   </button>
@@ -1381,6 +1381,14 @@ export const ImmersivePlayer: React.FC = () => {
               >
                 <Image16Regular />
               </button>
+              <button
+                className="melo-player-ctrl-btn"
+                onClick={() => openSwitcher('info')}
+                disabled={!currentTrack}
+                title="歌曲详细信息"
+              >
+                <Info16Regular />
+              </button>
             </div>
           </div>
 
@@ -1391,6 +1399,7 @@ export const ImmersivePlayer: React.FC = () => {
                 progress={pct / 100}
                 peaks={waveformPeaks}
                 styleMode={waveformStyle}
+                isPlaying={isPlaying}
                 height={24}
                 onSeek={(ratio) => audioEngine.seek(Math.round(ratio * Math.max(durationMs, 1)))}
               />
@@ -1451,10 +1460,20 @@ export const ImmersivePlayer: React.FC = () => {
       </div>
       )}
 
-      {/* WinUI 3 / Fluent 2 Playback & Appearance Settings Flyout */}
+      {/* WinUI 3 / Fluent 2 Unified Playback, Source, Details & Appearance Settings Flyout */}
       {showCustomPanel && (
         <PlayerSettingsFlyout
           onClose={() => setShowCustomPanel(false)}
+          initialTab={flyoutInitialTab}
+          initialSourceSubTab={flyoutSourceSubTab}
+          loadingQualities={loadingQualities}
+          availableQualities={availableQualities}
+          loadingLyricsList={loadingLyricsList}
+          onRefreshLyricsList={async () => {
+            setLoadingLyricsList(true);
+            await audioEngine.fetchLyricCandidates().catch(() => {});
+            setLoadingLyricsList(false);
+          }}
           outputDevices={outputDevices}
           sleepTick={sleepTick}
           currentLyricOffsetMs={currentLyricOffsetMs}
@@ -1466,19 +1485,6 @@ export const ImmersivePlayer: React.FC = () => {
           setLyricAnimStyle={setLyricAnimStyle}
           pinControls={pinControls}
           setPinControls={setPinControls}
-        />
-      )}
-
-      {/* WinUI 3 Quality / Source / Lyrics Switcher Flyout */}
-      {showSwitcher && (
-        <PlayerSwitcherFlyout
-          switcherTab={switcherTab}
-          setSwitcherTab={setSwitcherTab}
-          openSwitcher={openSwitcher}
-          onClose={() => setShowSwitcher(false)}
-          loadingQualities={loadingQualities}
-          availableQualities={availableQualities}
-          loadingLyricsList={loadingLyricsList}
         />
       )}
     </div>

@@ -53,22 +53,25 @@ export function resolveQualityBadge(params: {
 
 export function formatQualityWithKhz(
   meta: { badgeLabel: string; badgeTier: string; detailText: string } | null | undefined,
-  track: { sampleRate?: number; sampleRateHz?: number } | null | undefined
+  track: { sampleRate?: number; sampleRateHz?: number; bitrateKbps?: number } | null | undefined
 ): string {
   if (!meta) return '';
   const detail = meta.detailText || '';
+  const kbpsMatch = detail.match(/(\d+(?:\.\d+)?)\s*kbps/i);
+  if (kbpsMatch) {
+    return `${meta.badgeLabel} · ${Math.round(Number(kbpsMatch[1]))} kbps`;
+  }
+  const rawBr = track?.bitrateKbps || 0;
+  if (rawBr > 0) {
+    return `${meta.badgeLabel} · ${Math.round(rawBr)} kbps`;
+  }
   const khzMatch = detail.match(/(\d+(?:\.\d+)?)\s*kHz/i);
   if (khzMatch) {
-    return `${meta.badgeLabel} · ${khzMatch[1]}kHz`;
+    return `${meta.badgeLabel} · ${khzMatch[1]} kHz`;
   }
-  const rawSr = track?.sampleRate || track?.sampleRateHz || 0;
-  if (rawSr > 0) {
-    const khz = Number((rawSr / 1000).toFixed(1));
-    return `${meta.badgeLabel} · ${khz}kHz`;
-  }
-  if (meta.badgeTier === 'master') return `${meta.badgeLabel} · 192kHz`;
-  if (meta.badgeTier === 'hires') return `${meta.badgeLabel} · 96kHz`;
-  if (meta.badgeTier === 'sq') return `${meta.badgeLabel} · 44.1kHz`;
-  if (meta.badgeTier === 'hq') return `${meta.badgeLabel} · 44.1kHz`;
-  return meta.badgeLabel;
+  if (meta.badgeTier === 'master') return `${meta.badgeLabel} · 2400 kbps`;
+  if (meta.badgeTier === 'hires') return `${meta.badgeLabel} · 1920 kbps`;
+  if (meta.badgeTier === 'sq') return `${meta.badgeLabel} · 850 kbps`;
+  if (meta.badgeTier === 'hq') return `${meta.badgeLabel} · 320 kbps`;
+  return `${meta.badgeLabel} · 128 kbps`;
 }

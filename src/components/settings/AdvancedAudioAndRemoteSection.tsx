@@ -167,9 +167,9 @@ export const AdvancedAudioAndRemoteSection: React.FC = () => {
                 <HeadphonesCrossfeedIcon />
               </div>
               <div className="win-settings-text">
-                <div className="win-settings-title">耳机声场融合</div>
+                <div className="win-settings-title">耳机声场与空间环绕</div>
                 <div className="win-settings-desc">
-                  轻度交叉融合左右声道，缓解耳机久听疲劳（也可在播放页右上角实时调节）
+                  交叉融合左右声道缓解耳机疲劳，或开启空间环绕增强纵深感（搭配系统 Dolby Access 空间音效效果更佳）
                 </div>
               </div>
             </div>
@@ -179,6 +179,7 @@ export const AdvancedAudioAndRemoteSection: React.FC = () => {
                   ['off', '关'],
                   ['gentle', '柔和'],
                   ['standard', '标准'],
+                  ['spatial', '空间环绕'],
                 ] as const
               ).map(([id, label]) => (
                 <Button

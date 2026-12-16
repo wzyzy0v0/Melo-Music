@@ -14,7 +14,7 @@ import { usePlayerStore } from '../../store/playerStore';
 import type { PlaylistSummary, Track } from '../../types/music';
 import { TrackTable } from '../TrackTable';
 
-type NcmTab = 'daily' | 'playlists' | 'toplists' | 'recommend' | 'fm';
+type NcmTab = 'daily' | 'playlists' | 'cloud' | 'toplists' | 'recommend' | 'fm';
 
 export const NeteaseView: React.FC = () => {
   const neteaseProfile = usePlayerStore((s) => s.neteaseProfile);
@@ -33,6 +33,8 @@ export const NeteaseView: React.FC = () => {
   const [subTab, setSubTab] = useState<NcmTab>(neteaseProfile ? 'daily' : 'toplists');
   const [toplists, setToplists] = useState<PlaylistSummary[]>([]);
   const [fmSongs, setFmSongs] = useState<Track[]>([]);
+  const [cloudSongs, setCloudSongs] = useState<Track[]>([]);
+  const [cloudLoading, setCloudLoading] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const [qrImg, setQrImg] = useState('');
@@ -59,17 +61,29 @@ export const NeteaseView: React.FC = () => {
     }
   }, []);
 
+  const refreshCloudSongs = async () => {
+    setCloudLoading(true);
+    try {
+      const res = await neteaseApi.cloud(200, 0).catch(() => ({ songs: [] as Track[], count: 0 }));
+      setCloudSongs(res.songs || []);
+    } finally {
+      setCloudLoading(false);
+    }
+  };
+
   const refreshUserContent = async (uid: number) => {
     setLoading(true);
     try {
-      const [daily, pls, fm] = await Promise.all([
+      const [daily, pls, fm, cloud] = await Promise.all([
         neteaseApi.recommendSongs().catch(() => ({ songs: [] })),
         neteaseApi.userPlaylists(uid).catch(() => []),
         neteaseApi.personalFm().catch(() => ({ songs: [] })),
+        neteaseApi.cloud(200, 0).catch(() => ({ songs: [] as Track[], count: 0 })),
       ]);
       setNeteaseDailySongs(daily.songs || []);
       setNeteasePlaylists(pls || []);
       setFmSongs(fm.songs || []);
+      setCloudSongs(cloud.songs || []);
     } finally {
       setLoading(false);
     }
@@ -145,6 +159,7 @@ export const NeteaseView: React.FC = () => {
     setNeteasePlaylists([]);
     setNeteaseDailySongs([]);
     setFmSongs([]);
+    setCloudSongs([]);
     showToast('已退出登录');
   };
 
@@ -315,9 +330,19 @@ export const NeteaseView: React.FC = () => {
 
       {/* Rich Tabs */}
       <div style={{ marginBottom: 16 }}>
-        <TabList selectedValue={subTab} onTabSelect={(_, d) => setSubTab(d.value as NcmTab)}>
+        <TabList
+          selectedValue={subTab}
+          onTabSelect={(_, d) => {
+            const next = d.value as NcmTab;
+            setSubTab(next);
+            if (next === 'cloud' && cloudSongs.length === 0 && neteaseProfile) {
+              refreshCloudSongs();
+            }
+          }}
+        >
           {neteaseProfile && <Tab value="daily">每日推荐 ({neteaseDailySongs.length})</Tab>}
           {neteaseProfile && <Tab value="playlists">我的歌单 ({neteasePlaylists.length})</Tab>}
+          {neteaseProfile && <Tab value="cloud">音乐云盘 ({cloudSongs.length})</Tab>}
           <Tab value="toplists">热门榜单</Tab>
           <Tab value="recommend">推荐歌单</Tab>
           {neteaseProfile && <Tab value="fm">私人 FM</Tab>}
@@ -331,6 +356,29 @@ export const NeteaseView: React.FC = () => {
         />
       )}
       {subTab === 'playlists' && renderPlaylistGrid(neteasePlaylists)}
+      {subTab === 'cloud' && (
+        <div>
+          <div style={{ marginBottom: 12, display: 'flex', gap: 8 }}>
+            <Button appearance="secondary" size="small" disabled={cloudLoading} onClick={refreshCloudSongs}>
+              {cloudLoading ? '刷新中…' : '刷新云盘'}
+            </Button>
+            {cloudSongs.length > 0 && (
+              <Button
+                appearance="primary"
+                size="small"
+                icon={<Play20Filled />}
+                onClick={() => audioEngine.playTrack(cloudSongs[0], cloudSongs)}
+              >
+                播放全部 ({cloudSongs.length})
+              </Button>
+            )}
+          </div>
+          <TrackTable
+            tracks={cloudSongs}
+            emptyText={cloudLoading ? '正在加载音乐云盘…' : '音乐云盘里还没有歌曲'}
+          />
+        </div>
+      )}
       {subTab === 'toplists' && renderPlaylistGrid(toplists)}
       {subTab === 'recommend' && renderPlaylistGrid(neteaseRecommendPlaylists)}
       {subTab === 'fm' && (

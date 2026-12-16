@@ -27,7 +27,7 @@ export const EQ_PRESETS: Record<Exclude<EqPresetId, 'custom'>, { label: string; 
   studio: { label: '监听', gains: [0.5, 0, -0.5, 0, 0.5, 0.5, 0, 0.5, 1, 0.5] },
 };
 
-export type CrossfeedMode = 'off' | 'gentle' | 'standard';
+export type CrossfeedMode = 'off' | 'gentle' | 'standard' | 'spatial';
 
 export interface EqAndCrossfeedRack {
   input: GainNode;
@@ -130,10 +130,22 @@ export function createEqAndCrossfeedRack(ctx: AudioContext): EqAndCrossfeedRack 
         directR.gain.setTargetAtTime(0.88, now, 0.04);
         crossLtoR.gain.setTargetAtTime(0.22, now, 0.04);
         crossRtoL.gain.setTargetAtTime(0.22, now, 0.04);
+      } else if (mode === 'spatial') {
+        // Spatial surround widening: subtle phase/delay depth + warm low-mid cross-bleed
+        lpL.frequency.setTargetAtTime(1400, now, 0.04);
+        lpR.frequency.setTargetAtTime(1400, now, 0.04);
+        delayL.delayTime.setTargetAtTime(0.00055, now, 0.04);
+        delayR.delayTime.setTargetAtTime(0.00072, now, 0.04);
+        directL.gain.setTargetAtTime(0.92, now, 0.04);
+        directR.gain.setTargetAtTime(0.92, now, 0.04);
+        crossLtoR.gain.setTargetAtTime(0.28, now, 0.04);
+        crossRtoL.gain.setTargetAtTime(0.28, now, 0.04);
       } else {
         // Classic BS2B 700Hz / 4.5dB crossfeed
         lpL.frequency.setTargetAtTime(700, now, 0.04);
         lpR.frequency.setTargetAtTime(700, now, 0.04);
+        delayL.delayTime.setTargetAtTime(0.00026, now, 0.04);
+        delayR.delayTime.setTargetAtTime(0.00026, now, 0.04);
         directL.gain.setTargetAtTime(0.82, now, 0.04);
         directR.gain.setTargetAtTime(0.82, now, 0.04);
         crossLtoR.gain.setTargetAtTime(0.36, now, 0.04);

@@ -61,7 +61,7 @@ import {
   StorageGaugeIcon,
 } from '../icons/CustomIcons';
 
-const APP_VERSION = '1.2.2';
+const APP_VERSION = '1.2.3';
 
 const OPEN_SOURCE_CREDITS: Array<{ name: string; url: string }> = [
   { name: 'Tauri 2', url: 'https://github.com/tauri-apps/tauri' },
@@ -509,11 +509,7 @@ export const SettingsView: React.FC = () => {
   };
 
   const handleCheckUpdate = async () => {
-    const repo = githubRepo.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/$/, '');
-    if (!repo || !repo.includes('/')) {
-      setUpdateResult({ status: 'error', text: '请先填入正确的 GitHub 仓库（如 owner/repo）' });
-      return;
-    }
+    const repo = 'wzyzy0v0/Melo-Music';
     setCheckingUpdate(true);
     setUpdateResult(null);
     try {
@@ -561,6 +557,8 @@ export const SettingsView: React.FC = () => {
       ? '无损 (SQ FLAC)'
       : neteaseQuality === 'hires'
       ? 'Hi-Res'
+      : neteaseQuality === 'sky'
+      ? '沉浸环绕声 (杜比/空间)'
       : '超清母带';
 
   const lxQualityLabel =
@@ -658,7 +656,7 @@ export const SettingsView: React.FC = () => {
 
               <SettingsCard
                 icon={<Info20Regular />}
-                title="GitHub 仓库"
+                title="官方网站与开源仓库"
                 description={
                   updateResult ? (
                     <span
@@ -674,18 +672,11 @@ export const SettingsView: React.FC = () => {
                       {updateResult.text}
                     </span>
                   ) : (
-                    '用于检查新版本 Release'
+                    'wzy0v0.fun/#/melo · github.com/wzyzy0v0/Melo-Music'
                   )
                 }
                 control={
                   <>
-                    <Input
-                      style={{ width: 240 }}
-                      size="small"
-                      placeholder="owner/repo"
-                      value={githubRepo}
-                      onChange={(_, d) => setGithubRepo(d.value)}
-                    />
                     {updateResult?.url && (
                       <Button
                         appearance="primary"
@@ -696,12 +687,20 @@ export const SettingsView: React.FC = () => {
                       </Button>
                     )}
                     <Button
+                      appearance="secondary"
+                      size="small"
+                      icon={<Open16Regular />}
+                      onClick={() => handleOpenExternal('https://wzy0v0.fun/#/melo')}
+                    >
+                      官方网站
+                    </Button>
+                    <Button
                       appearance="subtle"
                       size="small"
                       icon={<Open16Regular />}
-                      onClick={() => handleOpenExternal(`https://github.com/${githubRepo.trim()}`)}
+                      onClick={() => handleOpenExternal('https://github.com/wzyzy0v0/Melo-Music')}
                     >
-                      打开仓库
+                      GitHub 仓库
                     </Button>
                   </>
                 }
@@ -1129,6 +1128,7 @@ export const SettingsView: React.FC = () => {
                       <Option value="exhigh">极高 (HQ 320k)</Option>
                       <Option value="lossless">无损 (SQ FLAC)</Option>
                       <Option value="hires">Hi-Res</Option>
+                      <Option value="sky">沉浸环绕声 (杜比/空间)</Option>
                       <Option value="jymaster">超清母带</Option>
                     </Dropdown>
                   }

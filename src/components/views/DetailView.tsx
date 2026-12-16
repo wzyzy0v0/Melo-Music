@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Tab, TabList } from '@fluentui/react-components';
 import {
+  ArrowExportUp20Regular,
   ArrowLeft20Regular,
   ArrowRepeatAll20Regular,
   ArrowShuffle20Regular,
@@ -23,6 +24,7 @@ export const DetailView: React.FC = () => {
   const localPlaylists = usePlayerStore((s) => s.localPlaylists);
   const pinnedPlaylists = usePlayerStore((s) => s.pinnedPlaylists);
   const togglePinPlaylist = usePlayerStore((s) => s.togglePinPlaylist);
+  const importCrossPlaylist = usePlayerStore((s) => s.importCrossPlaylist);
   const setPlayMode = usePlayerStore((s) => s.setPlayMode);
   const showToast = usePlayerStore((s) => s.showToast);
 
@@ -346,6 +348,32 @@ export const DetailView: React.FC = () => {
                 >
                   {isPinned ? <Pin20Filled /> : <Pin20Regular />}
                   <span>{isPinned ? '已固定' : '固定到侧栏'}</span>
+                </button>
+              )}
+              {isPlaylist && detailTarget.source !== 'local' && songs.length > 0 && (
+                <button
+                  style={pillBtnStyle}
+                  onClick={() => {
+                    const platformLabel =
+                      detailTarget.source === 'netease'
+                        ? '网易云'
+                        : detailTarget.source === 'qq'
+                        ? 'QQ 音乐'
+                        : detailTarget.source === 'apple'
+                        ? 'Apple Music'
+                        : '跨源';
+                    const saved = importCrossPlaylist({
+                      name: title || detailTarget.name,
+                      tracks: songs,
+                      coverUrl: coverUrl || detailTarget.coverUrl,
+                      description: desc || subtitle,
+                      sourcePlatform: platformLabel,
+                    });
+                    showToast(`已导出到跨源歌单「${saved.name}」（共 ${saved.tracks.length} 首）`);
+                  }}
+                >
+                  <ArrowExportUp20Regular />
+                  <span>导出到跨源歌单</span>
                 </button>
               )}
             </div>

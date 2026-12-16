@@ -38,7 +38,7 @@ export interface LastFmConfig {
   sessionKey: string;
 }
 
-export type WaveformStyle = 'bars' | 'mirror' | 'line' | 'dots';
+export type WaveformStyle = 'bars' | 'mirror' | 'line' | 'curve' | 'dots' | 'ribbon';
 export type SpectrumStyle = 'bars' | 'wave' | 'dots' | 'mirror';
 export type GuestDjMode = 'off' | 'similar-artist' | 'forgotten' | 'shuffle-library';
 

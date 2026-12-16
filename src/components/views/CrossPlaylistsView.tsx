@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Button, Checkbox, Dropdown, Input, Option, Spinner, Textarea } from '@fluentui/react-components';
 import {
-  Add20Regular,
+  Add16Regular,
+  ArrowDownload16Regular,
   ArrowDownload20Regular,
   ArrowExportUp20Regular,
   ArrowRepeatAll20Regular,
@@ -14,7 +15,7 @@ import {
   MusicNote220Regular,
   Pin20Filled,
   Pin20Regular,
-  Sparkle20Regular,
+  Sparkle16Regular,
 } from '@fluentui/react-icons';
 import { save } from '@tauri-apps/plugin-dialog';
 import { isTauri, playlistImportApi, writeTextFileNative } from '../../services/api';
@@ -613,50 +614,103 @@ export const CrossPlaylistsView: React.FC = () => {
         }}
       >
         <h2 style={{ margin: 0, fontSize: 22 }}>跨源歌单</h2>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <Button
-            appearance="primary"
-            size="small"
-            icon={<ArrowDownload20Regular />}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
             onClick={() => {
               setImportOpen((v) => !v);
               setCreating(false);
-            }}
-          >
-            一键导入平台歌单
-          </Button>
-          <Button
-            appearance="secondary"
-            size="small"
-            icon={<Add20Regular />}
-            onClick={() => {
-              setCreating((v) => !v);
-              setImportOpen(false);
               setSmartCreating(false);
             }}
-          >
-            新建歌单
-          </Button>
-          <Button
-            appearance="secondary"
-            size="small"
-            icon={<FilterPlaylistIcon />}
-            onClick={() => {
-              setSmartCreating((v) => !v);
-              setImportOpen(false);
-              setCreating(false);
+            style={{
+              height: 34,
+              padding: '0 14px',
+              borderRadius: 999,
+              border: 'none',
+              background: 'var(--win-accent)',
+              color: '#fff',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 12.5,
+              fontWeight: 600,
+              cursor: 'pointer',
+              boxShadow: '0 2px 8px rgba(0, 120, 212, 0.24)',
             }}
           >
-            规则歌单
-          </Button>
-          <Button
-            appearance="secondary"
-            size="small"
-            icon={<Sparkle20Regular />}
-            onClick={() => setAiModalOpen(true)}
+            <ArrowDownload16Regular />
+            <span>导入平台歌单</span>
+          </button>
+
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              padding: 3,
+              borderRadius: 999,
+              background: 'var(--win-card-bg)',
+              border: '1px solid var(--win-stroke)',
+              gap: 2,
+            }}
           >
-            AI 建单
-          </Button>
+            {(
+              [
+                {
+                  key: 'create',
+                  label: '新建歌单',
+                  active: creating,
+                  icon: <Add16Regular />,
+                  onClick: () => {
+                    setCreating((v) => !v);
+                    setImportOpen(false);
+                    setSmartCreating(false);
+                  },
+                },
+                {
+                  key: 'smart',
+                  label: '规则歌单',
+                  active: smartCreating,
+                  icon: <FilterPlaylistIcon width={15} height={15} strokeWidth={1.6} />,
+                  onClick: () => {
+                    setSmartCreating((v) => !v);
+                    setImportOpen(false);
+                    setCreating(false);
+                  },
+                },
+                {
+                  key: 'ai',
+                  label: 'AI 建单',
+                  active: aiModalOpen,
+                  icon: <Sparkle16Regular />,
+                  onClick: () => setAiModalOpen(true),
+                },
+              ] as const
+            ).map((btn) => (
+              <button
+                key={btn.key}
+                type="button"
+                onClick={btn.onClick}
+                style={{
+                  height: 28,
+                  padding: '0 12px',
+                  borderRadius: 999,
+                  border: 'none',
+                  background: btn.active ? 'var(--win-nav-active)' : 'transparent',
+                  color: btn.active ? 'var(--win-accent)' : 'var(--win-text-primary)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  fontSize: 12.5,
+                  fontWeight: btn.active ? 600 : 500,
+                  cursor: 'pointer',
+                  transition: 'background 140ms ease, color 140ms ease',
+                }}
+              >
+                <span style={{ display: 'inline-flex', opacity: btn.active ? 1 : 0.78 }}>{btn.icon}</span>
+                <span>{btn.label}</span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

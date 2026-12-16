@@ -517,6 +517,7 @@ export interface PlayerStore {
   activePlaybackLabel: string;
   activePlaybackMeta: PlaybackMetaBadge | null;
   activeLyricLabel: string;
+  lyricsLoading: boolean;
   lyricCandidates: LyricCandidate[];
   lyrics: LyricLine[];
   showTranslation: boolean;
@@ -691,6 +692,7 @@ export interface PlayerStore {
   setActiveLyricLabel: (label: string) => void;
   setLyricCandidates: (items: LyricCandidate[]) => void;
   setLyrics: (lines: LyricLine[]) => void;
+  setLyricsLoading: (loading: boolean) => void;
   setShowTranslation: (v: boolean) => void;
   setShowRoman: (v: boolean) => void;
   setLyricFontSize: (size: number) => void;
@@ -840,6 +842,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   activePlaybackLabel: '',
   activePlaybackMeta: null,
   activeLyricLabel: '自动匹配',
+  lyricsLoading: false,
   lyricCandidates: [],
   lyrics: [],
   showTranslation: initialPrefs.showTranslation ?? true,
@@ -1640,6 +1643,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   setActiveLyricLabel: (activeLyricLabel) => set({ activeLyricLabel }),
   setLyricCandidates: (lyricCandidates) => set({ lyricCandidates }),
   setLyrics: (lyrics) => set({ lyrics }),
+  setLyricsLoading: (lyricsLoading) => set({ lyricsLoading }),
   setShowTranslation: (showTranslation) => {
     savePrefs({ showTranslation });
     set({ showTranslation });

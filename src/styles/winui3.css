@@ -929,50 +929,48 @@ body,
   vertical-align: middle;
 }
 
-.q-badge.master {
-  background: rgba(245, 158, 11, 0.16);
-  color: #b45309;
-  border: 1px solid rgba(245, 158, 11, 0.42);
-}
-
+.q-badge.master,
 .q-badge.hires {
-  background: rgba(234, 179, 8, 0.16);
-  color: #a16207;
-  border: 1px solid rgba(234, 179, 8, 0.42);
+  background: linear-gradient(135deg, #1a1711 0%, #2a2214 100%);
+  color: #f5d07a;
+  border: 1px solid rgba(217, 170, 74, 0.65);
 }
 
 .q-badge.sq {
-  background: rgba(16, 185, 129, 0.13);
-  color: #059669;
-  border: 1px solid rgba(16, 185, 129, 0.34);
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, 0.44);
 }
 
 .q-badge.hq {
-  background: rgba(14, 165, 233, 0.13);
-  color: #0284c7;
-  border: 1px solid rgba(14, 165, 233, 0.34);
-}
-
-[data-theme='dark'] .q-badge.master {
-  color: #fbbf24;
-}
-
-[data-theme='dark'] .q-badge.hires {
-  color: #facc15;
-}
-
-[data-theme='dark'] .q-badge.sq {
-  color: #34d399;
-}
-
-[data-theme='dark'] .q-badge.hq {
-  color: #60cdff;
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+  border: 1px solid rgba(16, 185, 129, 0.36);
 }
 
 .q-badge.std {
-  background: rgba(148, 163, 184, 0.15);
-  color: var(--win-text-secondary);
-  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(59, 130, 246, 0.14);
+  color: #2563eb;
+  border: 1px solid rgba(59, 130, 246, 0.34);
+}
+
+[data-theme='dark'] .q-badge.master,
+[data-theme='dark'] .q-badge.hires {
+  background: linear-gradient(135deg, #14110c 0%, #292112 100%);
+  color: #fcd378;
+  border-color: rgba(234, 186, 86, 0.68);
+}
+
+[data-theme='dark'] .q-badge.sq {
+  color: #fbbf24;
+}
+
+[data-theme='dark'] .q-badge.hq {
+  color: #34d399;
+}
+
+[data-theme='dark'] .q-badge.std {
+  color: #60a5fa;
 }
 
 /* Home Bento Layout */

@@ -11,22 +11,37 @@ pub struct WasapiExclusiveProbe {
 }
 
 #[cfg(target_os = "windows")]
+#[repr(C, packed)]
+struct WaveFormatExtensible {
+    format: windows::Win32::Media::Audio::WAVEFORMATEX,
+    valid_bits_per_sample: u16,
+    channel_mask: u32,
+    sub_format: windows::core::GUID,
+}
+
+#[cfg(target_os = "windows")]
 pub fn probe_wasapi_exclusive(
     device_id: Option<String>,
     sample_rate_hz: Option<u32>,
     bit_depth: Option<u16>,
 ) -> WasapiExclusiveProbe {
-    use windows::core::PCWSTR;
+    use windows::core::{GUID, PCWSTR};
     use windows::Win32::Media::Audio::{
         eConsole, eRender, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator,
         AUDCLNT_SHAREMODE_EXCLUSIVE, WAVEFORMATEX, WAVE_FORMAT_PCM,
     };
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
     };
 
-    let sr = sample_rate_hz.unwrap_or(44100).clamp(44100, 192000);
-    let bits = match bit_depth.unwrap_or(24) {
+    // KSDATAFORMAT_SUBTYPE_PCM = {00000001-0000-0010-8000-00aa00389b71}
+    const KSDATAFORMAT_SUBTYPE_PCM: GUID =
+        GUID::from_u128(0x00000001_0000_0010_8000_00aa00389b71);
+    const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
+    const SPEAKER_STEREO: u32 = 0x3;
+
+    let req_sr = sample_rate_hz.unwrap_or(44100).clamp(44100, 192000);
+    let req_bits = match bit_depth.unwrap_or(24) {
         16 => 16u16,
         32 => 32u16,
         _ => 24u16,
@@ -41,8 +56,8 @@ pub fn probe_wasapi_exclusive(
                     return WasapiExclusiveProbe {
                         supported: false,
                         device_name: "未知设备".to_string(),
-                        sample_rate_hz: sr,
-                        bit_depth: bits,
+                        sample_rate_hz: req_sr,
+                        bit_depth: req_bits,
                         message: format!("无法初始化 Core Audio: {}", err),
                     };
                 }
@@ -67,8 +82,8 @@ pub fn probe_wasapi_exclusive(
                 return WasapiExclusiveProbe {
                     supported: false,
                     device_name: "未检测到输出设备".to_string(),
-                    sample_rate_hz: sr,
-                    bit_depth: bits,
+                    sample_rate_hz: req_sr,
+                    bit_depth: req_bits,
                     message: format!("未找到可用音频端点: {}", err),
                 };
             }
@@ -80,70 +95,135 @@ pub fn probe_wasapi_exclusive(
                 return WasapiExclusiveProbe {
                     supported: false,
                     device_name: "当前默认设备".to_string(),
-                    sample_rate_hz: sr,
-                    bit_depth: bits,
+                    sample_rate_hz: req_sr,
+                    bit_depth: req_bits,
                     message: format!("无法激活 WASAPI 音频客户端: {}", err),
                 };
             }
         };
 
-        let channels = 2u16;
-        let block_align = channels * (bits / 8);
-        let fmt = WAVEFORMATEX {
-            wFormatTag: WAVE_FORMAT_PCM as u16,
-            nChannels: channels,
-            nSamplesPerSec: sr,
-            nAvgBytesPerSec: sr * (block_align as u32),
-            nBlockAlign: block_align,
-            wBitsPerSample: bits,
-            cbSize: 0,
-        };
-
-        let hr = client.IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &fmt, None);
-        if hr.is_ok() {
-            WasapiExclusiveProbe {
-                supported: true,
-                device_name: "当前选定音频设备".to_string(),
-                sample_rate_hz: sr,
-                bit_depth: bits,
-                message: format!(
-                    "硬件支持 WASAPI 独占直通 ({}-bit / {} kHz)",
-                    bits,
-                    sr as f32 / 1000.0
-                ),
+        // 1. Query native MixFormat to discover the device's preferred sample rate & channel count
+        let mut native_sr: u32 = 48000;
+        let mut native_ch: u16 = 2;
+        if let Ok(mix_ptr) = client.GetMixFormat() {
+            if !mix_ptr.is_null() {
+                let mix = *mix_ptr;
+                if mix.nSamplesPerSec >= 44100 {
+                    native_sr = mix.nSamplesPerSec;
+                }
+                if mix.nChannels >= 1 && mix.nChannels <= 8 {
+                    native_ch = mix.nChannels;
+                }
+                // Try the device's own mix format directly first
+                if client
+                    .IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, mix_ptr, None)
+                    .is_ok()
+                {
+                    let bits = mix.wBitsPerSample;
+                    CoTaskMemFree(Some(mix_ptr as *const _));
+                    return WasapiExclusiveProbe {
+                        supported: true,
+                        device_name: "当前选定音频设备".to_string(),
+                        sample_rate_hz: native_sr,
+                        bit_depth: bits,
+                        message: format!(
+                            "硬件支持 WASAPI 独占直通 ({}-bit / {} kHz)",
+                            bits,
+                            native_sr as f32 / 1000.0
+                        ),
+                    };
+                }
+                CoTaskMemFree(Some(mix_ptr as *const _));
             }
-        } else {
-            // Try fallback 16-bit / 48kHz probe
-            let fb_align = channels * 2;
-            let fb = WAVEFORMATEX {
+        }
+
+        // 2. Probe WAVEFORMATEXTENSIBLE PCM (covers 24-in-32 container, 32-bit, 24-packed, 16-bit)
+        let sr_list: Vec<u32> = {
+            let mut v = vec![req_sr, native_sr, 48000, 44100];
+            v.dedup();
+            v
+        };
+        let bit_configs: [(u16, u16); 4] = [
+            (32, 24), // 24-bit padded in 32-bit container (most USB DACs & Windows drivers!)
+            (32, 32), // 32-bit integer PCM
+            (24, 24), // 24-bit packed PCM
+            (16, 16), // 16-bit CD/DVD PCM
+        ];
+
+        for &cand_sr in &sr_list {
+            for &(container_bits, valid_bits) in &bit_configs {
+                let ch = if native_ch >= 2 { 2 } else { native_ch };
+                let block_align = ch * (container_bits / 8);
+                let ext = WaveFormatExtensible {
+                    format: WAVEFORMATEX {
+                        wFormatTag: WAVE_FORMAT_EXTENSIBLE,
+                        nChannels: ch,
+                        nSamplesPerSec: cand_sr,
+                        nAvgBytesPerSec: cand_sr * (block_align as u32),
+                        nBlockAlign: block_align,
+                        wBitsPerSample: container_bits,
+                        cbSize: 22,
+                    },
+                    valid_bits_per_sample: valid_bits,
+                    channel_mask: if ch == 2 { SPEAKER_STEREO } else { 0x4 },
+                    sub_format: KSDATAFORMAT_SUBTYPE_PCM,
+                };
+                let ptr = (&ext as *const WaveFormatExtensible) as *const WAVEFORMATEX;
+                if client
+                    .IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, ptr, None)
+                    .is_ok()
+                {
+                    return WasapiExclusiveProbe {
+                        supported: true,
+                        device_name: "当前选定音频设备".to_string(),
+                        sample_rate_hz: cand_sr,
+                        bit_depth: valid_bits,
+                        message: format!(
+                            "硬件支持 WASAPI 独占直通 ({}-bit / {} kHz)",
+                            valid_bits,
+                            cand_sr as f32 / 1000.0
+                        ),
+                    };
+                }
+            }
+        }
+
+        // 3. Fallback: classic WAVE_FORMAT_PCM 16-bit
+        for &cand_sr in &sr_list {
+            let ch = 2u16;
+            let block_align = ch * 2;
+            let fmt = WAVEFORMATEX {
                 wFormatTag: WAVE_FORMAT_PCM as u16,
-                nChannels: channels,
-                nSamplesPerSec: 48000,
-                nAvgBytesPerSec: 48000 * (fb_align as u32),
-                nBlockAlign: fb_align,
+                nChannels: ch,
+                nSamplesPerSec: cand_sr,
+                nAvgBytesPerSec: cand_sr * (block_align as u32),
+                nBlockAlign: block_align,
                 wBitsPerSample: 16,
                 cbSize: 0,
             };
             if client
-                .IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &fb, None)
+                .IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &fmt, None)
                 .is_ok()
             {
-                WasapiExclusiveProbe {
+                return WasapiExclusiveProbe {
                     supported: true,
                     device_name: "当前选定音频设备".to_string(),
-                    sample_rate_hz: 48000,
+                    sample_rate_hz: cand_sr,
                     bit_depth: 16,
-                    message: "硬件支持 WASAPI 独占直通 (16-bit / 48 kHz)".to_string(),
-                }
-            } else {
-                WasapiExclusiveProbe {
-                    supported: false,
-                    device_name: "当前选定音频设备".to_string(),
-                    sample_rate_hz: sr,
-                    bit_depth: bits,
-                    message: "该设备当前未允许独占模式（请检查 Windows 声音高级设置中的「允许应用程序独占控制该设备」）".to_string(),
-                }
+                    message: format!(
+                        "硬件支持 WASAPI 独占直通 (16-bit / {} kHz)",
+                        cand_sr as f32 / 1000.0
+                    ),
+                };
             }
+        }
+
+        WasapiExclusiveProbe {
+            supported: false,
+            device_name: "当前选定音频设备".to_string(),
+            sample_rate_hz: native_sr,
+            bit_depth: req_bits,
+            message: "当前音频设备驱动拒绝独占模式（部分蓝牙或虚拟声卡仅支持共享模式），已自动使用系统高质量输出".to_string(),
         }
     }
 }
@@ -156,9 +236,9 @@ pub fn probe_wasapi_exclusive(
 ) -> WasapiExclusiveProbe {
     WasapiExclusiveProbe {
         supported: false,
-        device_name: "Unsupported OS".to_string(),
+        device_name: "非 Windows 平台".to_string(),
         sample_rate_hz: sample_rate_hz.unwrap_or(44100),
         bit_depth: bit_depth.unwrap_or(16),
-        message: "WASAPI 独占仅支持 Windows".to_string(),
+        message: "仅 Windows 平台支持硬件直通检测".to_string(),
     }
 }

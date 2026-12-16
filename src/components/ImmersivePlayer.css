@@ -652,14 +652,40 @@
   background: rgba(255, 255, 255, 0.12);
   color: rgba(255, 255, 255, 0.92);
   font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
+  font-weight: 700;
+  padding: 2px 7px;
   border-radius: 4px;
   cursor: pointer;
+  transition: filter 120ms ease, transform 120ms ease;
+}
+
+.melo-player-quality-pill.tier-std {
+  background: rgba(59, 130, 246, 0.24);
+  color: #93c5fd;
+  border-color: rgba(96, 165, 250, 0.5);
+}
+
+.melo-player-quality-pill.tier-hq {
+  background: rgba(16, 185, 129, 0.24);
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.5);
+}
+
+.melo-player-quality-pill.tier-sq {
+  background: rgba(245, 158, 11, 0.24);
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.55);
+}
+
+.melo-player-quality-pill.tier-hires,
+.melo-player-quality-pill.tier-master {
+  background: linear-gradient(135deg, rgba(18, 15, 10, 0.92) 0%, rgba(44, 34, 18, 0.92) 100%);
+  color: #fcd378;
+  border-color: rgba(234, 186, 86, 0.72);
 }
 
 .melo-player-quality-pill:hover {
-  background: rgba(255, 255, 255, 0.16);
+  filter: brightness(1.12);
 }
 
 .melo-player-dock-controls {
@@ -669,12 +695,13 @@
 }
 
 .melo-player-ctrl-btn {
+  position: relative;
   width: 32px;
   height: 32px;
   border-radius: 6px;
   border: none;
   background: transparent;
-  color: rgba(255, 255, 255, 0.84);
+  color: rgba(255, 255, 255, 0.8);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -683,13 +710,25 @@
 }
 
 .melo-player-ctrl-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.08);
   color: #fff;
 }
 
 .melo-player-ctrl-btn.active {
   color: #ffffff;
-  background: rgba(255, 255, 255, 0.16);
+  background: transparent;
+}
+
+.melo-player-ctrl-btn.active::after {
+  content: '';
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.72);
 }
 
 .melo-player-play-btn {

@@ -19,12 +19,12 @@ describe('quality badge resolver', () => {
     });
   });
 
-  it('formats kHz cleanly from sampleRate', () => {
+  it('formats bitrate cleanly with lowercase kbps unit', () => {
     const label = formatQualityWithKhz(
       { badgeLabel: 'SQ', badgeTier: 'sq', detailText: 'FLAC 920 kbps' },
       { sampleRate: 44100 }
     );
-    expect(label).toBe('SQ · 44.1kHz');
+    expect(label).toBe('SQ · 920 kbps');
   });
 });
 

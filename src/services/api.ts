@@ -801,6 +801,10 @@ export const neteaseApi = {
     return (res.playlists || []).map((p) => ({ ...p, source: 'netease' }));
   },
   personalFm: () => sidecarFetch<{ songs: Track[] }>('/api/netease/personal_fm'),
+  cloud: (limit = 200, offset = 0) =>
+    sidecarFetch<{ songs: Track[]; count: number; size?: string; maxSize?: string }>(
+      `/api/netease/cloud?limit=${limit}&offset=${offset}`
+    ),
   likeList: (uid: number) =>
     sidecarFetch<{ ids: string[] }>(`/api/netease/likelist?uid=${uid}`),
   likeSong: (id: string, like: boolean) =>
