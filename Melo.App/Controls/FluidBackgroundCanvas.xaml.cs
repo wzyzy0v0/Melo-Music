@@ -50,8 +50,7 @@ public sealed partial class FluidBackgroundCanvas : UserControl
         {
             _hasCover = 0f;
             _coverSize = new Vector2(1f, 1f);
-            if (_fallbackPixel != null)
-                foreach (var e in _effects.Values) e.Source1 = _fallbackPixel;
+            if (_fallbackPixel != null && _effects.TryGetValue(3, out var coverFx)) coverFx.Source1 = _fallbackPixel;
             return;
         }
         try
@@ -59,7 +58,7 @@ public sealed partial class FluidBackgroundCanvas : UserControl
             var bmp = await CanvasBitmap.LoadAsync(BgCanvas, filePath);
             _coverBitmap?.Dispose();
             _coverBitmap = bmp;
-            foreach (var e in _effects.Values) e.Source1 = _coverBitmap;
+            if (_effects.TryGetValue(3, out var coverFx2)) coverFx2.Source1 = _coverBitmap;
             _coverSize = new Vector2(bmp.SizeInPixels.Width, bmp.SizeInPixels.Height);
             _hasCover = 1.0f;
             ExtractQuadrantPalette(bmp);
@@ -116,8 +115,13 @@ public sealed partial class FluidBackgroundCanvas : UserControl
         string path = Path.Combine(AppContext.BaseDirectory, "Assets", "Shaders", $"MeloFluidBackground{mode}.cso");
         if (!File.Exists(path)) return null;
         var effect = new PixelShaderEffect(File.ReadAllBytes(path));
-        if (_coverBitmap != null && _hasCover > 0.5f) effect.Source1 = _coverBitmap;
-        else if (_fallbackPixel != null) effect.Source1 = _fallbackPixel;
+        // Only cover-mesh mode samples the input; other shaders compile to 0 inputs
+        // and Win2D throws if Source1 is set on them.
+        if (mode == 3)
+        {
+            if (_coverBitmap != null && _hasCover > 0.5f) effect.Source1 = _coverBitmap;
+            else if (_fallbackPixel != null) effect.Source1 = _fallbackPixel;
+        }
         _effects[mode] = effect;
         return effect;
     }
@@ -136,7 +140,8 @@ public sealed partial class FluidBackgroundCanvas : UserControl
       try
       {
         var effect = EnsureEffect((int)Mode);
-        if (effect == null || effect.Source1 == null) return;
+        if (effect == null) return;
+        if ((int)Mode == 3 && effect.Source1 == null) return;
         // Defensive: a uniform optimized out of a mode's shader must not crash Draw.
         void Set(string name, object value)
         {
