@@ -79,9 +79,8 @@ float3 renderFluid(float2 uv, float t)
     float f = fbm(p * 1.35 + 1.65 * r);
     float3 col = lerp(u_base * 0.9, u_c0, smoothstep(0.12, 0.68, f));
     col = lerp(col, u_c1, smoothstep(0.18, 0.82, length(q) * 0.85));
-    col = lerp(col, u_c2, smoothstep(0.25, 0.88, r.x));
-    col = lerp(col, u_c3, smoothstep(0.45, 0.95, r.y) * 0.65);
-    return col + (u_c0 + u_c2) * 0.14 * smoothstep(0.54, 0.84, f) * smoothstep(0.3, 0.78, q.x);
+    col = lerp(col, lerp(u_c2, u_c3, r.y), smoothstep(0.25, 0.88, r.x));
+    return col;
 }
 
 float3 renderAurora(float2 uv, float t)
@@ -106,7 +105,7 @@ float3 renderAurora(float2 uv, float t)
 
 float3 renderCoverMesh(float2 uv, float t)
 {
-    if (u_hasCover < 0.5) return renderSoftFlow(uv, t);
+    if (u_hasCover < 0.5) return renderGradient(uv, t);
     float2 p = uv - 0.5;
     float ang = t * 0.12 + length(p) * 1.1;
     float ca = cos(ang), sa = sin(ang);
@@ -181,5 +180,9 @@ D2D_PS_ENTRY(main)
 #endif
     float vig = 1.0 - smoothstep(0.45, 1.35, length((uv - 0.5) * float2(1.15, 1.05)));
     col *= lerp(0.74, 1.0, vig);
+#if MELO_MODE == 1
+    return float4(saturate(col), 1.0);
+#else
     return float4(saturate(col + (hash21(scenePos + frac(u_time) * 100.0) - 0.5) * 0.022), 1.0);
+#endif
 }
