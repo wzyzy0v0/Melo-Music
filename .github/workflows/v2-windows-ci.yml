@@ -34,3 +34,29 @@ jobs:
 
       - name: Build WinUI 3 app (x64)
         run: dotnet build Melo.App\Melo.App.csproj -c Release -p:Platform=x64
+
+      - name: Setup Node for sidecar runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Publish self-contained test package
+        shell: pwsh
+        run: |
+          dotnet publish Melo.App\Melo.App.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained true -o publish
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
+          New-Item -ItemType Directory -Force -Path publish\runtime | Out-Null
+          Copy-Item (Get-Command node).Source publish\runtime\node.exe
+          Copy-Item -Recurse sidecar publish\sidecar
+          Push-Location publish\sidecar
+          npm install --omit=dev --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw "sidecar npm install failed" }
+          Pop-Location
+          Get-ChildItem publish | Select-Object Name
+
+      - name: Upload test package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Melo-v2-alpha-win-x64
+          path: publish
+          retention-days: 14
