@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Switch } from '@fluentui/react-components';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -67,6 +67,63 @@ import {
 import { WaveformSeekbar } from './player/WaveformSeekbar';
 import './ImmersivePlayer.css';
 
+import type { WaveformStyle } from '../types/music';
+
+interface ImmersiveSeekbarProps {
+  waveformSeekbarEnabled: boolean;
+  waveformStyle: WaveformStyle;
+  waveformPeaks: number[] | null;
+  height: number;
+  isPlaying: boolean;
+  hasTrack: boolean;
+}
+
+const ImmersiveSeekbar: React.FC<ImmersiveSeekbarProps> = React.memo(
+  ({ waveformSeekbarEnabled, waveformStyle, waveformPeaks, height, isPlaying, hasTrack }) => {
+    const currentTimeMs = usePlayerStore((s) => s.currentTimeMs);
+    const durationMs = usePlayerStore((s) => s.durationMs);
+    const [dragMs, setDragMs] = useState<number | null>(null);
+    const shownMs = dragMs !== null ? dragMs : currentTimeMs;
+    const safeDur = Math.max(durationMs, 1);
+    const pct = durationMs > 0 ? Math.min(100, (shownMs / durationMs) * 100) : 0;
+
+    return (
+      <div className="melo-player-progress-inline">
+        <span>{formatMs(shownMs)}</span>
+        {waveformSeekbarEnabled ? (
+          <WaveformSeekbar
+            progress={pct / 100}
+            peaks={waveformPeaks}
+            styleMode={waveformStyle}
+            isPlaying={isPlaying}
+            height={height}
+            onSeek={(ratio) => audioEngine.seek(Math.round(ratio * safeDur))}
+          />
+        ) : (
+          <input
+            type="range"
+            className="melo-player-slider"
+            min={0}
+            max={safeDur}
+            value={Math.min(shownMs, safeDur)}
+            style={{
+              background: `linear-gradient(to right, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.92) ${pct}%, rgba(255,255,255,0.22) ${pct}%, rgba(255,255,255,0.22) 100%)`,
+            }}
+            onChange={(e) => setDragMs(Number(e.target.value))}
+            onMouseUp={(e) => {
+              const v = Number((e.target as HTMLInputElement).value);
+              setDragMs(null);
+              audioEngine.seek(v);
+            }}
+            disabled={!hasTrack}
+          />
+        )}
+        <span>{formatMs(durationMs)}</span>
+      </div>
+    );
+  }
+);
+
 export const ImmersivePlayer: React.FC = () => {
   const fullPlayerOpen = usePlayerStore((s) => s.fullPlayerOpen);
   const setFullPlayerOpen = usePlayerStore((s) => s.setFullPlayerOpen);
@@ -78,10 +135,10 @@ export const ImmersivePlayer: React.FC = () => {
   const setQueueDrawerOpen = usePlayerStore((s) => s.setQueueDrawerOpen);
   const queueLength = usePlayerStore((s) => s.queue.length);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
-  const likedTrackIds = usePlayerStore((s) => s.likedTrackIds);
+  const isLiked = usePlayerStore((s) =>
+    s.currentTrack ? s.likedTrackIds.includes(s.currentTrack.id) : false
+  );
   const isPlaying = usePlayerStore((s) => s.isPlaying);
-  const currentTimeMs = usePlayerStore((s) => s.currentTimeMs);
-  const durationMs = usePlayerStore((s) => s.durationMs);
   const volume = usePlayerStore((s) => s.volume);
   const muted = usePlayerStore((s) => s.muted);
   const playMode = usePlayerStore((s) => s.playMode);
@@ -171,7 +228,6 @@ export const ImmersivePlayer: React.FC = () => {
   const [loadingLyricsList, setLoadingLyricsList] = useState(false);
   const [availableQualities, setAvailableQualities] = useState<QualityOption[]>([]);
   const [loadingQualities, setLoadingQualities] = useState(false);
-  const [dragMs, setDragMs] = useState<number | null>(null);
   const [outputDevices, setOutputDevices] = useState<
     Array<{ deviceId: string; label: string; isDefault?: boolean }>
   >([]);
@@ -189,7 +245,32 @@ export const ImmersivePlayer: React.FC = () => {
   }, [sleepTimerEndAt]);
 
   const currentLyricOffsetMs = currentTrack ? trackLyricOffsets[currentTrack.id] || 0 : 0;
-  const effectiveLyricTimeMs = currentTimeMs - currentLyricOffsetMs;
+
+  // Packed primitive selector: only re-renders ImmersivePlayer when active line or interlude dots flip
+  const packedLyricState = usePlayerStore((s) => {
+    if (!s.lyrics.length) return 0; // (activeIdx = -1, dots = false)
+    const offset = s.currentTrack ? s.trackLyricOffsets[s.currentTrack.id] || 0 : 0;
+    const effMs = s.currentTimeMs - offset;
+    let idx = -1;
+    for (let i = 0; i < s.lyrics.length; i++) {
+      if (s.lyrics[i].startTime <= effMs + 80) idx = i;
+      else break;
+    }
+    let dots = false;
+    if (idx < 0) {
+      dots = s.lyrics[0].startTime - effMs > 3000;
+    } else {
+      const cur = s.lyrics[idx];
+      const next = s.lyrics[idx + 1];
+      if (cur && next) {
+        const end = cur.endTime > cur.startTime ? cur.endTime : cur.startTime + 4000;
+        dots = effMs > end + 800 && next.startTime - effMs > 2500;
+      }
+    }
+    return ((idx + 1) << 1) | (dots ? 1 : 0);
+  });
+  const activeLineIdx = (packedLyricState >> 1) - 1;
+  const showInterludeDots = (packedLyricState & 1) === 1;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const spectrumCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -199,15 +280,6 @@ export const ImmersivePlayer: React.FC = () => {
   const idleTimerRef = useRef<number | null>(null);
   const scrollRafRef = useRef<number>(0);
   const wordSpanRefs = useRef<Array<HTMLSpanElement | null>>([]);
-  const timeSyncRef = useRef({ baseMs: 0, basePerf: performance.now(), playing: false });
-
-  useEffect(() => {
-    timeSyncRef.current = {
-      baseMs: currentTimeMs,
-      basePerf: performance.now(),
-      playing: isPlaying,
-    };
-  }, [currentTimeMs, isPlaying]);
 
   const bumpUiActive = () => {
     if (uiIdleRef.current) {
@@ -309,18 +381,27 @@ export const ImmersivePlayer: React.FC = () => {
     const [ar, ag, ab] = hexToRgb(palette.accent || '#7CC4FF');
     let rafId = 0;
     let lastDraw = 0;
+    let cachedGrad: CanvasGradient | null = null;
 
     const resize = () => {
       const dpr = Math.min(1.5, window.devicePixelRatio || 1);
       canvas.width = Math.max(320, Math.floor(window.innerWidth * dpr));
       canvas.height = Math.floor(112 * dpr);
+      const grad = ctx.createLinearGradient(0, canvas.height, 0, canvas.height * 0.12);
+      grad.addColorStop(0, `rgba(${ar}, ${ag}, ${ab}, 0.58)`);
+      grad.addColorStop(0.65, `rgba(255, 255, 255, 0.36)`);
+      grad.addColorStop(1, `rgba(255, 255, 255, 0.04)`);
+      cachedGrad = grad;
     };
     resize();
-    window.addEventListener('resize', resize);
 
     const draw = (now: number) => {
-      rafId = requestAnimationFrame(draw);
-      if (now - lastDraw < 32) return; // Cap ~30fps for ultra-low CPU
+      rafId = 0;
+      if (document.hidden) return;
+      if (now - lastDraw < 32) {
+        rafId = requestAnimationFrame(draw);
+        return;
+      }
       lastDraw = now;
 
       const hasAudio = isPlaying && audioEngine.sampleFrequencyData(freqBuf);
@@ -333,17 +414,21 @@ export const ImmersivePlayer: React.FC = () => {
       const half = bars;
       const centerX = w * 0.5;
 
+      let maxBar = 0;
       for (let i = 0; i < half; i++) {
         const binIdx = Math.min(180, Math.floor(2 + Math.pow(i / half, 1.45) * 120));
         const raw = hasAudio ? freqBuf[binIdx] / 255 : 0;
         const target = Math.pow(raw, 1.25);
         smoothed[i] = smoothed[i] * 0.78 + target * 0.22;
+        if (smoothed[i] > maxBar) maxBar = smoothed[i];
       }
 
-      const grad = ctx.createLinearGradient(0, h, 0, h * 0.12);
-      grad.addColorStop(0, `rgba(${ar}, ${ag}, ${ab}, 0.58)`);
-      grad.addColorStop(0.65, `rgba(255, 255, 255, 0.36)`);
-      grad.addColorStop(1, `rgba(255, 255, 255, 0.04)`);
+      if (!isPlaying && maxBar < 0.004) {
+        ctx.clearRect(0, 0, w, h);
+        return;
+      }
+
+      const grad = cachedGrad || `rgba(${ar}, ${ag}, ${ab}, 0.45)`;
       ctx.fillStyle = grad;
 
       if (playerSpectrumStyle === 'wave') {
@@ -370,6 +455,7 @@ export const ImmersivePlayer: React.FC = () => {
         ctx.strokeStyle = 'rgba(255,255,255,0.45)';
         ctx.lineWidth = 2;
         ctx.stroke();
+        rafId = requestAnimationFrame(draw);
         return;
       }
 
@@ -405,11 +491,26 @@ export const ImmersivePlayer: React.FC = () => {
           }
         }
       }
+      rafId = requestAnimationFrame(draw);
     };
-    rafId = requestAnimationFrame(draw);
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (!rafId) {
+        rafId = requestAnimationFrame(draw);
+      }
+    };
+    window.addEventListener('resize', resize);
+    document.addEventListener('visibilitychange', onVisibility);
+    if (!document.hidden) rafId = requestAnimationFrame(draw);
     return () => {
-      cancelAnimationFrame(rafId);
+      if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [fullPlayerOpen, playerSpectrumEnabled, playerSpectrumStyle, isPlaying, palette.accent]);
 
@@ -533,28 +634,7 @@ export const ImmersivePlayer: React.FC = () => {
     setFullPlayerOpen(false);
   };
 
-  const activeLineIdx = useMemo(() => {
-    if (!lyrics.length) return -1;
-    let idx = -1;
-    for (let i = 0; i < lyrics.length; i++) {
-      if (lyrics[i].startTime <= effectiveLyricTimeMs + 80) {
-        idx = i;
-      } else {
-        break;
-      }
-    }
-    return idx;
-  }, [lyrics, effectiveLyricTimeMs]);
 
-  const showInterludeDots = useMemo(() => {
-    if (!lyrics.length) return false;
-    if (activeLineIdx < 0) return lyrics[0].startTime - effectiveLyricTimeMs > 3000;
-    const cur = lyrics[activeLineIdx];
-    const next = lyrics[activeLineIdx + 1];
-    if (!cur || !next) return false;
-    const end = cur.endTime > cur.startTime ? cur.endTime : cur.startTime + 4000;
-    return effectiveLyricTimeMs > end + 800 && next.startTime - effectiveLyricTimeMs > 2500;
-  }, [lyrics, activeLineIdx, effectiveLyricTimeMs]);
 
   // Smooth 60fps damped scroll when active lyric line changes (replaces choppy browser scrollIntoView)
   useEffect(() => {
@@ -604,6 +684,8 @@ export const ImmersivePlayer: React.FC = () => {
     let lastPerf = performance.now();
 
     const updateWords = (nowPerf: number) => {
+      rafId = 0;
+      if (document.hidden) return;
       const dtMs = Math.min(48, Math.max(0, nowPerf - lastPerf));
       lastPerf = nowPerf;
       const realMs = audioEngine.getPreciseTimeMs() - currentLyricOffsetMs;
@@ -678,19 +760,31 @@ export const ImmersivePlayer: React.FC = () => {
           if (span.style.textShadow) span.style.textShadow = '';
         }
       }
-      if (isPlaying) {
+      if (isPlaying && !document.hidden) {
         rafId = requestAnimationFrame(updateWords);
       }
     };
-    rafId = requestAnimationFrame(updateWords);
-    return () => cancelAnimationFrame(rafId);
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else {
+        lastPerf = performance.now();
+        smoothMs = audioEngine.getPreciseTimeMs() - currentLyricOffsetMs;
+        if (!rafId) rafId = requestAnimationFrame(updateWords);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    if (!document.hidden) rafId = requestAnimationFrame(updateWords);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [activeLineIdx, lyrics, isPlaying, lyricAnimStyle, currentLyricOffsetMs]);
 
   if (!fullPlayerOpen) return null;
-
-  const isLiked = currentTrack ? likedTrackIds.includes(currentTrack.id) : false;
-  const shownMs = dragMs !== null ? dragMs : currentTimeMs;
-  const pct = durationMs > 0 ? Math.min(100, (shownMs / durationMs) * 100) : 0;
 
   const artistList = currentTrack
     ? currentTrack.artists && currentTrack.artists.length > 0
@@ -1070,38 +1164,14 @@ export const ImmersivePlayer: React.FC = () => {
                   </button>
                 </div>
 
-                <div className="melo-player-progress-inline">
-                  <span>{formatMs(shownMs)}</span>
-                  {waveformSeekbarEnabled ? (
-                    <WaveformSeekbar
-                      progress={pct / 100}
-                      peaks={waveformPeaks}
-                      styleMode={waveformStyle}
-                      isPlaying={isPlaying}
-                      height={26}
-                      onSeek={(ratio) => audioEngine.seek(Math.round(ratio * Math.max(durationMs, 1)))}
-                    />
-                  ) : (
-                    <input
-                      type="range"
-                      className="melo-player-slider"
-                      min={0}
-                      max={Math.max(durationMs, 1)}
-                      value={Math.min(shownMs, Math.max(durationMs, 1))}
-                      style={{
-                        background: `linear-gradient(to right, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.92) ${pct}%, rgba(255,255,255,0.22) ${pct}%, rgba(255,255,255,0.22) 100%)`,
-                      }}
-                      onChange={(e) => setDragMs(Number(e.target.value))}
-                      onMouseUp={(e) => {
-                        const v = Number((e.target as HTMLInputElement).value);
-                        setDragMs(null);
-                        audioEngine.seek(v);
-                      }}
-                      disabled={!currentTrack}
-                    />
-                  )}
-                  <span>{formatMs(durationMs)}</span>
-                </div>
+                <ImmersiveSeekbar
+                  waveformSeekbarEnabled={waveformSeekbarEnabled}
+                  waveformStyle={waveformStyle}
+                  waveformPeaks={waveformPeaks}
+                  height={26}
+                  isPlaying={isPlaying}
+                  hasTrack={Boolean(currentTrack)}
+                />
 
                 <div className="melo-player-fs-transport">
                   <button
@@ -1486,38 +1556,14 @@ export const ImmersivePlayer: React.FC = () => {
             </div>
           </div>
 
-          <div className="melo-player-progress-inline">
-            <span>{formatMs(shownMs)}</span>
-            {waveformSeekbarEnabled ? (
-              <WaveformSeekbar
-                progress={pct / 100}
-                peaks={waveformPeaks}
-                styleMode={waveformStyle}
-                isPlaying={isPlaying}
-                height={24}
-                onSeek={(ratio) => audioEngine.seek(Math.round(ratio * Math.max(durationMs, 1)))}
-              />
-            ) : (
-              <input
-                type="range"
-                className="melo-player-slider"
-                min={0}
-                max={Math.max(durationMs, 1)}
-                value={Math.min(shownMs, Math.max(durationMs, 1))}
-                style={{
-                  background: `linear-gradient(to right, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.92) ${pct}%, rgba(255,255,255,0.22) ${pct}%, rgba(255,255,255,0.22) 100%)`,
-                }}
-                onChange={(e) => setDragMs(Number(e.target.value))}
-                onMouseUp={(e) => {
-                  const v = Number((e.target as HTMLInputElement).value);
-                  setDragMs(null);
-                  audioEngine.seek(v);
-                }}
-                disabled={!currentTrack}
-              />
-            )}
-            <span>{formatMs(durationMs)}</span>
-          </div>
+          <ImmersiveSeekbar
+            waveformSeekbarEnabled={waveformSeekbarEnabled}
+            waveformStyle={waveformStyle}
+            waveformPeaks={waveformPeaks}
+            height={24}
+            isPlaying={isPlaying}
+            hasTrack={Boolean(currentTrack)}
+          />
 
           {showVolPopover && (
             <div

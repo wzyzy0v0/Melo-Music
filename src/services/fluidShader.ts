@@ -365,29 +365,54 @@ export function createFluidShaderRenderer(canvas: HTMLCanvasElement): ShaderRend
     playing: true,
   };
 
+  const FRAME_INTERVAL_MS = 27; // Cap ~36fps so 144/239Hz monitors don't burn GPU on soft backgrounds
+
   const syncSize = () => {
-    // Crisp native-grade resolution up to 1600x900 for razor-sharp rendering at 60/120fps
-    const scale = Math.min(1.25, window.devicePixelRatio || 1);
-    const cw = Math.max(480, Math.min(1600, Math.round((canvas.clientWidth || 1280) * scale)));
-    const ch = Math.max(300, Math.min(900, Math.round((canvas.clientHeight || 720) * scale)));
+    // Lean backing resolution (max 960x540) — hardware bilinear upscale keeps fluid soft & silky
+    const scale = Math.min(0.75, window.devicePixelRatio || 1);
+    const cw = Math.max(360, Math.min(960, Math.round((canvas.clientWidth || 1280) * scale)));
+    const ch = Math.max(220, Math.min(540, Math.round((canvas.clientHeight || 720) * scale)));
     if (canvas.width !== cw || canvas.height !== ch) {
       canvas.width = cw;
       canvas.height = ch;
       gl.viewport(0, 0, cw, ch);
+      return true;
     }
+    return false;
   };
   syncSize();
-  const onResize = () => syncSize();
-  window.addEventListener('resize', onResize);
 
   let phase = 0;
   let lastTs = performance.now();
+  let lastDrawTs = 0;
   let rafId = 0;
+  let running = false;
+  let needsStaticFrame = true;
+
+  const isPaletteConverged = () => {
+    for (let c = 0; c < 3; c++) {
+      if (Math.abs(targetBase[c] - curBase[c]) > 0.002) return false;
+      for (let i = 0; i < 4; i++) {
+        if (Math.abs(targetOrbs[i][c] - curOrbs[i][c]) > 0.002) return false;
+      }
+    }
+    return true;
+  };
 
   const render = (now: number) => {
-    if (destroyed) return;
-    const dt = Math.min(0.05, (now - lastTs) / 1000);
+    rafId = 0;
+    if (destroyed || document.hidden) {
+      running = false;
+      return;
+    }
+    if (!needsStaticFrame && lastDrawTs > 0 && now - lastDrawTs < FRAME_INTERVAL_MS) {
+      rafId = requestAnimationFrame(render);
+      return;
+    }
+
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
     lastTs = now;
+    lastDrawTs = now;
 
     syncSize();
 
@@ -399,7 +424,8 @@ export function createFluidShaderRenderer(canvas: HTMLCanvasElement): ShaderRend
       }
     }
 
-    if (!cfg.staticMode && cfg.playing) {
+    const animating = !cfg.staticMode && cfg.playing;
+    if (animating) {
       phase += dt * Math.max(0.25, cfg.speed || 1.2);
     }
 
@@ -414,9 +440,47 @@ export function createFluidShaderRenderer(canvas: HTMLCanvasElement): ShaderRend
     gl.uniform1f(uHasCover, hasCover);
 
     gl.drawArrays(gl.TRIANGLES, 0, 6);
+    needsStaticFrame = false;
+
+    if (!animating && isPaletteConverged()) {
+      running = false;
+      return;
+    }
     rafId = requestAnimationFrame(render);
   };
-  rafId = requestAnimationFrame(render);
+
+  const wake = () => {
+    if (destroyed || document.hidden) return;
+    if (!running) {
+      running = true;
+      lastTs = performance.now();
+      lastDrawTs = 0;
+      rafId = requestAnimationFrame(render);
+    }
+  };
+
+  const onResize = () => {
+    if (syncSize()) {
+      needsStaticFrame = true;
+      wake();
+    }
+  };
+  const onVisibility = () => {
+    if (document.hidden) {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      running = false;
+    } else {
+      needsStaticFrame = true;
+      wake();
+    }
+  };
+
+  window.addEventListener('resize', onResize);
+  document.addEventListener('visibilitychange', onVisibility);
+  wake();
 
   return {
     setPalette(base, orbs) {
@@ -427,12 +491,16 @@ export function createFluidShaderRenderer(canvas: HTMLCanvasElement): ShaderRend
         targetOrbs[i][1] = o[1] / 255;
         targetOrbs[i][2] = o[2] / 255;
       }
+      needsStaticFrame = true;
+      wake();
     },
     setConfig(next) {
       cfg.mode = next.mode;
       cfg.speed = next.speed;
       cfg.staticMode = next.staticMode;
       cfg.playing = next.playing;
+      needsStaticFrame = true;
+      wake();
     },
     setCoverUrl(url?: string) {
       const clean = (url || '').trim();
@@ -440,6 +508,8 @@ export function createFluidShaderRenderer(canvas: HTMLCanvasElement): ShaderRend
       lastCoverUrl = clean;
       if (!clean) {
         hasCover = 0;
+        needsStaticFrame = true;
+        wake();
         return;
       }
       const img = new Image();
@@ -447,23 +517,31 @@ export function createFluidShaderRenderer(canvas: HTMLCanvasElement): ShaderRend
       img.onload = () => {
         if (destroyed) return;
         try {
-          // Downsample to 256x256 square texture for super smooth & lean GPU sampling
+          // Downsample to 128x128 square texture and free offscreen canvas immediately
           const off = document.createElement('canvas');
-          off.width = 256;
-          off.height = 256;
+          off.width = 128;
+          off.height = 128;
           const octx = off.getContext('2d');
           if (!octx) return;
-          octx.drawImage(img, 0, 0, 256, 256);
+          octx.drawImage(img, 0, 0, 128, 128);
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, coverTex);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, off);
+          off.width = 0;
+          off.height = 0;
           hasCover = 1;
+          needsStaticFrame = true;
+          wake();
         } catch {
           hasCover = 0;
+          needsStaticFrame = true;
+          wake();
         }
       };
       img.onerror = () => {
         hasCover = 0;
+        needsStaticFrame = true;
+        wake();
       };
       img.src =
         /^https?:\/\//i.test(clean) && !clean.startsWith(SIDECAR_BASE)
@@ -472,14 +550,21 @@ export function createFluidShaderRenderer(canvas: HTMLCanvasElement): ShaderRend
     },
     destroy() {
       destroyed = true;
-      cancelAnimationFrame(rafId);
+      running = false;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
       window.removeEventListener('resize', onResize);
+      document.removeEventListener('visibilitychange', onVisibility);
       try {
         gl.deleteTexture(coverTex);
         gl.deleteBuffer(buf);
         gl.deleteProgram(prog);
         gl.deleteShader(vs);
         gl.deleteShader(fs);
+        canvas.width = 1;
+        canvas.height = 1;
         gl.getExtension('WEBGL_lose_context')?.loseContext();
       } catch {}
     },

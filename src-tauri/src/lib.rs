@@ -144,12 +144,15 @@ fn enter_background_low_memory(app: &AppHandle) {
     {
         let app_clone = app.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(1200));
-            let still_hidden = app_clone
-                .get_webview_window("main")
-                .map(|w| !w.is_visible().unwrap_or(true) || w.is_minimized().unwrap_or(false))
-                .unwrap_or(false);
-            if still_hidden {
+            for delay_ms in [1200u64, 5000u64] {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                let still_hidden = app_clone
+                    .get_webview_window("main")
+                    .map(|w| !w.is_visible().unwrap_or(true) || w.is_minimized().unwrap_or(false))
+                    .unwrap_or(false);
+                if !still_hidden {
+                    break;
+                }
                 trim_process_tree_working_set();
             }
         });

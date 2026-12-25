@@ -114,6 +114,8 @@ class MeloAudioEngine {
   private localAutoMatchedIds = new Set<string>();
   private initialized = false;
   private lastAppleTrackId = '';
+  private lastApplePollAt = 0;
+  private idleSuspendTimer: number | null = null;
   private playSeq = 0;
   private skyFallbackKey = '';
   private shuffleOrder: number[] = [];
@@ -911,6 +913,19 @@ class MeloAudioEngine {
     this.sleepTimerTickId = window.setInterval(() => this.tickSleepTimer(), 500);
     this.loudnessTickId = window.setInterval(() => this.updateLoudnessNormalization(), 650);
 
+    if (isTauri()) {
+      listen<{ hidden: boolean }>('window-background-changed', (ev) => {
+        if (ev.payload?.hidden) {
+          this.waveformCache.clear();
+          const st = usePlayerStore.getState();
+          const hasAmbient = Object.values(st.ambientVolumes || {}).some((v) => v > 0.01);
+          if (this.audio.paused && !hasAmbient && this.audioCtx?.state === 'running') {
+            this.audioCtx.suspend().catch(() => {});
+          }
+        }
+      }).catch(() => {});
+    }
+
     // Sync cache limit & audio cache config to sidecar / Rust on startup
     cacheApi
       .setConfig({
@@ -926,6 +941,13 @@ class MeloAudioEngine {
   private bindDeckEvents(el: HTMLAudioElement) {
     el.addEventListener('play', () => {
       if (el !== this.audio) return;
+      if (this.idleSuspendTimer !== null) {
+        window.clearTimeout(this.idleSuspendTimer);
+        this.idleSuspendTimer = null;
+      }
+      if (this.audioCtx?.state === 'suspended') {
+        this.audioCtx.resume().catch(() => {});
+      }
       const store = usePlayerStore.getState();
       if (store.currentTrack?.source === 'apple') return;
       store.setIsPlaying(true);
@@ -938,6 +960,17 @@ class MeloAudioEngine {
 
     el.addEventListener('pause', () => {
       if (el !== this.audio) return;
+      if (this.idleSuspendTimer !== null) {
+        window.clearTimeout(this.idleSuspendTimer);
+      }
+      this.idleSuspendTimer = window.setTimeout(() => {
+        this.idleSuspendTimer = null;
+        const st = usePlayerStore.getState();
+        const hasAmbient = Object.values(st.ambientVolumes || {}).some((v) => v > 0.01);
+        if (this.audio.paused && !hasAmbient && this.audioCtx?.state === 'running') {
+          this.audioCtx.suspend().catch(() => {});
+        }
+      }, 15000);
       const store = usePlayerStore.getState();
       if (store.currentTrack?.source === 'apple') return;
       store.setIsPlaying(false);
@@ -1174,9 +1207,29 @@ class MeloAudioEngine {
   private async pollAppleBridge() {
     const store = usePlayerStore.getState();
     if (!store.sidecarOnline) return;
+    const isAppleActive =
+      store.currentTrack?.source === 'apple' || Boolean(store.appleStatus?.bridgeConnected);
+    if (!store.visibleSources.apple && !isAppleActive) return;
+
+    const now = Date.now();
+    const minIntervalMs =
+      isAppleActive || store.activeTab === 'apple' ? 1000 : 10000;
+    if (now - this.lastApplePollAt < minIntervalMs - 50) return;
+    this.lastApplePollAt = now;
+
     try {
       const st = await appleApi.status();
-      store.setAppleStatus(st);
+      const prev = store.appleStatus;
+      const statusChanged =
+        !prev ||
+        prev.bridgeConnected !== st.bridgeConnected ||
+        prev.isPlaying !== st.isPlaying ||
+        prev.authorized !== st.authorized ||
+        prev.nowPlaying?.id !== st.nowPlaying?.id ||
+        Math.abs((prev.currentTimeMs || 0) - (st.currentTimeMs || 0)) >= 250;
+      if (statusChanged) {
+        store.setAppleStatus(st);
+      }
 
       if (st.bridgeConnected && st.nowPlaying && (st.isPlaying || store.currentTrack?.source === 'apple')) {
         if (st.isPlaying && !this.audio.paused) {

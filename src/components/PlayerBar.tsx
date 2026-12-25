@@ -30,12 +30,37 @@ export function formatMs(ms: number): string {
   return `${min}:${sec.toString().padStart(2, '0')}`;
 }
 
+const PlayerProgressBar: React.FC = React.memo(() => {
+  const currentTimeMs = usePlayerStore((s) => s.currentTimeMs);
+  const durationMs = usePlayerStore((s) => s.durationMs);
+  const hasTrack = usePlayerStore((s) => Boolean(s.currentTrack));
+  const safeDur = Math.max(durationMs, 1);
+  const pct = durationMs > 0 ? Math.min(100, (currentTimeMs / durationMs) * 100) : 0;
+
+  return (
+    <div className="win-progress-row">
+      <span>{formatMs(currentTimeMs)}</span>
+      <input
+        type="range"
+        className="win-range"
+        min={0}
+        max={safeDur}
+        value={Math.min(currentTimeMs, safeDur)}
+        style={{
+          background: `linear-gradient(to right, var(--win-accent) 0%, var(--win-accent) ${pct}%, var(--win-stroke-strong) ${pct}%, var(--win-stroke-strong) 100%)`,
+        }}
+        onChange={(e) => audioEngine.seek(Number(e.target.value))}
+        disabled={!hasTrack}
+      />
+      <span>{formatMs(durationMs)}</span>
+    </div>
+  );
+});
+
 export const PlayerBar: React.FC = () => {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const isLoadingTrack = usePlayerStore((s) => s.isLoadingTrack);
-  const currentTimeMs = usePlayerStore((s) => s.currentTimeMs);
-  const durationMs = usePlayerStore((s) => s.durationMs);
   const volume = usePlayerStore((s) => s.volume);
   const muted = usePlayerStore((s) => s.muted);
   const playMode = usePlayerStore((s) => s.playMode);
@@ -45,13 +70,13 @@ export const PlayerBar: React.FC = () => {
   const queueDrawerOpen = usePlayerStore((s) => s.queueDrawerOpen);
   const setQueueDrawerOpen = usePlayerStore((s) => s.setQueueDrawerOpen);
   const cyclePlayMode = usePlayerStore((s) => s.cyclePlayMode);
-  const likedTrackIds = usePlayerStore((s) => s.likedTrackIds);
+  const isLiked = usePlayerStore((s) =>
+    s.currentTrack ? s.likedTrackIds.includes(s.currentTrack.id) : false
+  );
   const openPlaylistPicker = usePlayerStore((s) => s.openPlaylistPicker);
   const desktopLyrics = usePlayerStore((s) => s.desktopLyrics);
   const setDesktopLyrics = usePlayerStore((s) => s.setDesktopLyrics);
   const showToast = usePlayerStore((s) => s.showToast);
-
-  const isLiked = currentTrack ? likedTrackIds.includes(currentTrack.id) : false;
 
   const playModeTitle =
     playMode === 'shuffle'
@@ -258,26 +283,7 @@ export const PlayerBar: React.FC = () => {
           </Tooltip>
         </div>
 
-        <div className="win-progress-row">
-          <span>{formatMs(currentTimeMs)}</span>
-          <input
-            type="range"
-            className="win-range"
-            min={0}
-            max={Math.max(durationMs, 1)}
-            value={Math.min(currentTimeMs, Math.max(durationMs, 1))}
-            style={{
-              background: `linear-gradient(to right, var(--win-accent) 0%, var(--win-accent) ${
-                durationMs > 0 ? Math.min(100, (currentTimeMs / durationMs) * 100) : 0
-              }%, var(--win-stroke-strong) ${
-                durationMs > 0 ? Math.min(100, (currentTimeMs / durationMs) * 100) : 0
-              }%, var(--win-stroke-strong) 100%)`,
-            }}
-            onChange={(e) => audioEngine.seek(Number(e.target.value))}
-            disabled={!currentTrack}
-          />
-          <span>{formatMs(durationMs)}</span>
-        </div>
+        <PlayerProgressBar />
       </div>
 
       {/* Right: Volume + Queue + Fullscreen */}

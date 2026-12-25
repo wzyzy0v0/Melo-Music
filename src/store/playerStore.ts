@@ -365,12 +365,42 @@ function migrateDesktopLyrics(
   return merged;
 }
 
+let prefsCache: Partial<PersistedPrefs> | null = null;
+let pendingPrefsPatch: Partial<PersistedPrefs> | null = null;
+let prefsFlushTimer: number | null = null;
+
+function flushPrefsNow() {
+  if (prefsFlushTimer !== null) {
+    if (typeof window !== 'undefined') window.clearTimeout(prefsFlushTimer);
+    prefsFlushTimer = null;
+  }
+  if (!pendingPrefsPatch) return;
+  try {
+    const base = prefsCache ?? loadPrefs();
+    const merged: Partial<PersistedPrefs> = { ...base, ...pendingPrefsPatch };
+    prefsCache = merged;
+    pendingPrefsPatch = null;
+    writePersistedRaw(JSON.stringify(merged));
+  } catch {
+    pendingPrefsPatch = null;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushPrefsNow);
+  window.addEventListener('beforeunload', flushPrefsNow);
+}
+
 function loadPrefs(): Partial<PersistedPrefs> {
+  if (prefsCache) return prefsCache;
   try {
     const raw = readPersistedRaw();
-    return raw ? JSON.parse(raw) : {};
+    const parsed = raw ? (JSON.parse(raw) as Partial<PersistedPrefs>) : {};
+    prefsCache = parsed;
+    return parsed;
   } catch {
-    return {};
+    prefsCache = {};
+    return prefsCache;
   }
 }
 
@@ -382,7 +412,7 @@ function sanitizeTrackForStorage(t: Track): Track {
   return { ...t, coverUrl, ...(audioUrl !== undefined ? { audioUrl } : {}) };
 }
 
-function savePrefs(partial: Partial<PersistedPrefs>) {
+function savePrefs(partial: Partial<PersistedPrefs>, immediate = false) {
   try {
     const sanitized: Partial<PersistedPrefs> = { ...partial };
     if (sanitized.recentTracks) {
@@ -402,8 +432,15 @@ function savePrefs(partial: Partial<PersistedPrefs>) {
         queue: sanitized.lastPlayback.queue.map(sanitizeTrackForStorage),
       };
     }
-    const current = loadPrefs();
-    writePersistedRaw(JSON.stringify({ ...current, ...sanitized }));
+    prefsCache = { ...loadPrefs(), ...sanitized };
+    pendingPrefsPatch = pendingPrefsPatch
+      ? { ...pendingPrefsPatch, ...sanitized }
+      : { ...sanitized };
+    if (immediate || typeof window === 'undefined') {
+      flushPrefsNow();
+    } else if (prefsFlushTimer === null) {
+      prefsFlushTimer = window.setTimeout(flushPrefsNow, 350);
+    }
   } catch {}
 }
 
@@ -1208,7 +1245,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     });
   },
   acceptTerms: () => {
-    savePrefs({ termsAccepted: true, termsAcceptedVersion: CURRENT_TERMS_VERSION });
+    savePrefs({ termsAccepted: true, termsAcceptedVersion: CURRENT_TERMS_VERSION }, true);
     saveTermsAcceptedVersionNative(CURRENT_TERMS_VERSION).catch(() => {});
     set({ termsAccepted: true, termsModalOpen: false });
   },

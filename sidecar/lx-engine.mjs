@@ -265,42 +265,89 @@ process.on('message', async (msg) => {
 });
 `;
 
+const WORKER_IDLE_TTL_MS = 120_000;
+
 class LxSourceRuntime {
-  constructor(id, rawScript, meta) {
+  constructor(id, rawScript, meta, cachedSources = null) {
     this.id = id;
     this.rawScript = rawScript;
     this.meta = meta;
-    this.status = 'loading';
+    const hasCached =
+      cachedSources && typeof cachedSources === 'object' && Object.keys(cachedSources).length > 0;
+    this.status = hasCached ? 'ready' : 'idle';
     this.error = null;
-    this.sources = {};
+    this.sources = hasCached ? cachedSources : {};
     this.updateAlert = null;
     this.worker = null;
+    this.idleTimer = null;
+    this.initPromise = null;
     this.pending = new Map();
     this.reqSeq = 0;
   }
 
-  dispose() {
+  clearIdleTimer() {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  scheduleIdleShutdown() {
+    this.clearIdleTimer();
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (this.pending.size > 0) {
+        this.scheduleIdleShutdown();
+        return;
+      }
+      this.disposeWorkerOnly();
+    }, WORKER_IDLE_TTL_MS);
+    this.idleTimer.unref?.();
+  }
+
+  disposeWorkerOnly() {
+    this.clearIdleTimer();
     if (this.worker) {
-      try { this.worker.kill(); } catch {}
+      const w = this.worker;
       this.worker = null;
+      try { w.kill(); } catch {}
     }
     for (const [, p] of this.pending) {
+      clearTimeout(p.timer);
       p.reject(new Error('音源进程已关闭'));
     }
     this.pending.clear();
   }
 
+  dispose() {
+    this.disposeWorkerOnly();
+  }
+
+  async ensureWorkerReady() {
+    if (this.worker && this.worker.connected && this.status === 'ready') {
+      this.scheduleIdleShutdown();
+      return;
+    }
+    await this.init();
+    if (this.status !== 'ready' || !this.worker) {
+      throw new Error(this.error || '当前 LX 音源未就绪');
+    }
+    this.scheduleIdleShutdown();
+  }
+
   async init() {
-    this.dispose();
+    if (this.initPromise) return this.initPromise;
+    this.disposeWorkerOnly();
     this.status = 'loading';
     this.error = null;
     this.sources = {};
 
-    return new Promise((resolve) => {
+    this.initPromise = new Promise((resolve) => {
       let settled = false;
       const done = () => {
         if (!settled) {
           settled = true;
+          this.initPromise = null;
           resolve(this.summary());
         }
       };
@@ -309,13 +356,13 @@ class LxSourceRuntime {
         if (this.status === 'loading') {
           this.status = 'error';
           this.error = '音源脚本初始化超时（未触发 lx.send(EVENT_NAMES.inited)）';
-          this.dispose();
+          this.disposeWorkerOnly();
         }
         done();
       }, 10000);
 
       // Run community LX script in an isolated child process with ALL Melo secrets stripped from env
-      const child = spawn(process.execPath, ['-e', LX_ISOLATED_WORKER_CODE], {
+      const child = spawn(process.execPath, ['--max-old-space-size=48', '-e', LX_ISOLATED_WORKER_CODE], {
         env: getSanitizedChildEnv({
           NODE_ENV: 'production',
           MELO_SECURITY_URL: new URL('./security.mjs', MODULE_URL).href,
@@ -332,15 +379,18 @@ class LxSourceRuntime {
           if (msg.data?.status === false) {
             this.status = 'error';
             this.error = msg.data.message || '音源脚本返回初始化失败';
+            this.disposeWorkerOnly();
           } else {
             this.status = 'ready';
             this.sources = msg.data?.sources || {};
+            this.scheduleIdleShutdown();
           }
           done();
         } else if (msg.type === 'initError') {
           clearTimeout(initTimeout);
           this.status = 'error';
           this.error = `脚本执行异常: ${msg.message}`;
+          this.disposeWorkerOnly();
           done();
         } else if (msg.type === 'updateAlert') {
           this.updateAlert = msg.data;
@@ -357,6 +407,10 @@ class LxSourceRuntime {
 
       child.on('exit', () => {
         clearTimeout(initTimeout);
+        if (this.worker === child) {
+          this.worker = null;
+          this.clearIdleTimer();
+        }
         if (this.status === 'loading') {
           this.status = 'error';
           this.error = '音源隔离进程异常退出';
@@ -378,6 +432,7 @@ class LxSourceRuntime {
         done();
       }
     });
+    return this.initPromise;
   }
 
   invokeWorkerResolve(payload) {
@@ -402,72 +457,74 @@ class LxSourceRuntime {
   }
 
   async resolveMusicUrl(source, quality, musicInfo) {
-    if (this.status !== 'ready' || !this.worker) {
-      throw new Error(this.error || '当前 LX 音源未就绪');
-    }
-    const sourceCfg = this.sources[source];
-    if (!sourceCfg) {
-      throw new Error(`音源「${this.meta.name}」不支持平台: ${source}`);
-    }
-    const qualitys = Array.isArray(sourceCfg.qualitys) && sourceCfg.qualitys.length > 0
-      ? sourceCfg.qualitys
-      : ['128k', '320k'];
-
-    // Normalize musicInfo so scripts across tx / kw / kg / wy all find expected fields
-    const rawId = String(musicInfo?.songmid || musicInfo?.hash || musicInfo?.id || '').trim();
-    const msVal = Number(musicInfo?.interval || 0);
-    const fmtInterval =
-      typeof musicInfo?.interval === 'string' && musicInfo.interval.includes(':')
-        ? musicInfo.interval
-        : msVal > 0
-        ? `${String(Math.floor(msVal / 60000)).padStart(2, '0')}:${String(
-            Math.floor((msVal % 60000) / 1000)
-          ).padStart(2, '0')}`
-        : '';
-
-    const normalizedInfo = {
-      ...musicInfo,
-      songmid: rawId,
-      id: rawId,
-      hash: String(musicInfo?.hash || rawId),
-      strMediaMid: String(musicInfo?.strMediaMid || rawId),
-      interval: fmtInterval,
-    };
-
-    // Build graceful quality fallback list (e.g. flac24bit -> flac -> 320k -> 128k)
-    const descending = ['flac24bit', 'flac', '320k', '128k'];
-    const startIdx = descending.indexOf(quality);
-    const orderedCandidates = [];
-    if (qualitys.includes(quality)) orderedCandidates.push(quality);
-    if (startIdx >= 0) {
-      for (const q of descending.slice(startIdx + 1)) {
-        if (qualitys.includes(q) && !orderedCandidates.includes(q)) orderedCandidates.push(q);
+    await this.ensureWorkerReady();
+    try {
+      const sourceCfg = this.sources[source];
+      if (!sourceCfg) {
+        throw new Error(`音源「${this.meta.name}」不支持平台: ${source}`);
       }
-    }
-    for (const q of [...qualitys].reverse()) {
-      if (!orderedCandidates.includes(q)) orderedCandidates.push(q);
-    }
+      const qualitys = Array.isArray(sourceCfg.qualitys) && sourceCfg.qualitys.length > 0
+        ? sourceCfg.qualitys
+        : ['128k', '320k'];
 
-    let lastErr = null;
-    for (const q of orderedCandidates) {
-      try {
-        const url = await this.invokeWorkerResolve({
-          source,
-          action: 'musicUrl',
-          info: {
-            type: q,
-            musicInfo: normalizedInfo,
-          },
-        });
-        if (typeof url === 'string' && url.startsWith('http')) {
-          return { url, quality: q };
+      // Normalize musicInfo so scripts across tx / kw / kg / wy all find expected fields
+      const rawId = String(musicInfo?.songmid || musicInfo?.hash || musicInfo?.id || '').trim();
+      const msVal = Number(musicInfo?.interval || 0);
+      const fmtInterval =
+        typeof musicInfo?.interval === 'string' && musicInfo.interval.includes(':')
+          ? musicInfo.interval
+          : msVal > 0
+          ? `${String(Math.floor(msVal / 60000)).padStart(2, '0')}:${String(
+              Math.floor((msVal % 60000) / 1000)
+            ).padStart(2, '0')}`
+          : '';
+
+      const normalizedInfo = {
+        ...musicInfo,
+        songmid: rawId,
+        id: rawId,
+        hash: String(musicInfo?.hash || rawId),
+        strMediaMid: String(musicInfo?.strMediaMid || rawId),
+        interval: fmtInterval,
+      };
+
+      // Build graceful quality fallback list (e.g. flac24bit -> flac -> 320k -> 128k)
+      const descending = ['flac24bit', 'flac', '320k', '128k'];
+      const startIdx = descending.indexOf(quality);
+      const orderedCandidates = [];
+      if (qualitys.includes(quality)) orderedCandidates.push(quality);
+      if (startIdx >= 0) {
+        for (const q of descending.slice(startIdx + 1)) {
+          if (qualitys.includes(q) && !orderedCandidates.includes(q)) orderedCandidates.push(q);
         }
-        lastErr = new Error('音源未返回有效音频 URL');
-      } catch (err) {
-        lastErr = err;
       }
+      for (const q of [...qualitys].reverse()) {
+        if (!orderedCandidates.includes(q)) orderedCandidates.push(q);
+      }
+
+      let lastErr = null;
+      for (const q of orderedCandidates) {
+        try {
+          const url = await this.invokeWorkerResolve({
+            source,
+            action: 'musicUrl',
+            info: {
+              type: q,
+              musicInfo: normalizedInfo,
+            },
+          });
+          if (typeof url === 'string' && url.startsWith('http')) {
+            return { url, quality: q };
+          }
+          lastErr = new Error('音源未返回有效音频 URL');
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw lastErr || new Error('当前音源解析失败，请尝试切换其他平台或音源');
+    } finally {
+      if (this.worker) this.scheduleIdleShutdown();
     }
-    throw lastErr || new Error('当前音源解析失败，请尝试切换其他平台或音源');
   }
 
   summary() {
@@ -494,14 +551,37 @@ class LxSourceManager {
       if (!fs.existsSync(META_FILE)) return;
       const data = JSON.parse(fs.readFileSync(META_FILE, 'utf-8'));
       this.activeId = data.activeId || null;
+      const needHydrate = [];
       for (const item of data.items || []) {
         const scriptPath = path.join(LX_DIR, `${item.id}.js`);
         if (fs.existsSync(scriptPath)) {
           const raw = fs.readFileSync(scriptPath, 'utf-8');
-          const rt = new LxSourceRuntime(item.id, raw, item.meta || parseScriptHeader(raw));
+          const hasCached =
+            item.sources && typeof item.sources === 'object' && Object.keys(item.sources).length > 0;
+          const rt = new LxSourceRuntime(
+            item.id,
+            raw,
+            item.meta || parseScriptHeader(raw),
+            hasCached ? item.sources : null
+          );
           this.runtimes.set(item.id, rt);
-          rt.init().catch(() => {});
+          if (!hasCached) needHydrate.push(rt);
         }
+      }
+      if (needHydrate.length > 0) {
+        // Hydrate legacy entries sequentially and kill each worker right after caching sources
+        (async () => {
+          for (const rt of needHydrate) {
+            if (!this.runtimes.has(rt.id)) continue;
+            try {
+              await rt.init();
+              this.persist();
+            } catch {}
+            finally {
+              rt.disposeWorkerOnly();
+            }
+          }
+        })().catch(() => {});
       }
     } catch (err) {
       console.warn('[LX] Failed to load registry:', err.message);
@@ -512,6 +592,7 @@ class LxSourceManager {
     const items = [...this.runtimes.values()].map((rt) => ({
       id: rt.id,
       meta: rt.meta,
+      sources: rt.sources,
     }));
     fs.writeFileSync(
       META_FILE,
@@ -558,7 +639,6 @@ class LxSourceManager {
       const filename = url.split('/').pop()?.split('?')[0] || 'remote-source.js';
       return this.importScript(text, filename);
     } catch (err) {
-      clearTimeout(timer);
       if (err?.name === 'AbortError') {
         throw new Error('下载音源超时（15秒），请检查网络或换用直链');
       }
@@ -575,6 +655,7 @@ class LxSourceManager {
   }
 
   remove(id) {
+    this.runtimes.get(id)?.dispose();
     this.runtimes.delete(id);
     const p = path.join(LX_DIR, `${id}.js`);
     if (fs.existsSync(p)) fs.unlinkSync(p);
