@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AddSquareMultiple16Regular,
   ArrowDownload16Regular,
+  Comment16Regular,
   Copy16Regular,
   Delete16Regular,
   Edit16Regular,
@@ -28,6 +29,7 @@ export const TrackContextMenu: React.FC = () => {
   const openPlaylistPicker = usePlayerStore((s) => s.openPlaylistPicker);
   const openTagEditor = usePlayerStore((s) => s.openTagEditor);
   const openDetail = usePlayerStore((s) => s.openDetail);
+  const openSongInfo = usePlayerStore((s) => s.openSongInfo);
   const removeTrackFromQueue = usePlayerStore((s) => s.removeTrackFromQueue);
   const removeTrackFromLocalList = usePlayerStore((s) => s.removeTrackFromLocalList);
   const queueTracks = usePlayerStore((s) => s.queue);
@@ -197,6 +199,14 @@ export const TrackContextMenu: React.FC = () => {
       )}
 
       <div className="win-ctx-sep" />
+
+      <button
+        className="win-ctx-item"
+        onClick={() => run(() => openSongInfo(track))}
+      >
+        <Comment16Regular />
+        <span>评论与歌曲百科…</span>
+      </button>
 
       <button
         className="win-ctx-item"

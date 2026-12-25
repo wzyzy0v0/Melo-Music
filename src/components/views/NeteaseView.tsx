@@ -208,10 +208,9 @@ export const NeteaseView: React.FC<NeteaseViewProps> = ({ initialSubTab }) => {
   };
 
   const handleRefreshFm = async () => {
-    const res = await neteaseApi.personalFm().catch(() => ({ songs: [] }));
-    setFmSongs(res.songs || []);
-    if (res.songs?.length) {
-      audioEngine.playTrack(res.songs[0], res.songs);
+    const songs = await audioEngine.startPersonalFm();
+    if (songs.length > 0) {
+      setFmSongs(songs);
     }
   };
 

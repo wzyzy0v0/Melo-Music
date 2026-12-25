@@ -6,6 +6,7 @@ import {
   ArrowRepeatAllOff20Regular,
   ArrowShuffle20Regular,
   ChevronUp20Regular,
+  Comment20Regular,
   Heart20Filled,
   Heart20Regular,
   MusicNote220Regular,
@@ -380,6 +381,17 @@ export const PlayerBar: React.FC = () => {
           >
             词
           </button>
+        </Tooltip>
+        <Tooltip content="评论与歌曲百科" relationship="label">
+          <Button
+            appearance="subtle"
+            size="small"
+            icon={<Comment20Regular />}
+            disabled={!currentTrack}
+            onClick={() =>
+              currentTrack && usePlayerStore.getState().openSongInfo(currentTrack)
+            }
+          />
         </Tooltip>
         <Tooltip content="播放队列" relationship="label">
           <Button

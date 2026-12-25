@@ -9,6 +9,7 @@ import {
   syncDesktopLyricsConfig,
 } from '../services/api';
 import type {
+  AccentColorMode,
   AiPlaylistConfig,
   AppleMusicStatus,
   BackdropMode,
@@ -102,6 +103,9 @@ interface PersistedPrefs {
   closeToTray: boolean;
   desktopLyrics: DesktopLyricsConfig;
   primarySource?: PrimarySourceId;
+  accentColorMode?: AccentColorMode;
+  customAccentColor?: string;
+  sidebarPlaylistOrder?: string[];
   visibleSources: VisibleSources;
   sidebarOnlineCollapsed: boolean;
   sidebarCollapsed: boolean;
@@ -457,8 +461,13 @@ export interface PlayerStore {
   searchQuery: string;
   fullPlayerOpen: boolean;
   queueDrawerOpen: boolean;
+  songInfoTrack: Track | null;
   darkMode: boolean;
   backdrop: BackdropMode;
+  accentColorMode: AccentColorMode;
+  customAccentColor: string;
+  sidebarPlaylistOrder: string[];
+  personalFmActive: boolean;
   sidecarOnline: boolean;
   toastMessage: string | null;
   contextMenu: {
@@ -600,8 +609,13 @@ export interface PlayerStore {
   setSearchQuery: (q: string) => void;
   setFullPlayerOpen: (open: boolean) => void;
   setQueueDrawerOpen: (open: boolean) => void;
+  openSongInfo: (track: Track | null) => void;
   setDarkMode: (dark: boolean) => void;
   setBackdrop: (mode: BackdropMode) => void;
+  setAccentColorMode: (mode: AccentColorMode) => void;
+  setCustomAccentColor: (hex: string) => void;
+  setSidebarPlaylistOrder: (order: string[]) => void;
+  setPersonalFmActive: (active: boolean) => void;
   setSidecarOnline: (online: boolean) => void;
   showToast: (msg: string) => void;
   openContextMenu: (
@@ -702,6 +716,7 @@ export interface PlayerStore {
   setQueueAndTrack: (queue: Track[], index: number) => void;
   insertPlayNext: (track: Track) => void;
   appendToQueue: (track: Track) => void;
+  appendTracksToQueue: (tracks: Track[]) => void;
   toggleLikedLocalId: (id: string) => boolean;
   mergeNeteaseLikes: (rawIds: string[]) => void;
   createLocalPlaylist: (name: string, firstTrack?: Track) => void;
@@ -772,8 +787,15 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   searchQuery: '',
   fullPlayerOpen: false,
   queueDrawerOpen: false,
+  songInfoTrack: null,
   darkMode: initialPrefs.darkMode ?? true,
   backdrop: initialPrefs.backdrop ?? 'mica',
+  accentColorMode: initialPrefs.accentColorMode ?? 'cover',
+  customAccentColor: initialPrefs.customAccentColor || '#0067C0',
+  sidebarPlaylistOrder: Array.isArray(initialPrefs.sidebarPlaylistOrder)
+    ? initialPrefs.sidebarPlaylistOrder
+    : [],
+  personalFmActive: false,
   sidecarOnline: false,
   toastMessage: null,
   contextMenu: null,
@@ -943,6 +965,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   setSearchQuery: (searchQuery) => set({ searchQuery }),
   setFullPlayerOpen: (fullPlayerOpen) => set({ fullPlayerOpen }),
   setQueueDrawerOpen: (queueDrawerOpen) => set({ queueDrawerOpen }),
+  openSongInfo: (songInfoTrack) => set({ songInfoTrack }),
   setDarkMode: (darkMode) => {
     savePrefs({ darkMode });
     set({ darkMode });
@@ -951,6 +974,19 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     savePrefs({ backdrop });
     set({ backdrop });
   },
+  setAccentColorMode: (accentColorMode) => {
+    savePrefs({ accentColorMode });
+    set({ accentColorMode });
+  },
+  setCustomAccentColor: (customAccentColor) => {
+    savePrefs({ customAccentColor });
+    set({ customAccentColor });
+  },
+  setSidebarPlaylistOrder: (sidebarPlaylistOrder) => {
+    savePrefs({ sidebarPlaylistOrder });
+    set({ sidebarPlaylistOrder });
+  },
+  setPersonalFmActive: (personalFmActive) => set({ personalFmActive }),
   setSidecarOnline: (sidecarOnline) => set({ sidecarOnline }),
   showToast: (msg) => {
     if (toastTimer) window.clearTimeout(toastTimer);
@@ -1489,6 +1525,14 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     set((s) => {
       if (s.queue.some((t) => t.id === track.id)) return s;
       return { queue: [...s.queue, track] };
+    }),
+  appendTracksToQueue: (tracks) =>
+    set((s) => {
+      if (!tracks.length) return s;
+      const existing = new Set(s.queue.map((t) => t.id));
+      const additions = tracks.filter((t) => t?.id && !existing.has(t.id));
+      if (!additions.length) return s;
+      return { queue: [...s.queue, ...additions] };
     }),
   toggleLikedLocalId: (id) => {
     const prev = get().likedTrackIds;

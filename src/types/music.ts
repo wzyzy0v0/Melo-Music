@@ -189,6 +189,8 @@ export type PlayMode = 'sequence' | 'loop' | 'single' | 'shuffle';
 
 export type BackdropMode = 'mica' | 'mica-alt' | 'acrylic' | 'none';
 
+export type AccentColorMode = 'cover' | 'system' | 'custom';
+
 export interface Track {
   id: string;
   rawId?: string;

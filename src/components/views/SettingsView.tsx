@@ -44,7 +44,7 @@ import {
 } from '../../services/api';
 import { DEFAULT_GLOBAL_HOTKEYS, usePlayerStore } from '../../store/playerStore';
 import { audioEngine } from '../../services/audioEngine';
-import type { BackdropMode, GlobalHotkeysConfig } from '../../types/music';
+import type { AccentColorMode, BackdropMode, GlobalHotkeysConfig } from '../../types/music';
 import { formatKeyboardShortcutEvent } from '../../utils/smartPlaylists';
 import { MeloLogo } from '../MeloLogo';
 import { DesktopLyricsView } from './DesktopLyricsView';
@@ -200,6 +200,10 @@ export const SettingsView: React.FC = () => {
   const setDarkMode = usePlayerStore((s) => s.setDarkMode);
   const backdrop = usePlayerStore((s) => s.backdrop);
   const setBackdrop = usePlayerStore((s) => s.setBackdrop);
+  const accentColorMode = usePlayerStore((s) => s.accentColorMode);
+  const setAccentColorMode = usePlayerStore((s) => s.setAccentColorMode);
+  const customAccentColor = usePlayerStore((s) => s.customAccentColor);
+  const setCustomAccentColor = usePlayerStore((s) => s.setCustomAccentColor);
   const autoScanLocal = usePlayerStore((s) => s.autoScanLocal);
   const setAutoScanLocal = usePlayerStore((s) => s.setAutoScanLocal);
   const neteaseQuality = usePlayerStore((s) => s.neteaseQuality);
@@ -779,6 +783,81 @@ export const SettingsView: React.FC = () => {
                   </Dropdown>
                 }
               />
+
+              <SettingsExpander
+                icon={<Color20Regular />}
+                title="强调色"
+                description={
+                  accentColorMode === 'cover'
+                    ? '跟随当前播放专辑封面动态取色'
+                    : accentColorMode === 'system'
+                    ? '跟随 Windows 系统主题色'
+                    : `自定义色值 ${customAccentColor.toUpperCase()}`
+                }
+                defaultOpen={true}
+              >
+                <div style={{ padding: '4px 0 10px' }}>
+                  <div className="win-accent-mode-group" role="radiogroup" aria-label="强调色来源">
+                    {(
+                      [
+                        { id: 'cover', label: '专辑取色' },
+                        { id: 'system', label: '跟随系统' },
+                        { id: 'custom', label: '自定义' },
+                      ] as Array<{ id: AccentColorMode; label: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={accentColorMode === opt.id}
+                        className={`win-accent-mode-btn ${accentColorMode === opt.id ? 'active' : ''}`}
+                        onClick={() => setAccentColorMode(opt.id)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {accentColorMode === 'custom' && (
+                    <div className="win-color-swatches-row">
+                      <div className="win-color-swatches">
+                        {[
+                          { hex: '#0067C0', label: 'WinUI 蓝' },
+                          { hex: '#3A587A', label: '雾蓝' },
+                          { hex: '#C84B52', label: '珊瑚红' },
+                          { hex: '#1F7A7A', label: '松石青' },
+                          { hex: '#2E7D5B', label: '森林绿' },
+                          { hex: '#B87A1E', label: '琥珀金' },
+                          { hex: '#6E56CF', label: '紫罗兰' },
+                          { hex: '#525866', label: '石墨灰' },
+                        ].map((sw) => {
+                          const selected =
+                            customAccentColor.toUpperCase() === sw.hex.toUpperCase();
+                          return (
+                            <button
+                              key={sw.hex}
+                              type="button"
+                              className={`win-color-swatch ${selected ? 'active' : ''}`}
+                              style={{ background: sw.hex }}
+                              title={sw.label}
+                              aria-label={sw.label}
+                              onClick={() => setCustomAccentColor(sw.hex)}
+                            />
+                          );
+                        })}
+                      </div>
+                      <label className="win-custom-color-picker" title="打开系统取色器">
+                        <input
+                          type="color"
+                          value={customAccentColor}
+                          onChange={(e) => setCustomAccentColor(e.target.value.toUpperCase())}
+                        />
+                        <span>{customAccentColor.toUpperCase()}</span>
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </SettingsExpander>
 
               <SettingsCard
                 icon={<FolderScanIcon />}

@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { Button, Dropdown, Input, Option, Switch, Textarea } from '@fluentui/react-components';
+import { open, save } from '@tauri-apps/plugin-dialog';
 import {
+  ArrowExportUp20Regular,
   ArrowSync20Regular,
   CheckmarkCircle20Filled,
   Delete20Regular,
@@ -9,7 +11,7 @@ import {
   Play20Filled,
   Search20Regular,
 } from '@fluentui/react-icons';
-import { lxApi, neteaseApi } from '../../services/api';
+import { isTauri, lxApi, neteaseApi, writeTextFileNative } from '../../services/api';
 import { audioEngine } from '../../services/audioEngine';
 import { usePlayerStore } from '../../store/playerStore';
 import type { Track } from '../../types/music';
@@ -137,6 +139,71 @@ export const LxSourceView: React.FC = () => {
     showToast('已重新检测所有音源');
   };
 
+  const downloadBlobText = (filename: string, text: string) => {
+    const blob = new Blob([text], { type: 'text/javascript;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleExportOne = async (id: string) => {
+    try {
+      const res = await lxApi.exportSource(id);
+      if (!isTauri()) {
+        downloadBlobText(res.filename, res.script);
+        showToast(`已导出：${res.filename}`);
+        return;
+      }
+      const targetPath = await save({
+        defaultPath: res.filename,
+        filters: [{ name: 'LX 音源脚本', extensions: ['js'] }],
+      });
+      if (!targetPath) return;
+      await writeTextFileNative(targetPath, res.script);
+      showToast(`已导出音源脚本：${res.name}`);
+    } catch (err: any) {
+      showToast(err?.message || '导出音源失败');
+    }
+  };
+
+  const handleExportAll = async () => {
+    if (lxSources.length === 0) return;
+    if (lxSources.length === 1) {
+      await handleExportOne(lxSources[0].id);
+      return;
+    }
+    try {
+      const res = await lxApi.exportAllSources();
+      const items = res.sources || [];
+      if (!items.length) {
+        showToast('没有可导出的音源');
+        return;
+      }
+      if (!isTauri()) {
+        for (const item of items) downloadBlobText(item.filename, item.script);
+        showToast(`已导出 ${items.length} 个音源脚本`);
+        return;
+      }
+      const dir = await open({
+        directory: true,
+        multiple: false,
+        title: '选择 LX 音源导出目录',
+      });
+      if (!dir || typeof dir !== 'string') return;
+      const sep = dir.includes('\\') ? '\\' : '/';
+      const cleanDir = dir.replace(/[\\/]+$/, '');
+      for (const item of items) {
+        await writeTextFileNative(`${cleanDir}${sep}${item.filename}`, item.script);
+      }
+      showToast(`已批量导出 ${items.length} 个音源脚本`);
+    } catch (err: any) {
+      showToast(err?.message || '批量导出失败');
+    }
+  };
+
   const handleLxSearch = async () => {
     if (!testKeyword.trim()) return;
     setSearching(true);
@@ -189,10 +256,16 @@ export const LxSourceView: React.FC = () => {
             粘贴脚本
           </button>
           {lxSources.length > 0 && (
-            <button className="win-btn-subtle" onClick={handleReinitAll}>
-              <ArrowSync20Regular />
-              <span>全部重载</span>
-            </button>
+            <>
+              <button className="win-btn-subtle" onClick={handleExportAll}>
+                <ArrowExportUp20Regular />
+                <span>导出全部</span>
+              </button>
+              <button className="win-btn-subtle" onClick={handleReinitAll}>
+                <ArrowSync20Regular />
+                <span>全部重载</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -337,7 +410,16 @@ export const LxSourceView: React.FC = () => {
                   <Button
                     appearance="subtle"
                     size="small"
+                    icon={<ArrowExportUp20Regular />}
+                    title="导出 .js 脚本"
+                    aria-label={`导出 ${src.name}`}
+                    onClick={() => handleExportOne(src.id)}
+                  />
+                  <Button
+                    appearance="subtle"
+                    size="small"
                     icon={<ArrowSync20Regular />}
+                    title="重新初始化"
                     onClick={async () => {
                       const res = await lxApi.reinitSource(src.id);
                       setLxState(res.activeId, res.sources);

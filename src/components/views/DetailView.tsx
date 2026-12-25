@@ -37,7 +37,10 @@ export const DetailView: React.FC = () => {
   const [albums, setAlbums] = useState<
     Array<{ id: string; name: string; coverUrl: string; publishTime: number; size: number }>
   >([]);
-  const [artistTab, setArtistTab] = useState<'songs' | 'albums'>('songs');
+  const [artistIntro, setArtistIntro] = useState<Array<{ title: string; text: string }>>([]);
+  const [albumMeta, setAlbumMeta] = useState<{ company?: string; subType?: string }>({});
+  const [descExpanded, setDescExpanded] = useState(false);
+  const [artistTab, setArtistTab] = useState<'songs' | 'albums' | 'about'>('songs');
 
   useEffect(() => {
     if (!detailTarget) return;
@@ -47,7 +50,10 @@ export const DetailView: React.FC = () => {
       setLoading(true);
       setSongs([]);
       setAlbums([]);
+      setArtistIntro([]);
+      setAlbumMeta({});
       setDesc('');
+      setDescExpanded(false);
       setCoverUrl('');
       setArtistTab('songs');
 
@@ -108,6 +114,7 @@ export const DetailView: React.FC = () => {
             setCoverUrl(data.artist.avatarUrl || '');
             setSubtitle(`单曲 ${data.artist.musicSize} · 专辑 ${data.artist.albumSize}`);
             setDesc(data.artist.briefDesc || '');
+            setArtistIntro(data.artist.introduction || []);
             if (data.songs.length > 0) setSongs(data.songs);
             setAlbums(data.albums || []);
           } catch {
@@ -145,6 +152,7 @@ export const DetailView: React.FC = () => {
                 .join(' · ')
             );
             setDesc(data.album.description || '');
+            setAlbumMeta({ company: data.album.company, subType: data.album.subType });
             if (data.songs.length > 0) setSongs(data.songs);
           } catch {
             if (detailTarget.source !== 'local') {
@@ -166,6 +174,7 @@ export const DetailView: React.FC = () => {
   if (!detailTarget) return null;
 
   const isArtist = detailTarget.type === 'artist';
+  const isAlbum = detailTarget.type === 'album';
   const isPlaylist = detailTarget.type === 'playlist';
   const isPinned =
     isPlaylist &&
@@ -381,19 +390,74 @@ export const DetailView: React.FC = () => {
         </div>
       </div>
 
-      {isArtist && albums.length > 0 && (
+      {isAlbum && (desc || albumMeta.company || albumMeta.subType) && (
+        <div className="win-wiki-card" style={{ marginBottom: 18 }}>
+          {(albumMeta.company || albumMeta.subType) && (
+            <div className="win-wiki-tags" style={{ marginBottom: desc ? 10 : 0 }}>
+              {albumMeta.subType && <span className="win-wiki-tag">类型：{albumMeta.subType}</span>}
+              {albumMeta.company && <span className="win-wiki-tag">发行：{albumMeta.company}</span>}
+            </div>
+          )}
+          {desc && (
+            <>
+              <div
+                className="win-wiki-text"
+                style={
+                  descExpanded
+                    ? undefined
+                    : {
+                        display: '-webkit-box',
+                        WebkitLineClamp: 3,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden',
+                      }
+                }
+              >
+                {desc}
+              </div>
+              {desc.length > 120 && (
+                <button
+                  type="button"
+                  className="win-desc-toggle"
+                  onClick={() => setDescExpanded((v) => !v)}
+                >
+                  {descExpanded ? '收起简介' : '展开全部简介'}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {isArtist && (albums.length > 0 || desc || artistIntro.length > 0) && (
         <div style={{ marginBottom: 14 }}>
           <TabList
             selectedValue={artistTab}
-            onTabSelect={(_, d) => setArtistTab(d.value as 'songs' | 'albums')}
+            onTabSelect={(_, d) => setArtistTab(d.value as 'songs' | 'albums' | 'about')}
           >
             <Tab value="songs">热门单曲 ({songs.length})</Tab>
-            <Tab value="albums">专辑 ({albums.length})</Tab>
+            {albums.length > 0 && <Tab value="albums">专辑 ({albums.length})</Tab>}
+            {(desc || artistIntro.length > 0) && <Tab value="about">歌手介绍</Tab>}
           </TabList>
         </div>
       )}
 
-      {isArtist && artistTab === 'albums' ? (
+      {isArtist && artistTab === 'about' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, paddingBottom: 24 }}>
+          {desc && (
+            <div className="win-wiki-card">
+              <div className="win-wiki-title">歌手简介</div>
+              <div className="win-wiki-text">{desc}</div>
+            </div>
+          )}
+          {artistIntro.map((sec, idx) => (
+            <div key={`${sec.title}_${idx}`} className="win-wiki-card">
+              {sec.title && <div className="win-wiki-title">{sec.title}</div>}
+              <div className="win-wiki-text">{sec.text}</div>
+            </div>
+          ))}
+        </div>
+      ) : isArtist && artistTab === 'albums' ? (
         <div className="win-grid-cards">
           {albums.map((al) => (
             <div

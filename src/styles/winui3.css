@@ -2373,3 +2373,280 @@ body,
   border-radius: 5px !important;
   font-size: 13px !important;
 }
+
+/* ==================== Sidebar Playlist Drag & Drop ==================== */
+.win-pl-draggable {
+  cursor: pointer;
+}
+.win-pl-draggable.dragging {
+  opacity: 0.42;
+}
+.win-pl-draggable.drag-over-top::after,
+.win-pl-draggable.drag-over-bottom::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  border-radius: 99px;
+  background: var(--win-accent);
+  pointer-events: none;
+}
+.win-pl-draggable.drag-over-top::after {
+  top: 0;
+}
+.win-pl-draggable.drag-over-bottom::after {
+  bottom: 0;
+}
+.win-nav-item.is-fm-active {
+  font-weight: 600;
+}
+
+/* ==================== Settings Accent Color Picker ==================== */
+.win-accent-mode-group {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--win-surface-2);
+  border: 1px solid var(--win-stroke);
+}
+.win-accent-mode-btn {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--win-text-secondary);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+.win-accent-mode-btn:hover {
+  color: var(--win-text-primary);
+}
+.win-accent-mode-btn.active {
+  background: var(--win-accent);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+}
+[data-theme='dark'] .win-accent-mode-btn.active {
+  color: #141418;
+}
+.win-color-swatches-row {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.win-color-swatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.win-color-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+.win-color-swatch:hover {
+  transform: scale(1.1);
+}
+.win-color-swatch.active {
+  box-shadow: 0 0 0 2px var(--win-layer-bg), 0 0 0 4px var(--win-text-primary);
+}
+.win-custom-color-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 6px;
+  border-radius: 8px;
+  background: var(--win-surface-2);
+  border: 1px solid var(--win-stroke);
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: var(--win-text-primary);
+  cursor: pointer;
+}
+.win-custom-color-picker input[type='color'] {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+/* ==================== Song Info / Comments & Wiki Drawer ==================== */
+.win-songinfo-drawer {
+  position: fixed;
+  top: 48px;
+  right: 12px;
+  bottom: 12px;
+  width: min(410px, calc(100vw - 24px));
+  z-index: 960;
+  border-radius: 14px;
+  background: var(--win-layer-bg);
+  border: 1px solid var(--win-stroke-strong);
+  box-shadow: var(--win-shadow-dock);
+  backdrop-filter: blur(34px) saturate(165%);
+  -webkit-backdrop-filter: blur(34px) saturate(165%);
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px;
+  color: var(--win-text-primary);
+}
+.win-songinfo-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.win-songinfo-track {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--win-surface-2);
+  border: 1px solid var(--win-stroke);
+  margin-bottom: 10px;
+}
+.win-songinfo-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--win-scrollbar-thumb) transparent;
+}
+.win-songinfo-empty {
+  text-align: center;
+  padding: 40px 12px;
+  font-size: 13px;
+  color: var(--win-text-secondary);
+}
+.win-comment-section {
+  margin-bottom: 14px;
+}
+.win-comment-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--win-text-secondary);
+  margin: 4px 0 10px;
+}
+.win-comment-item {
+  display: flex;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--win-stroke);
+}
+.win-comment-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.win-comment-avatar-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--win-accent-soft);
+  color: var(--win-accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+.win-comment-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.win-comment-user {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--win-text-primary);
+}
+.win-comment-time {
+  font-size: 11px;
+  color: var(--win-text-tertiary);
+  flex-shrink: 0;
+}
+.win-comment-body {
+  font-size: 13px;
+  line-height: 1.55;
+  margin-top: 4px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--win-text-primary);
+}
+.win-comment-reply {
+  margin-top: 6px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border-left: 2px solid var(--win-accent);
+  background: var(--win-nav-hover);
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--win-text-secondary);
+  white-space: pre-wrap;
+}
+.win-comment-meta {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--win-text-tertiary);
+}
+.win-wiki-card {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--win-card-bg);
+  border: 1px solid var(--win-stroke);
+}
+.win-wiki-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+  color: var(--win-text-primary);
+}
+.win-wiki-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.win-wiki-tag {
+  font-size: 11.5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--win-accent-soft);
+  color: var(--win-accent);
+  font-weight: 500;
+}
+.win-wiki-text {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--win-text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.win-desc-toggle {
+  margin-top: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--win-accent);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}

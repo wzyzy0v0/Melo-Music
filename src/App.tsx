@@ -55,6 +55,9 @@ const MiniPlayerView = lazy(() =>
 const QueueDrawer = lazy(() =>
   import('./components/QueueDrawer').then((m) => ({ default: m.QueueDrawer }))
 );
+const SongInfoDrawer = lazy(() =>
+  import('./components/SongInfoDrawer').then((m) => ({ default: m.SongInfoDrawer }))
+);
 const ImmersivePlayer = lazy(() =>
   import('./components/ImmersivePlayer').then((m) => ({ default: m.ImmersivePlayer }))
 );
@@ -115,6 +118,7 @@ export const App: React.FC = () => {
   const activeTab = usePlayerStore((s) => s.activeTab);
   const fullPlayerOpen = usePlayerStore((s) => s.fullPlayerOpen);
   const queueDrawerOpen = usePlayerStore((s) => s.queueDrawerOpen);
+  const songInfoTrack = usePlayerStore((s) => s.songInfoTrack);
   const playlistPickerTrack = usePlayerStore((s) => s.playlistPickerTrack);
   const tagEditorTrack = usePlayerStore((s) => s.tagEditorTrack);
   const commandPaletteOpen = usePlayerStore((s) => s.commandPaletteOpen);
@@ -168,6 +172,8 @@ export const App: React.FC = () => {
   const [windowHidden, setWindowHidden] = useState(false);
   const darkMode = usePlayerStore((s) => s.darkMode);
   const backdrop = usePlayerStore((s) => s.backdrop);
+  const accentColorMode = usePlayerStore((s) => s.accentColorMode);
+  const customAccentColor = usePlayerStore((s) => s.customAccentColor);
   const toastMessage = usePlayerStore((s) => s.toastMessage);
   const setSidecarOnline = usePlayerStore((s) => s.setSidecarOnline);
   const setNeteaseProfile = usePlayerStore((s) => s.setNeteaseProfile);
@@ -183,14 +189,28 @@ export const App: React.FC = () => {
   const activePalette = currentTrack ? flowPalette : null;
 
   const fluentTheme = useMemo(() => {
-    const softAccent = resolveSoftAccent(activePalette, darkMode, sysColors);
-    if (activePalette || sysColors) return buildFluentThemeFromHex(softAccent, darkMode);
+    const softAccent = resolveSoftAccent(
+      activePalette,
+      darkMode,
+      sysColors,
+      accentColorMode,
+      customAccentColor
+    );
+    if (activePalette || sysColors || accentColorMode !== 'cover') {
+      return buildFluentThemeFromHex(softAccent, darkMode);
+    }
     return darkMode ? webDarkTheme : webLightTheme;
-  }, [activePalette, sysColors, darkMode]);
+  }, [activePalette, sysColors, darkMode, accentColorMode, customAccentColor]);
 
   useEffect(() => {
-    applyCoverAccentCss(activePalette, darkMode, sysColors);
-  }, [activePalette, sysColors, darkMode]);
+    applyCoverAccentCss(
+      activePalette,
+      darkMode,
+      sysColors,
+      accentColorMode,
+      customAccentColor
+    );
+  }, [activePalette, sysColors, darkMode, accentColorMode, customAccentColor]);
 
   useEffect(() => {
     setWindowBackdrop(backdrop, darkMode);
@@ -442,6 +462,7 @@ export const App: React.FC = () => {
             <Suspense fallback={null}>
               {!windowHidden && queueDrawerOpen && <QueueDrawer />}
               {!windowHidden && fullPlayerOpen && <ImmersivePlayer />}
+              {!windowHidden && songInfoTrack && <SongInfoDrawer />}
               {!windowHidden && playlistPickerTrack && <PlaylistPickerModal />}
               {!windowHidden && tagEditorTrack && <TagEditorModal />}
               {!windowHidden && commandPaletteOpen && <CommandPalette />}

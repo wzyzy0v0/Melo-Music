@@ -5,19 +5,40 @@ import {
   type Theme,
 } from '@fluentui/react-components';
 import type { FlowPalette, SystemThemeColors } from '../services/api';
+import type { AccentColorMode } from '../types/music';
 
 function clampByte(n: number) {
   return Math.max(0, Math.min(255, Math.round(n)));
 }
 
+function normalizeHex(hex: string, fallback = '#0067C0'): string {
+  const clean = String(hex || '').trim().replace(/^#/, '');
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) return `#${clean.toUpperCase()}`;
+  if (/^[0-9a-fA-F]{3}$/.test(clean)) {
+    return `#${clean
+      .split('')
+      .map((c) => c + c)
+      .join('')
+      .toUpperCase()}`;
+  }
+  return fallback;
+}
+
 function parseHex(hex: string): [number, number, number] {
-  const clean = (hex || '#3A587A').replace('#', '');
-  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  const clean = normalizeHex(hex, '#3A587A').slice(1);
   return [
-    parseInt(full.slice(0, 2), 16) || 58,
-    parseInt(full.slice(2, 4), 16) || 88,
-    parseInt(full.slice(4, 6), 16) || 122,
+    parseInt(clean.slice(0, 2), 16) || 58,
+    parseInt(clean.slice(2, 4), 16) || 88,
+    parseInt(clean.slice(4, 6), 16) || 122,
   ];
+}
+
+function relativeLuminance(hex: string): number {
+  const [r, g, b] = parseHex(hex).map((v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
 function mixHex(hexA: string, hexB: string, ratio: number): string {
@@ -56,8 +77,32 @@ export function buildFluentThemeFromHex(baseHex: string, darkMode: boolean): The
 export function resolveSoftAccent(
   palette: FlowPalette | null,
   darkMode: boolean,
-  fallbackSystem: SystemThemeColors | null
+  fallbackSystem: SystemThemeColors | null,
+  mode: AccentColorMode = 'cover',
+  customHex = '#0067C0'
 ): string {
+  if (mode === 'custom') {
+    const clean = normalizeHex(customHex, '#0067C0');
+    const lum = relativeLuminance(clean);
+    if (darkMode && lum < 0.22) {
+      return mixHex(clean, '#FFFFFF', Math.min(0.45, (0.28 - lum) * 1.45));
+    }
+    if (!darkMode && lum > 0.72) {
+      return mixHex(clean, '#18181B', Math.min(0.48, (lum - 0.58) * 1.1));
+    }
+    return clean;
+  }
+
+  if (mode === 'system') {
+    if (fallbackSystem) {
+      return darkMode
+        ? normalizeHex(fallbackSystem.accentLight2 || fallbackSystem.accent, '#4CC2FF')
+        : normalizeHex(fallbackSystem.accentDark1 || fallbackSystem.accent, '#0067C0');
+    }
+    return darkMode ? '#4CC2FF' : '#0067C0';
+  }
+
+  // Default 'cover': Oklab extracted palette from current playing album cover
   if (palette) {
     if (darkMode && palette.uiAccentDark) return palette.uiAccentDark;
     if (!darkMode && palette.uiAccentLight) return palette.uiAccentLight;
@@ -68,7 +113,6 @@ export function resolveSoftAccent(
     }
   }
   if (fallbackSystem) {
-    // Softly desaturate Windows accent so idle UI stays calm & refined
     return darkMode
       ? mixHex(fallbackSystem.accentLight2, '#D4D4DC', 0.42)
       : mixHex(fallbackSystem.accentDark1, '#2B303A', 0.42);
@@ -80,20 +124,22 @@ export function buildFluentThemeFromSystem(
   colors: SystemThemeColors,
   darkMode: boolean
 ): Theme {
-  return buildFluentThemeFromHex(resolveSoftAccent(null, darkMode, colors), darkMode);
+  return buildFluentThemeFromHex(resolveSoftAccent(null, darkMode, colors, 'system'), darkMode);
 }
 
 export function applySystemAccentCss(colors: SystemThemeColors, darkMode: boolean) {
-  applyCoverAccentCss(null, darkMode, colors);
+  applyCoverAccentCss(null, darkMode, colors, 'system');
 }
 
 export function applyCoverAccentCss(
   palette: FlowPalette | null,
   darkMode: boolean,
-  fallbackSystem: SystemThemeColors | null
+  fallbackSystem: SystemThemeColors | null,
+  mode: AccentColorMode = 'cover',
+  customHex = '#0067C0'
 ) {
   const root = document.documentElement;
-  const activeAccent = resolveSoftAccent(palette, darkMode, fallbackSystem);
+  const activeAccent = resolveSoftAccent(palette, darkMode, fallbackSystem, mode, customHex);
   const accentLight = mixHex(activeAccent, '#FFFFFF', darkMode ? 0.18 : 0.25);
 
   root.style.setProperty('--win-accent', activeAccent);

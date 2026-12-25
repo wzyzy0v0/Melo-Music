@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Add12Regular,
   ArrowDownload20Regular,
@@ -25,7 +25,6 @@ import {
   Search20Regular,
   Settings20Regular,
 } from '@fluentui/react-icons';
-import { neteaseApi } from '../services/api';
 import { audioEngine } from '../services/audioEngine';
 import { usePlayerStore } from '../store/playerStore';
 import type { NavTab, PlaylistSummary, PrimarySourceId } from '../types/music';
@@ -40,10 +39,22 @@ interface NavEntry {
   badge?: string;
 }
 
+interface UnifiedPlaylistItem {
+  key: string;
+  id: string;
+  name: string;
+  coverUrl?: string;
+  source: 'netease' | 'qq' | 'local' | 'apple';
+  isCross?: boolean;
+  unpin?: boolean;
+}
+
 export const Sidebar: React.FC = () => {
   const [playlistsExpanded, setPlaylistsExpanded] = useState(true);
   const [showAllSourcePls, setShowAllSourcePls] = useState(false);
   const [fmLoading, setFmLoading] = useState(false);
+  const [draggingKey, setDraggingKey] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState<{ key: string; pos: 'top' | 'bottom' } | null>(null);
 
   const collapsed = usePlayerStore((s) => s.sidebarCollapsed);
   const activeTab = usePlayerStore((s) => s.activeTab);
@@ -53,8 +64,11 @@ export const Sidebar: React.FC = () => {
   const primarySource = usePlayerStore((s) => s.primarySource);
   const pinnedPlaylists = usePlayerStore((s) => s.pinnedPlaylists);
   const togglePinPlaylist = usePlayerStore((s) => s.togglePinPlaylist);
+  const sidebarPlaylistOrder = usePlayerStore((s) => s.sidebarPlaylistOrder);
+  const setSidebarPlaylistOrder = usePlayerStore((s) => s.setSidebarPlaylistOrder);
   const showToast = usePlayerStore((s) => s.showToast);
   const heartbeatActive = usePlayerStore((s) => s.heartbeatActive);
+  const personalFmActive = usePlayerStore((s) => s.personalFmActive);
   const recentTracks = usePlayerStore((s) => s.recentTracks);
   const likedTrackIds = usePlayerStore((s) => s.likedTrackIds);
   const neteaseProfile = usePlayerStore((s) => s.neteaseProfile);
@@ -118,7 +132,7 @@ export const Sidebar: React.FC = () => {
     },
   ];
 
-  // Primary source playlists shown right above attached cross-source playlists
+  // Primary source playlists
   const rawPrimaryPlaylists: PlaylistSummary[] =
     primarySource === 'netease'
       ? neteasePlaylists
@@ -135,17 +149,64 @@ export const Sidebar: React.FC = () => {
     ? rawPrimaryPlaylists.filter((p) => p.id !== likedPlaylist.id)
     : rawPrimaryPlaylists;
 
-  const shownPrimaryPlaylists = showAllSourcePls
-    ? primaryPlaylists
-    : primaryPlaylists.slice(0, 8);
-  const shownPrimaryIds = new Set(
-    shownPrimaryPlaylists.map((p) => `${p.source}_${p.id}`)
-  );
-  if (likedPlaylist) shownPrimaryIds.add(`${likedPlaylist.source}_${likedPlaylist.id}`);
+  // Build unified sortable playlist list (primary + extra pinned + cross-source playlists)
+  const orderedPlaylists = useMemo<UnifiedPlaylistItem[]>(() => {
+    const items: UnifiedPlaylistItem[] = [];
+    const seen = new Set<string>();
 
-  const extraPinned = pinnedPlaylists.filter(
-    (p) => !shownPrimaryIds.has(`${p.source}_${p.id}`)
-  );
+    for (const pl of primaryPlaylists) {
+      const key = `${pl.source}_${pl.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({
+        key,
+        id: pl.id,
+        name: pl.name,
+        coverUrl: pl.coverUrl,
+        source: pl.source as 'netease' | 'qq',
+      });
+    }
+
+    const likedKey = likedPlaylist ? `${likedPlaylist.source}_${likedPlaylist.id}` : '';
+    for (const pl of pinnedPlaylists) {
+      const key = `${pl.source}_${pl.id}`;
+      if (key === likedKey || seen.has(key)) continue;
+      seen.add(key);
+      items.push({
+        key,
+        id: pl.id,
+        name: pl.name,
+        coverUrl: pl.coverUrl,
+        source: pl.source,
+        unpin: true,
+      });
+    }
+
+    for (const pl of localPlaylists) {
+      const key = `local_cross_${pl.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({
+        key,
+        id: pl.id,
+        name: pl.name,
+        coverUrl: pl.coverUrl || pl.tracks[0]?.coverUrl,
+        source: 'local',
+        isCross: true,
+      });
+    }
+
+    if (sidebarPlaylistOrder.length === 0) return items;
+    const rank = new Map<string, number>();
+    sidebarPlaylistOrder.forEach((k, idx) => rank.set(k, idx));
+    return [...items].sort((a, b) => {
+      const ra = rank.has(a.key) ? rank.get(a.key)! : Number.MAX_SAFE_INTEGER;
+      const rb = rank.has(b.key) ? rank.get(b.key)! : Number.MAX_SAFE_INTEGER;
+      return ra - rb;
+    });
+  }, [primaryPlaylists, likedPlaylist, pinnedPlaylists, localPlaylists, sidebarPlaylistOrder]);
+
+  const shownPlaylists = showAllSourcePls ? orderedPlaylists : orderedPlaylists.slice(0, 12);
 
   // Supplementary sources section (includes primary online account shortcut when collapsed neatly at bottom)
   const bottomSources = sourceEntries
@@ -190,25 +251,43 @@ export const Sidebar: React.FC = () => {
 
   const handleStartPersonalFm = async () => {
     if (fmLoading) return;
-    if (!neteaseProfile) {
-      setActiveTab('netease');
-      showToast('请先登录网易云账号以开启私人漫游');
-      return;
-    }
     setFmLoading(true);
     try {
-      const res = await neteaseApi.personalFm();
-      if (res.songs?.length) {
-        await audioEngine.playTrack(res.songs[0], res.songs);
-        showToast('已开启私人漫游');
-      } else {
-        showToast('暂时没有获取到漫游歌曲');
-      }
-    } catch {
-      showToast('私人漫游加载失败，请检查网络连接');
+      await audioEngine.startPersonalFm();
     } finally {
       setFmLoading(false);
     }
+  };
+
+  const handleDropOnPlaylist = (targetKey: string, pos: 'top' | 'bottom') => {
+    if (!draggingKey || draggingKey === targetKey) {
+      setDraggingKey(null);
+      setDragOver(null);
+      return;
+    }
+    const keys = orderedPlaylists.map((p) => p.key);
+    const fromIdx = keys.indexOf(draggingKey);
+    if (fromIdx < 0) {
+      setDraggingKey(null);
+      setDragOver(null);
+      return;
+    }
+    keys.splice(fromIdx, 1);
+    let toIdx = keys.indexOf(targetKey);
+    if (toIdx < 0) {
+      setDraggingKey(null);
+      setDragOver(null);
+      return;
+    }
+    if (pos === 'bottom') toIdx += 1;
+    keys.splice(toIdx, 0, draggingKey);
+
+    // Keep any hidden/offline keys at the end so switching primary source preserves their order
+    const visibleSet = new Set(keys);
+    const extras = sidebarPlaylistOrder.filter((k) => !visibleSet.has(k));
+    setSidebarPlaylistOrder([...keys, ...extras]);
+    setDraggingKey(null);
+    setDragOver(null);
   };
 
   const discoverNav: NavEntry[] = [
@@ -242,7 +321,9 @@ export const Sidebar: React.FC = () => {
         onClick={() => setActiveTab(item.id)}
         title={collapsed ? item.label : undefined}
       >
-        <span className="win-nav-icon">{isActive && item.activeIcon ? item.activeIcon : item.icon}</span>
+        <span className="win-nav-icon">
+          {isActive && item.activeIcon ? item.activeIcon : item.icon}
+        </span>
         {!collapsed && <span className="win-ellipsis">{item.label}</span>}
         {!collapsed && item.badge && <span className="win-nav-badge primary">{item.badge}</span>}
         {!collapsed && item.count !== undefined && (
@@ -253,20 +334,54 @@ export const Sidebar: React.FC = () => {
     );
   };
 
-  const renderPlaylistRow = (
-    key: string,
-    pl: { id: string; name: string; coverUrl?: string; source: 'netease' | 'qq' | 'local' | 'apple' },
-    opts?: { isCross?: boolean; unpin?: boolean }
-  ) => {
+  const renderPlaylistRow = (pl: UnifiedPlaylistItem) => {
     const isCurrent =
       activeTab === 'detail' &&
       detailTarget?.type === 'playlist' &&
       detailTarget.id === pl.id &&
       detailTarget.source === pl.source;
+    const isDragging = draggingKey === pl.key;
+    const dropPos = dragOver?.key === pl.key ? dragOver.pos : null;
+
     return (
       <div
-        key={key}
-        className={`win-nav-item win-pinned-item ${isCurrent ? 'active' : ''}`}
+        key={pl.key}
+        draggable={!collapsed}
+        onDragStart={(e) => {
+          setDraggingKey(pl.key);
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', pl.key);
+        }}
+        onDragOver={(e) => {
+          if (!draggingKey || draggingKey === pl.key) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          const rect = e.currentTarget.getBoundingClientRect();
+          const pos: 'top' | 'bottom' =
+            e.clientY - rect.top < rect.height / 2 ? 'top' : 'bottom';
+          if (!dragOver || dragOver.key !== pl.key || dragOver.pos !== pos) {
+            setDragOver({ key: pl.key, pos });
+          }
+        }}
+        onDragLeave={() => {
+          if (dragOver?.key === pl.key) setDragOver(null);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const pos: 'top' | 'bottom' =
+            e.clientY - rect.top < rect.height / 2 ? 'top' : 'bottom';
+          handleDropOnPlaylist(pl.key, pos);
+        }}
+        onDragEnd={() => {
+          setDraggingKey(null);
+          setDragOver(null);
+        }}
+        className={`win-nav-item win-pinned-item win-pl-draggable ${isCurrent ? 'active' : ''} ${
+          isDragging ? 'dragging' : ''
+        } ${dropPos === 'top' ? 'drag-over-top' : ''} ${
+          dropPos === 'bottom' ? 'drag-over-bottom' : ''
+        }`}
         onClick={() =>
           openDetail({
             type: 'playlist',
@@ -276,15 +391,21 @@ export const Sidebar: React.FC = () => {
             source: pl.source,
           })
         }
-        title={pl.name}
+        title={`${pl.name}（可拖动排序）`}
         role="button"
         tabIndex={0}
       >
         {pl.coverUrl ? (
-          <img className="win-pinned-cover" src={pl.coverUrl} alt="" decoding="async" />
+          <img
+            className="win-pinned-cover"
+            src={pl.coverUrl}
+            alt=""
+            decoding="async"
+            draggable={false}
+          />
         ) : (
           <span className="win-pinned-fallback">
-            {opts?.isCross ? (
+            {pl.isCross ? (
               <Library20Regular style={{ width: 15, height: 15 }} />
             ) : (
               <MusicNote220Regular style={{ width: 15, height: 15 }} />
@@ -296,8 +417,8 @@ export const Sidebar: React.FC = () => {
             <span className="win-ellipsis" style={{ flex: 1 }}>
               {pl.name}
             </span>
-            {opts?.isCross && <span className="win-nav-badge">跨源</span>}
-            {opts?.unpin && (
+            {pl.isCross && <span className="win-nav-badge">跨源</span>}
+            {pl.unpin && (
               <button
                 className="win-unpin-btn"
                 title="取消固定"
@@ -321,7 +442,7 @@ export const Sidebar: React.FC = () => {
     );
   };
 
-  const totalPlaylistCount = primaryPlaylists.length + localPlaylists.length;
+  const totalPlaylistCount = orderedPlaylists.length;
 
   return (
     <aside className={`win-sidebar ${collapsed ? 'collapsed' : ''}`}>
@@ -331,16 +452,21 @@ export const Sidebar: React.FC = () => {
           {discoverNav.map((item) => renderItem(item, true))}
 
           <button
-            className="win-nav-item is-accented"
+            className={`win-nav-item is-accented ${personalFmActive ? 'is-fm-active' : ''}`}
             onClick={handleStartPersonalFm}
             disabled={fmLoading}
-            title={collapsed ? '私人漫游' : '开启主音源私人漫游 FM'}
+            title={collapsed ? '私人漫游' : '开启私人漫游（自动无限续播）'}
           >
             <span className="win-nav-icon">
               <RadioButton20Regular />
             </span>
             {!collapsed && (
-              <span className="win-ellipsis">{fmLoading ? '正在漫游…' : '私人漫游'}</span>
+              <>
+                <span className="win-ellipsis" style={{ flex: 1 }}>
+                  {fmLoading ? '正在漫游…' : '私人漫游'}
+                </span>
+                {personalFmActive && <span className="win-nav-dot online" title="漫游播放中" />}
+              </>
             )}
           </button>
 
@@ -432,20 +558,30 @@ export const Sidebar: React.FC = () => {
               },
               true
             )}
+
+          {renderItem(
+            {
+              id: 'playlists',
+              label: '我的歌单',
+              count: localPlaylists.length > 0 ? localPlaylists.length : undefined,
+              icon: <Library20Regular />,
+            },
+            true
+          )}
         </div>
 
-        {/* Group 3: Primary Source Playlists + Attached Cross-Source Playlists */}
-        {!collapsed ? (
+        {/* Group 3: Unified Draggable Playlists (Primary Source + Pinned + Cross-Source freely mixed) */}
+        {!collapsed && (
           <div className="win-nav-group" style={{ marginTop: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center' }}>
               <button
                 className="win-nav-section-toggle"
                 style={{ flex: 1 }}
                 onClick={() => setPlaylistsExpanded((v) => !v)}
-                title={playlistsExpanded ? '折叠歌单' : '展开歌单'}
+                title={playlistsExpanded ? '折叠歌单' : '展开歌单（支持拖动混排排序）'}
               >
                 <span>
-                  我的歌单{totalPlaylistCount > 0 ? ` ${totalPlaylistCount}` : ''}
+                  歌单列表{totalPlaylistCount > 0 ? ` ${totalPlaylistCount}` : ''}
                 </span>
                 {playlistsExpanded ? <ChevronDown12Regular /> : <ChevronRight12Regular />}
               </button>
@@ -461,15 +597,8 @@ export const Sidebar: React.FC = () => {
 
             {playlistsExpanded && (
               <>
-                {shownPrimaryPlaylists.map((pl) =>
-                  renderPlaylistRow(`${pl.source}_${pl.id}`, {
-                    id: pl.id,
-                    name: pl.name,
-                    coverUrl: pl.coverUrl,
-                    source: pl.source as 'netease' | 'qq',
-                  })
-                )}
-                {primaryPlaylists.length > 8 && (
+                {shownPlaylists.map(renderPlaylistRow)}
+                {orderedPlaylists.length > 12 && (
                   <button
                     className="win-nav-item"
                     style={{ height: 30, fontSize: 12, color: 'var(--win-text-tertiary)' }}
@@ -478,32 +607,14 @@ export const Sidebar: React.FC = () => {
                     <span>
                       {showAllSourcePls
                         ? '收起歌单'
-                        : `展开全部 (${primaryPlaylists.length})`}
+                        : `展开全部 (${orderedPlaylists.length})`}
                     </span>
                   </button>
                 )}
 
-                {extraPinned.map((pl) =>
-                  renderPlaylistRow(`pin_${pl.source}_${pl.id}`, pl, { unpin: true })
-                )}
-
-                {/* Cross-source playlists attached directly beneath primary source playlists */}
-                {localPlaylists.map((pl) =>
-                  renderPlaylistRow(
-                    `cross_${pl.id}`,
-                    {
-                      id: pl.id,
-                      name: pl.name,
-                      coverUrl: pl.coverUrl || pl.tracks[0]?.coverUrl,
-                      source: 'local',
-                    },
-                    { isCross: true }
-                  )
-                )}
-
                 {totalPlaylistCount === 0 && (
                   <button
-                    className={`win-nav-item ${activeTab === 'playlists' ? 'active' : ''}`}
+                    className="win-nav-item"
                     style={{ height: 34, fontSize: 12.5, color: 'var(--win-text-secondary)' }}
                     onClick={() => setActiveTab('playlists')}
                   >
@@ -514,8 +625,6 @@ export const Sidebar: React.FC = () => {
               </>
             )}
           </div>
-        ) : (
-          renderItem({ id: 'playlists', label: '跨源歌单', icon: <Library20Regular /> }, true)
         )}
 
         {/* Group 4: Collapsible Supplementary Sources & Account Management */}

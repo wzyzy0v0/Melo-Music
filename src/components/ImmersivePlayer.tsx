@@ -10,6 +10,7 @@ import {
   ArrowRepeatAllOff20Regular,
   ArrowShuffle20Regular,
   ChevronDown20Regular,
+  Comment16Regular,
   Dismiss16Regular,
   FullScreenMaximize16Regular,
   FullScreenMinimize16Regular,
@@ -896,6 +897,21 @@ export const ImmersivePlayer: React.FC = () => {
           <Image16Regular />
         </span>
         <span>生成歌词卡片</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="melo-player-more-item"
+        disabled={!currentTrack}
+        onClick={() => {
+          closeMoreMenu();
+          if (currentTrack) usePlayerStore.getState().openSongInfo(currentTrack);
+        }}
+      >
+        <span className="melo-player-more-item-icon">
+          <Comment16Regular />
+        </span>
+        <span>评论与歌曲百科</span>
       </button>
       <button
         type="button"

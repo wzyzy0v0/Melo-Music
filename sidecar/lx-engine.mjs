@@ -679,6 +679,48 @@ class LxSourceManager {
     if (!rt) throw new Error('指定的 LX 音源不存在');
     return rt;
   }
+
+  sanitizeFilename(name) {
+    const cleaned = String(name || 'lx-source')
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/\.+$/, '');
+    return cleaned || 'lx-source';
+  }
+
+  exportSource(id) {
+    const rt = this.getRuntime(id);
+    const diskPath = path.join(LX_DIR, `${rt.id}.js`);
+    const script = fs.existsSync(diskPath) ? fs.readFileSync(diskPath, 'utf-8') : rt.rawScript;
+    if (!script || !script.trim()) {
+      throw new Error('音源脚本内容为空');
+    }
+    const base = this.sanitizeFilename(rt.meta?.name || rt.id);
+    const filename = base.toLowerCase().endsWith('.js') ? base : `${base}.js`;
+    return {
+      id: rt.id,
+      name: rt.meta?.name || rt.id,
+      version: rt.meta?.version || '1.0.0',
+      filename,
+      script,
+    };
+  }
+
+  exportAll() {
+    const used = new Map();
+    return [...this.runtimes.values()].map((rt) => {
+      const item = this.exportSource(rt.id);
+      const key = item.filename.toLowerCase();
+      const count = used.get(key) || 0;
+      used.set(key, count + 1);
+      if (count > 0) {
+        const stem = item.filename.replace(/\.js$/i, '');
+        return { ...item, filename: `${stem}-${count + 1}.js` };
+      }
+      return item;
+    });
+  }
 }
 
 export const lxManager = new LxSourceManager();
@@ -712,6 +754,24 @@ export function registerLxRoutes(app) {
   app.delete('/api/lx/sources/:id', (req, res) => {
     lxManager.remove(req.params.id);
     res.json({ ok: true, ...lxManager.list() });
+  });
+
+  app.get('/api/lx/sources/:id/export', (req, res) => {
+    try {
+      const data = lxManager.exportSource(req.params.id);
+      res.json({ ok: true, ...data });
+    } catch (err) {
+      res.status(404).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.get('/api/lx/export-all', (_req, res) => {
+    try {
+      const sources = lxManager.exportAll();
+      res.json({ ok: true, sources });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message, sources: [] });
+    }
   });
 
   app.post('/api/lx/reinit/:id', async (req, res) => {

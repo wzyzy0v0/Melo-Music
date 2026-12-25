@@ -455,17 +455,27 @@ export function registerNeteaseRoutes(app) {
       }
       if (!artistId) return res.status(404).json({ error: '未找到该歌手' });
 
-      const [artistRes, albumsRes] = await Promise.all([
+      const [artistRes, albumsRes, descRes] = await Promise.all([
         callApi('artists', { id: artistId }),
         callApi('artist_album', { id: artistId, limit: 24 }).catch(() => ({ hotAlbums: [] })),
+        callApi('artist_desc', { id: artistId }).catch(() => null),
       ]);
       const ar = artistRes?.artist || {};
+      const introduction = Array.isArray(descRes?.introduction)
+        ? descRes.introduction
+            .map((item) => ({
+              title: String(item?.ti || '').trim(),
+              text: String(item?.txt || '').trim(),
+            }))
+            .filter((item) => item.title || item.text)
+        : [];
       res.json({
         artist: {
           id: String(ar.id || artistId),
           name: ar.name || name,
           avatarUrl: upgradeCoverUrl(ar.img1v1Url || ar.picUrl || ''),
-          briefDesc: ar.briefDesc || '',
+          briefDesc: String(descRes?.briefDesc || ar.briefDesc || '').trim(),
+          introduction,
           musicSize: ar.musicSize || 0,
           albumSize: ar.albumSize || 0,
         },
@@ -506,9 +516,173 @@ export function registerNeteaseRoutes(app) {
           artistId: al.artist?.id ? String(al.artist.id) : undefined,
           publishTime: al.publishTime || 0,
           company: al.company || '',
+          subType: al.subType || '',
           description: al.description || '',
         },
         songs: (data?.songs || []).map(normalizeSong),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  async function resolveNeteaseSongId(id, keyword) {
+    const cleanId = String(id || '').trim();
+    if (/^\d+$/.test(cleanId)) return cleanId;
+    const kw = String(keyword || '').trim();
+    if (!kw) return '';
+    try {
+      const sr = await callApi('cloudsearch', { keywords: kw, type: 1, limit: 1 });
+      const firstId = sr?.result?.songs?.[0]?.id;
+      return firstId ? String(firstId) : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function normalizeComment(c) {
+    const u = c?.user || {};
+    const rep = Array.isArray(c?.beReplied) && c.beReplied[0] ? c.beReplied[0] : null;
+    return {
+      id: String(c?.commentId || `${u.userId || ''}_${c?.time || ''}`),
+      content: String(c?.content || ''),
+      time: Number(c?.time || 0),
+      timeStr: String(c?.timeStr || ''),
+      likedCount: Number(c?.likedCount || 0),
+      user: {
+        nickname: String(u.nickname || '网易云用户'),
+        avatarUrl: upgradeCoverUrl(u.avatarUrl || ''),
+        vipType: Number(u.vipType || 0),
+      },
+      beReplied: rep
+        ? {
+            user: String(rep.user?.nickname || '网易云用户'),
+            content: String(rep.content || ''),
+          }
+        : undefined,
+    };
+  }
+
+  app.get('/api/netease/song/comments', async (req, res) => {
+    try {
+      const songId = await resolveNeteaseSongId(req.query.id, req.query.keyword);
+      if (!songId) {
+        return res.json({ songId: '', total: 0, more: false, hotComments: [], comments: [] });
+      }
+      const limit = Math.min(50, Math.max(5, Number(req.query.limit || 20)));
+      const offset = Math.max(0, Number(req.query.offset || 0));
+      const data = await callApi('comment_music', { id: songId, limit, offset });
+      res.json({
+        songId,
+        total: Number(data?.total || 0),
+        more: Boolean(data?.more),
+        hotComments: Array.isArray(data?.hotComments)
+          ? data.hotComments.map(normalizeComment)
+          : [],
+        comments: Array.isArray(data?.comments) ? data.comments.map(normalizeComment) : [],
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err.message,
+        songId: '',
+        total: 0,
+        more: false,
+        hotComments: [],
+        comments: [],
+      });
+    }
+  });
+
+  app.get('/api/netease/song/wiki', async (req, res) => {
+    try {
+      const songId = await resolveNeteaseSongId(req.query.id, req.query.keyword);
+      if (!songId) {
+        return res.json({
+          songId: '',
+          title: '',
+          artist: '',
+          album: '',
+          albumId: '',
+          publishTime: 0,
+          company: '',
+          albumDesc: '',
+          tags: [],
+          blocks: [],
+        });
+      }
+      const [wikiRes, detailRes] = await Promise.all([
+        callApi('song_wiki_summary', { id: songId }).catch(() => null),
+        callApi('song_detail', { ids: songId }).catch(() => null),
+      ]);
+      const song = detailRes?.songs?.[0] || {};
+      const albumId = song?.al?.id ? String(song.al.id) : '';
+      let albumDesc = '';
+      let company = '';
+      let publishTime = Number(song?.publishTime || 0);
+      if (albumId) {
+        const albRes = await callApi('album', { id: albumId }).catch(() => null);
+        const alb = albRes?.album || {};
+        albumDesc = String(alb.description || '').trim();
+        company = String(alb.company || '').trim();
+        if (!publishTime && alb.publishTime) publishTime = Number(alb.publishTime);
+      }
+
+      const tags = [];
+      const blocks = [];
+      const rawBlocks = Array.isArray(wikiRes?.data?.blocks) ? wikiRes.data.blocks : [];
+      for (const blk of rawBlocks) {
+        const blockTitle = String(blk?.uiElement?.mainTitle?.title || blk?.title || '').trim();
+        const creatives = Array.isArray(blk?.creatives) ? blk.creatives : [];
+        const items = [];
+        for (const cr of creatives) {
+          const label = String(cr?.uiElement?.mainTitle?.title || '').trim();
+          const texts = [];
+          if (Array.isArray(cr?.uiElement?.textLinks)) {
+            for (const tl of cr.uiElement.textLinks) {
+              if (tl?.text) texts.push(String(tl.text).trim());
+            }
+          }
+          if (Array.isArray(cr?.uiElement?.descriptions)) {
+            for (const d of cr.uiElement.descriptions) {
+              if (d?.description) texts.push(String(d.description).trim());
+            }
+          }
+          if (Array.isArray(cr?.resources)) {
+            for (const rs of cr.resources) {
+              const t = rs?.uiElement?.mainTitle?.title;
+              if (t) texts.push(String(t).trim());
+            }
+          }
+          const value = texts.filter(Boolean).join(' · ');
+          if (label && value) {
+            if (value.length <= 28 && !value.includes('\n')) {
+              tags.push({ label, value });
+            }
+            items.push(`${label}：${value}`);
+          } else if (value) {
+            items.push(value);
+          } else if (label) {
+            items.push(label);
+          }
+        }
+        if (items.length > 0 && blockTitle) {
+          blocks.push({ title: blockTitle, items });
+        }
+      }
+
+      res.json({
+        songId,
+        title: String(song?.name || ''),
+        artist: Array.isArray(song?.ar)
+          ? song.ar.map((a) => a.name).filter(Boolean).join(' / ')
+          : '',
+        album: String(song?.al?.name || ''),
+        albumId,
+        publishTime,
+        company,
+        albumDesc,
+        tags,
+        blocks,
       });
     } catch (err) {
       res.status(500).json({ error: err.message });
@@ -583,10 +757,65 @@ export function registerNeteaseRoutes(app) {
     }
   });
 
-  app.get('/api/netease/personal_fm', async (_req, res) => {
+  app.get('/api/netease/personal_fm', async (req, res) => {
     try {
-      const data = await callApi('personal_fm');
-      res.json({ songs: (data?.data || []).map(normalizeSong) });
+      const rawBatches = Number.parseInt(String(req.query.batches || '1'), 10);
+      const batches = Number.isFinite(rawBatches) ? Math.max(1, Math.min(5, rawBatches)) : 1;
+      const seen = new Set();
+      const songs = [];
+      let lastErr = null;
+      let okCount = 0;
+
+      for (let i = 0; i < batches; i++) {
+        try {
+          const data = await callApi('personal_fm', { timestamp: Date.now() + i * 17 });
+          okCount += 1;
+          for (const raw of data?.data || []) {
+            const norm = normalizeSong(raw);
+            if (!norm?.id || seen.has(norm.id)) continue;
+            seen.add(norm.id);
+            songs.push(norm);
+          }
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+
+      // NetEase personal_fm often returns only 3-4 cached tracks per short window.
+      // When callers request multiple batches, seamlessly enrich with similar songs
+      // and daily recommendations so infinite FM starts rich and never dries up.
+      const targetMin = batches >= 2 ? 12 : 0;
+      if (songs.length > 0 && songs.length < targetMin) {
+        const seedIds = songs.slice(0, 2).map((s) => s.rawId).filter(Boolean);
+        const enrichTasks = seedIds.map((sid) =>
+          callApi('simi_song', { id: sid }).catch(() => null)
+        );
+        enrichTasks.push(callApi('recommend_songs').catch(() => null));
+        const results = await Promise.all(enrichTasks);
+        const pool = [];
+        for (const r of results) {
+          const list = r?.songs || r?.data?.dailySongs || [];
+          for (const raw of list) {
+            const norm = normalizeSong(raw);
+            if (!norm?.id || seen.has(norm.id)) continue;
+            seen.add(norm.id);
+            pool.push(norm);
+          }
+        }
+        // Shuffle enrichment pool gently so consecutive refills feel fresh
+        for (let i = pool.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          const tmp = pool[i];
+          pool[i] = pool[j];
+          pool[j] = tmp;
+        }
+        songs.push(...pool.slice(0, Math.max(0, 15 - songs.length)));
+      }
+
+      if (okCount === 0 && lastErr) {
+        return res.status(500).json({ error: lastErr.message, songs: [] });
+      }
+      res.json({ songs });
     } catch (err) {
       res.status(500).json({ error: err.message, songs: [] });
     }

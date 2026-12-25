@@ -240,15 +240,13 @@ export const HomeView: React.FC = () => {
       fallbackGrad: 'linear-gradient(135deg, #4b5563, #1f2937)',
       icon: <RadioButton20Filled />,
       onClick: () => {
-        if (fmSongs.length > 0) {
-          audioEngine.playTrack(fmSongs[0], fmSongs);
-        } else if (localTracks.length > 0) {
+        if (localTracks.length > 0 && !neteaseProfile) {
           const shuffled = [...localTracks].sort(() => Math.random() - 0.5).slice(0, 30);
           audioEngine.playTrack(shuffled[0], shuffled);
           showToast('已从本地曲库开启漫游播放');
-        } else {
-          setActiveTab('netease');
+          return;
         }
+        audioEngine.startPersonalFm(fmSongs.length > 0 ? fmSongs : undefined);
       },
     },
     styleCard && styleCard.songs.length > 0

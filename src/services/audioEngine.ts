@@ -126,6 +126,7 @@ class MeloAudioEngine {
   private lastStatsTickAt = 0;
   private scrobbledKey = '';
   private lastExternalKey = '';
+  private fmReplenishing = false;
 
   constructor() {
     this.audio = this.createDeck();
@@ -1722,7 +1723,7 @@ class MeloAudioEngine {
   async playTrack(
     track: Track,
     queue?: Track[],
-    options?: { autoCrossfade?: boolean; resumePositionSec?: number }
+    options?: { autoCrossfade?: boolean; resumePositionSec?: number; keepPersonalFm?: boolean }
   ) {
     const seq = ++this.playSeq;
     const store = usePlayerStore.getState();
@@ -1730,6 +1731,9 @@ class MeloAudioEngine {
     this.pendingResumeSec = 0;
 
     if (queue && queue.length > 0) {
+      if (!options?.keepPersonalFm && store.personalFmActive) {
+        store.setPersonalFmActive(false);
+      }
       const idx = queue.findIndex((t) => t.id === track.id);
       store.setQueueAndTrack(queue, idx >= 0 ? idx : 0);
     } else {
@@ -1739,6 +1743,14 @@ class MeloAudioEngine {
       } else {
         store.setQueueAndTrack([track, ...store.queue], 0);
       }
+    }
+
+    const postSt = usePlayerStore.getState();
+    if (
+      postSt.personalFmActive &&
+      postSt.queue.length - 1 - postSt.currentIndex <= 3
+    ) {
+      this.replenishPersonalFm(2).catch(() => {});
     }
 
     const fadeMs =
@@ -2379,6 +2391,11 @@ class MeloAudioEngine {
       this.maybeAppendGuestDjTracks();
     }
 
+    // Personal FM: silently replenish before reaching the tail
+    if (store.personalFmActive && store.currentIndex >= store.queue.length - 3) {
+      this.replenishPersonalFm(2).catch(() => {});
+    }
+
     if (store.playMode === 'shuffle' && store.queue.length > 1) {
       this.ensureSmartShuffle(store.queue, store.currentIndex);
       this.shufflePos += 1;
@@ -2395,6 +2412,24 @@ class MeloAudioEngine {
 
     let nextIdx = store.currentIndex + 1;
     if (nextIdx >= store.queue.length) {
+      if (store.personalFmActive) {
+        const oldLen = store.queue.length;
+        this.replenishPersonalFm(2)
+          .then(() => {
+            const latest = usePlayerStore.getState();
+            if (!latest.personalFmActive) return;
+            if (latest.queue.length > oldLen) {
+              const target = latest.queue[oldLen];
+              if (target) this.playTrack(target, undefined, { autoCrossfade });
+            } else if (!autoCrossfade) {
+              this.pause();
+            }
+          })
+          .catch(() => {
+            if (!autoCrossfade) this.pause();
+          });
+        return;
+      }
       if (store.playMode === 'sequence') {
         if (!autoCrossfade) this.pause();
         return;
@@ -2405,8 +2440,64 @@ class MeloAudioEngine {
     if (target) this.playTrack(target, undefined, { autoCrossfade });
   }
 
+  private async replenishPersonalFm(batches = 2): Promise<Track[]> {
+    if (this.fmReplenishing) return [];
+    const store = usePlayerStore.getState();
+    if (!store.neteaseProfile) return [];
+    this.fmReplenishing = true;
+    try {
+      const res = await neteaseApi.personalFm(batches);
+      const existing = new Set(usePlayerStore.getState().queue.map((t) => t.id));
+      const fresh = (res.songs || []).filter((t) => t?.id && !existing.has(t.id));
+      if (fresh.length > 0) {
+        usePlayerStore.getState().appendTracksToQueue(fresh);
+      }
+      return fresh;
+    } catch {
+      return [];
+    } finally {
+      this.fmReplenishing = false;
+    }
+  }
+
+  async startPersonalFm(seedSongs?: Track[]): Promise<Track[]> {
+    const store = usePlayerStore.getState();
+    if (!store.neteaseProfile) {
+      store.setActiveTab('netease');
+      store.showToast('请先登录网易云账号以开启私人漫游');
+      return [];
+    }
+    store.setHeartbeatActive(false);
+    if (store.playMode === 'single') {
+      store.setPlayMode('sequence');
+    }
+    if (seedSongs && seedSongs.length > 0) {
+      store.setPersonalFmActive(true);
+      await this.playTrack(seedSongs[0], seedSongs, { keepPersonalFm: true });
+      store.showToast('已开启私人漫游（将自动无限续播）');
+      this.replenishPersonalFm(3).catch(() => {});
+      return usePlayerStore.getState().queue;
+    }
+    try {
+      const res = await neteaseApi.personalFm(4);
+      const songs = res.songs || [];
+      if (!songs.length) {
+        store.showToast('暂时没有获取到漫游歌曲');
+        return [];
+      }
+      store.setPersonalFmActive(true);
+      await this.playTrack(songs[0], songs, { keepPersonalFm: true });
+      store.showToast(`已开启私人漫游（已装载 ${songs.length} 首，将自动续播）`);
+      return songs;
+    } catch {
+      store.showToast('私人漫游加载失败，请检查网络连接');
+      return [];
+    }
+  }
+
   async startHeartbeatMode() {
     const store = usePlayerStore.getState();
+    store.setPersonalFmActive(false);
     store.showToast('正在开启心动模式…');
     try {
       let playlists = store.neteasePlaylists;

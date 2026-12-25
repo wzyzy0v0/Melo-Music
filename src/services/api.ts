@@ -713,6 +713,44 @@ export async function closeQqMusicLogin(): Promise<void> {
 
 /* ==================== NetEase Cloud Music API ==================== */
 
+export interface SongCommentItem {
+  id: string;
+  content: string;
+  time: number;
+  timeStr: string;
+  likedCount: number;
+  user: {
+    nickname: string;
+    avatarUrl: string;
+    vipType: number;
+  };
+  beReplied?: {
+    user: string;
+    content: string;
+  };
+}
+
+export interface SongCommentsResponse {
+  songId: string;
+  total: number;
+  more: boolean;
+  hotComments: SongCommentItem[];
+  comments: SongCommentItem[];
+}
+
+export interface SongWikiResponse {
+  songId: string;
+  title: string;
+  artist: string;
+  album: string;
+  albumId: string;
+  publishTime: number;
+  company: string;
+  albumDesc: string;
+  tags: Array<{ label: string; value: string }>;
+  blocks: Array<{ title: string; items: string[] }>;
+}
+
 export const neteaseApi = {
   getAccount: () =>
     sidecarFetch<{ loggedIn: boolean; profile: NeteaseProfile | null }>('/api/netease/account'),
@@ -799,6 +837,7 @@ export const neteaseApi = {
         name: string;
         avatarUrl: string;
         briefDesc: string;
+        introduction?: Array<{ title: string; text: string }>;
         musicSize: number;
         albumSize: number;
       };
@@ -826,10 +865,25 @@ export const neteaseApi = {
         artistId?: string;
         publishTime: number;
         company: string;
+        subType?: string;
         description: string;
       };
       songs: Track[];
     }>(`/api/netease/album/detail?${qs.toString()}`);
+  },
+  songComments: (params: { id?: string; keyword?: string; limit?: number; offset?: number }) => {
+    const qs = new URLSearchParams();
+    if (params.id) qs.set('id', params.id);
+    if (params.keyword) qs.set('keyword', params.keyword);
+    qs.set('limit', String(params.limit ?? 20));
+    qs.set('offset', String(params.offset ?? 0));
+    return sidecarFetch<SongCommentsResponse>(`/api/netease/song/comments?${qs.toString()}`);
+  },
+  songWiki: (params: { id?: string; keyword?: string }) => {
+    const qs = new URLSearchParams();
+    if (params.id) qs.set('id', params.id);
+    if (params.keyword) qs.set('keyword', params.keyword);
+    return sidecarFetch<SongWikiResponse>(`/api/netease/song/wiki?${qs.toString()}`);
   },
   toplists: async (): Promise<PlaylistSummary[]> => {
     const res = await sidecarFetch<{ playlists: Array<Omit<PlaylistSummary, 'source'>> }>(
@@ -837,7 +891,8 @@ export const neteaseApi = {
     );
     return (res.playlists || []).map((p) => ({ ...p, source: 'netease' }));
   },
-  personalFm: () => sidecarFetch<{ songs: Track[] }>('/api/netease/personal_fm'),
+  personalFm: (batches = 1) =>
+    sidecarFetch<{ songs: Track[] }>(`/api/netease/personal_fm?batches=${batches}`),
   cloud: (limit = 200, offset = 0) =>
     sidecarFetch<{ songs: Track[]; count: number; size?: string; maxSize?: string }>(
       `/api/netease/cloud?limit=${limit}&offset=${offset}`
@@ -883,6 +938,26 @@ export const lxApi = {
       `/api/lx/sources/${encodeURIComponent(id)}`,
       { method: 'DELETE' }
     ),
+  exportSource: (id: string) =>
+    sidecarFetch<{
+      ok: boolean;
+      id: string;
+      name: string;
+      version: string;
+      filename: string;
+      script: string;
+    }>(`/api/lx/sources/${encodeURIComponent(id)}/export`),
+  exportAllSources: () =>
+    sidecarFetch<{
+      ok: boolean;
+      sources: Array<{
+        id: string;
+        name: string;
+        version: string;
+        filename: string;
+        script: string;
+      }>;
+    }>('/api/lx/export-all'),
   reinitSource: (id: string) =>
     sidecarFetch<{ ok: boolean; source: LxSourceInfo; activeId: string | null; sources: LxSourceInfo[] }>(
       `/api/lx/reinit/${encodeURIComponent(id)}`,
