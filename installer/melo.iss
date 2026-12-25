@@ -2,7 +2,7 @@
 ; Supports Win11 light/dark adaptive native modern wizard + VS Code-style dual install mode.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.3.0"
+  #define MyAppVersion "1.4.0"
 #endif
 
 #define MyAppName "Melo"
