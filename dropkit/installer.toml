@@ -2,7 +2,7 @@ schema_version = 1
 
 [app]
 name = "Melo"
-version = "1.2.4"
+version = "1.3.0"
 publisher = "wzyzy0v0"
 id = "fun.wzy0v0.melo"
 install_dir = "{ProgramFiles}\\Melo"

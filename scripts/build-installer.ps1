@@ -120,6 +120,7 @@ if (-not $env:GITHUB_ACTIONS -and (Test-Path 'D:\Program Files\Melo')) {
     Copy-Item $mainExe (Join-Path $appDir 'Melo.exe') -Force
     Copy-Item $bundledNode (Join-Path $appDir 'runtime\node.exe') -Force
     Copy-Item $sidecarBundle (Join-Path $appDir 'sidecar\index.cjs') -Force
+    Copy-Item $sidecarSecurityBundle (Join-Path $appDir 'sidecar\security.mjs') -Force
     Copy-Item (Join-Path $root 'src-tauri\icons\icon.ico') (Join-Path $appDir 'Melo.ico') -Force
 }
 
