@@ -3,6 +3,8 @@ dist/
 dist-release/
 src-tauri/target/
 installer/stage/
+installer/stage-portable/
+installer/output/
 installer/src-tauri/target/
 installer/src-tauri/payload.zip
 installer/src-tauri/payload.sha256
@@ -10,8 +12,5 @@ sidecar/node_modules/
 sidecar-dist/
 src-tauri/binaries/*.exe
 tools/dropkit/
-dropkit/stage/
-dropkit/melo.ico
-dropkit/melo.png
 .DS_Store
 *.log

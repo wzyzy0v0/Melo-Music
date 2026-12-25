@@ -27,12 +27,13 @@
 
 ## 下载安装
 
-去 [Releases](https://github.com/wzyzy0v0/Melo-Music/releases/latest) 下载 `Melo-Setup-x.x.x-x64.exe` 直接运行即可。
+去 [Releases](https://github.com/wzyzy0v0/Melo-Music/releases/latest) 选择以下任一安装包：
 
-- 安装包自带运行所需的 Node.js 环境，装完就能直接听，不需要自己再配环境。
-- 支持自定义安装目录，覆盖升级会自动沿用上次的安装位置。
-- 个人开源项目没买代码签名证书，如果 Windows SmartScreen 弹出拦截提示，点「更多信息 → 仍要运行」即可，也可以对照 Release 页面提供的 SHA256 核验文件。
-- 旧版 Windows 10 如果缺少 WebView2，安装器启动时会自动提示并帮你下载安装。
+- **标准安装版**（`Melo-Setup-x.x.x-x64.exe`）：基于 **Inno Setup 6** 构建，适配 Windows 11 原生浅/深色向导；默认仅当前用户安装（无需管理员 UAC），也可在安装向导中一键切换为所有用户安装；覆盖升级自动沿用上次的安装目录。
+- **便携免安装版**（`Melo-Portable-x.x.x-win-x64.zip`）：解压到任意可写目录后双击 `Melo.exe` 即可使用（个人曲库与配置仍保存在 `%LOCALAPPDATA%\Melo`）。
+- 两种版本均内置运行所需的 Node.js 环境，装完/解压就能直接听，不需要自己再配环境。
+- 个人开源项目没买代码签名证书，如果 Windows SmartScreen 弹出拦截提示，点「更多信息 → 仍要运行」即可，也可以对照 Release 页面提供的 `SHA256SUMS.txt` 核验文件。
+- 旧版 Windows 10 如果缺少 WebView2，安装器启动时会自动提示并打开微软官方下载页。
 
 ## 做了什么
 
@@ -60,7 +61,7 @@
 
 ## 从源码构建
 
-需要 Windows 10/11、Node.js 20+、pnpm 和 Rust 工具链：
+需要 Windows 10/11、Node.js 20+、pnpm、Rust 工具链和 [Inno Setup 6](https://jrsoftware.org/isinfo.php)（`winget install -e --id JRSoftware.InnoSetup`）：
 
 ```powershell
 # 安装依赖
@@ -73,7 +74,7 @@ pnpm test -- --run
 # 本地开发运行
 pnpm tauri dev
 
-# 打包成单文件安装包（输出到 dist-release/）
+# 打包 Inno Setup 安装包与 Portable 便携版压缩包（输出到 dist-release/）
 powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1
 ```
 
