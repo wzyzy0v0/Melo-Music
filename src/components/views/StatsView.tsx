@@ -85,33 +85,22 @@ export const StatsView: React.FC = () => {
       </div>
 
       {/* Overview Cards */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-          gap: 12,
-          marginBottom: 20,
-        }}
-      >
-        <div className="win-card">
-          <div style={{ fontSize: 12, color: 'var(--win-text-secondary)' }}>累计听歌时长</div>
-          <div style={{ fontSize: 22, fontWeight: 700, marginTop: 6 }}>
-            {formatDurationHuman(stats.totalSec)}
-          </div>
+      <div className="win-kpi-grid">
+        <div className="win-kpi-card">
+          <div className="win-kpi-label">累计听歌时长</div>
+          <div className="win-kpi-value">{formatDurationHuman(stats.totalSec)}</div>
         </div>
-        <div className="win-card">
-          <div style={{ fontSize: 12, color: 'var(--win-text-secondary)' }}>累计播放次数</div>
-          <div style={{ fontSize: 22, fontWeight: 700, marginTop: 6 }}>{stats.totalPlays}</div>
+        <div className="win-kpi-card">
+          <div className="win-kpi-label">累计播放次数</div>
+          <div className="win-kpi-value">{stats.totalPlays}</div>
         </div>
-        <div className="win-card">
-          <div style={{ fontSize: 12, color: 'var(--win-text-secondary)' }}>听过曲目</div>
-          <div style={{ fontSize: 22, fontWeight: 700, marginTop: 6 }}>
-            {Object.keys(stats.tracks).length}
-          </div>
+        <div className="win-kpi-card">
+          <div className="win-kpi-label">听过曲目</div>
+          <div className="win-kpi-value">{Object.keys(stats.tracks).length}</div>
         </div>
-        <div className="win-card">
-          <div style={{ fontSize: 12, color: 'var(--win-text-secondary)' }}>最常听歌手</div>
-          <div className="win-ellipsis" style={{ fontSize: 20, fontWeight: 700, marginTop: 6 }}>
+        <div className="win-kpi-card">
+          <div className="win-kpi-label">最常听歌手</div>
+          <div className="win-kpi-value win-ellipsis" style={{ fontSize: 20 }}>
             {topArtists[0]?.name || '—'}
           </div>
         </div>

@@ -159,10 +159,16 @@ export const LxSourceView: React.FC = () => {
 
   return (
     <div>
-      <div className="win-page-header">
-        <h1 className="win-page-title">LX 音源</h1>
+      <div className="win-view-head">
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <h1 className="win-page-title">LX 音源</h1>
+            <span className="win-source-role-pill">补充音源 · 自动补位</span>
+          </div>
+          <p className="win-page-subtitle">专用于无版权或主音源无法播放的曲目自动换源</p>
+        </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <Switch
             checked={autoLxFallback}
             onChange={(_, d) => setAutoLxFallback(d.checked)}
@@ -175,20 +181,18 @@ export const LxSourceView: React.FC = () => {
             style={{ display: 'none' }}
             onChange={handleImportFile}
           />
-          <Button
-            appearance="primary"
-            icon={<DocumentAdd20Regular />}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            导入 .js
-          </Button>
-          <Button appearance="secondary" onClick={() => setShowPaste((v) => !v)}>
+          <button className="win-btn-primary" onClick={() => fileInputRef.current?.click()}>
+            <DocumentAdd20Regular />
+            <span>导入 .js</span>
+          </button>
+          <button className="win-btn-subtle" onClick={() => setShowPaste((v) => !v)}>
             粘贴脚本
-          </Button>
+          </button>
           {lxSources.length > 0 && (
-            <Button appearance="subtle" icon={<ArrowSync20Regular />} onClick={handleReinitAll}>
-              全部重载
-            </Button>
+            <button className="win-btn-subtle" onClick={handleReinitAll}>
+              <ArrowSync20Regular />
+              <span>全部重载</span>
+            </button>
           )}
         </div>
       </div>

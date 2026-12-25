@@ -2405,6 +2405,55 @@ class MeloAudioEngine {
     if (target) this.playTrack(target, undefined, { autoCrossfade });
   }
 
+  async startHeartbeatMode() {
+    const store = usePlayerStore.getState();
+    store.showToast('正在开启心动模式…');
+    try {
+      let playlists = store.neteasePlaylists;
+      if (playlists.length === 0 && store.neteaseProfile) {
+        try {
+          playlists = await neteaseApi.userPlaylists(store.neteaseProfile.userId);
+          if (playlists.length > 0) store.setNeteasePlaylists(playlists);
+        } catch {}
+      }
+      const likedPl =
+        playlists.find((p) => p.name.includes('喜欢的音乐')) || playlists[0];
+      const favPlaylistId = likedPl?.id;
+
+      const cur = store.currentTrack;
+      const likedIdSet = new Set(store.likedTrackIds);
+      const likedNeteaseSeed = [...store.neteaseDailySongs, ...store.recentTracks].find(
+        (t) => t.source === 'netease' && likedIdSet.has(t.id)
+      );
+      const seed =
+        (cur?.source === 'netease' ? cur : null) ||
+        likedNeteaseSeed ||
+        store.neteaseDailySongs[0] ||
+        cur ||
+        store.recentTracks[0] ||
+        null;
+
+      const res = await neteaseApi.heartbeat({
+        id: seed?.source === 'netease' ? seed.rawId : undefined,
+        pid: favPlaylistId,
+        keyword: seed ? `${seed.artist.split('/')[0].trim()} ${seed.title}` : undefined,
+      });
+      const rawTracks = res.tracks || [];
+      if (rawTracks.length === 0) {
+        store.showToast('暂未获取到心动推荐曲目，请检查网易云登录状态');
+        return;
+      }
+      const fresh = seed ? rawTracks.filter((t) => t.id !== seed.id) : rawTracks;
+      const queue = fresh.length > 0 ? fresh : rawTracks;
+      store.setPlayMode('loop');
+      store.setHeartbeatActive(true);
+      await this.playTrack(queue[0], queue);
+      store.showToast(`心动模式已开启（已匹配 ${queue.length} 首）`);
+    } catch {
+      store.showToast('心动模式获取失败，请检查网络或登录状态');
+    }
+  }
+
   async toggleHeartbeatMode() {
     const store = usePlayerStore.getState();
     if (store.heartbeatActive) {
@@ -2412,32 +2461,7 @@ class MeloAudioEngine {
       store.showToast('已关闭心动模式');
       return;
     }
-    const seed = store.currentTrack;
-    if (!seed) {
-      store.showToast('请先播放一首歌曲再开启心动模式');
-      return;
-    }
-    store.showToast('正在生成心动模式推荐队列…');
-    try {
-      const favPlaylistId = store.neteasePlaylists[0]?.id;
-      const res = await neteaseApi.heartbeat({
-        id: seed.source === 'netease' ? seed.rawId : undefined,
-        pid: favPlaylistId,
-        keyword: `${seed.artist.split('/')[0].trim()} ${seed.title}`,
-      });
-      const fresh = (res.tracks || []).filter((t) => t.id !== seed.id);
-      if (fresh.length === 0) {
-        store.showToast('暂未获取到心动推荐曲目');
-        return;
-      }
-      const nextQueue = [seed, ...fresh];
-      usePlayerStore.setState({ queue: nextQueue, currentIndex: 0 });
-      store.setPlayMode('loop');
-      store.setHeartbeatActive(true);
-      store.showToast(`心动模式已开启（已匹配 ${fresh.length} 首相似曲目）`);
-    } catch {
-      store.showToast('心动模式获取失败，请检查网络或登录状态');
-    }
+    await this.startHeartbeatMode();
   }
 
   previous() {

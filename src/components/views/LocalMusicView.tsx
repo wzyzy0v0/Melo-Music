@@ -59,6 +59,8 @@ export const LocalMusicView: React.FC = () => {
   const setLocalDirs = usePlayerStore((s) => s.setLocalDirs);
   const localTracks = usePlayerStore((s) => s.localTracks);
   const setLocalTracks = usePlayerStore((s) => s.setLocalTracks);
+  const primarySource = usePlayerStore((s) => s.primarySource);
+  const setPrimarySource = usePlayerStore((s) => s.setPrimarySource);
   const likedTrackIds = usePlayerStore((s) => s.likedTrackIds);
   const recentTracks = usePlayerStore((s) => s.recentTracks);
   const localPlaylists = usePlayerStore((s) => s.localPlaylists);
@@ -341,27 +343,49 @@ export const LocalMusicView: React.FC = () => {
 
   return (
     <div>
-      <div className="win-page-header">
-        <h1 className="win-page-title">本地音乐</h1>
+      <div className="win-view-head">
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <h1 className="win-page-title">本地音乐</h1>
+            {primarySource === 'local' && (
+              <span className="win-source-role-pill primary">主音源</span>
+            )}
+          </div>
+          <p className="win-page-subtitle">
+            {visibleLocalTracks.length} 首本地曲目{excludedCount > 0 ? ` · 已过滤 ${excludedCount} 首` : ''}
+          </p>
+        </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <Button appearance="primary" icon={<FolderAdd20Regular />} onClick={handleAddFolder}>
-            添加文件夹
-          </Button>
-          <Button
-            appearance="secondary"
-            icon={<ArrowSync20Regular />}
+          {primarySource !== 'local' && (
+            <button
+              className="win-btn-subtle"
+              onClick={() => {
+                setPrimarySource('local');
+                showToast('已将本地音乐设为主音源');
+              }}
+            >
+              设为主音源
+            </button>
+          )}
+          <button className="win-btn-primary" onClick={handleAddFolder}>
+            <FolderAdd20Regular />
+            <span>添加文件夹</span>
+          </button>
+          <button
+            className="win-btn-subtle"
             disabled={scanning || localDirs.length === 0}
             onClick={() => handleScan()}
           >
-            {scanning ? '扫描中…' : '重新扫描'}
-          </Button>
-          <Button
-            appearance={showFilterBox || excludedCount > 0 ? 'primary' : 'secondary'}
-            icon={<Filter16Regular />}
+            <ArrowSync20Regular />
+            <span>{scanning ? '扫描中…' : '重新扫描'}</span>
+          </button>
+          <button
+            className={`win-btn-subtle ${showFilterBox || excludedCount > 0 ? 'active' : ''}`}
             onClick={() => setShowFilterBox((v) => !v)}
           >
-            过滤规则{excludedCount > 0 ? ` (已滤 ${excludedCount})` : ''}
-          </Button>
+            <Filter16Regular />
+            <span>过滤规则{excludedCount > 0 ? ` (已滤 ${excludedCount})` : ''}</span>
+          </button>
           {filtered.length > 0 && subTab === 'all' && (
             <>
               <Button

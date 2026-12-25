@@ -38,6 +38,8 @@ async function fetchAllCloudSongs(): Promise<{ songs: Track[]; count: number }> 
 export const NeteaseView: React.FC = () => {
   const neteaseProfile = usePlayerStore((s) => s.neteaseProfile);
   const setNeteaseProfile = usePlayerStore((s) => s.setNeteaseProfile);
+  const primarySource = usePlayerStore((s) => s.primarySource);
+  const setPrimarySource = usePlayerStore((s) => s.setPrimarySource);
   const neteasePlaylists = usePlayerStore((s) => s.neteasePlaylists);
   const setNeteasePlaylists = usePlayerStore((s) => s.setNeteasePlaylists);
   const neteaseDailySongs = usePlayerStore((s) => s.neteaseDailySongs);
@@ -250,32 +252,56 @@ export const NeteaseView: React.FC = () => {
 
   return (
     <div>
-      <div className="win-page-header">
-        <h1 className="win-page-title">网易云音乐</h1>
-
-        {neteaseProfile ? (
+      <div className="win-view-head">
+        <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Button
-              appearance="secondary"
-              icon={<RadioButton20Regular />}
-              onClick={handleRefreshFm}
+            <h1 className="win-page-title">网易云音乐</h1>
+            <span className={`win-source-role-pill ${primarySource === 'netease' ? 'primary' : ''}`}>
+              {primarySource === 'netease' ? '主音源' : '补充音源 · 自动补位'}
+            </span>
+          </div>
+          <p className="win-page-subtitle">
+            {primarySource === 'netease'
+              ? '当前主页与侧边栏歌单优先展示网易云音乐'
+              : '用于无版权曲目自动补源与跨源搜索'}
+          </p>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {primarySource !== 'netease' && (
+            <button
+              className="win-btn-subtle"
+              onClick={() => {
+                setPrimarySource('netease');
+                showToast('已将网易云音乐设为主音源');
+              }}
             >
-              私人 FM
-            </Button>
-            <Button appearance="subtle" icon={<SignOut20Regular />} onClick={handleLogout}>
-              退出
-            </Button>
-          </div>
-        ) : (
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Button appearance="primary" icon={<QrCode20Regular />} onClick={startQrLogin}>
-              扫码登录
-            </Button>
-            <Button appearance="secondary" onClick={() => setShowCookieBox((v) => !v)}>
-              Cookie 登录
-            </Button>
-          </div>
-        )}
+              设为主音源
+            </button>
+          )}
+          {neteaseProfile ? (
+            <>
+              <button className="win-btn-subtle" onClick={handleRefreshFm}>
+                <RadioButton20Regular />
+                <span>私人 FM</span>
+              </button>
+              <button className="win-btn-subtle" onClick={handleLogout}>
+                <SignOut20Regular />
+                <span>退出</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="win-btn-primary" onClick={startQrLogin}>
+                <QrCode20Regular />
+                <span>扫码登录</span>
+              </button>
+              <button className="win-btn-subtle" onClick={() => setShowCookieBox((v) => !v)}>
+                Cookie 登录
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Logged-in Profile Card */}

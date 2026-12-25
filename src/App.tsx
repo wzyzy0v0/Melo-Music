@@ -187,6 +187,10 @@ export const App: React.FC = () => {
   }, [activePalette, sysColors, darkMode]);
 
   useEffect(() => {
+    setWindowBackdrop(backdrop, darkMode);
+  }, [backdrop, darkMode]);
+
+  useEffect(() => {
     getFlowPalette().then((p) => {
       if (p) setFlowPalette(p);
     });

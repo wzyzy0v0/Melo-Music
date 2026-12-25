@@ -802,13 +802,26 @@ fn set_window_backdrop(app: AppHandle, mode: String, dark: bool) -> Result<(), S
             apply_acrylic, apply_mica, apply_tabbed, clear_acrylic, clear_mica, clear_tabbed,
         };
         if let Some(window) = app.get_webview_window("main") {
+            if let Ok(hwnd) = window.hwnd() {
+                use windows::Win32::Foundation::HWND;
+                use windows::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+                let use_dark: u32 = if dark { 1 } else { 0 };
+                unsafe {
+                    let _ = DwmSetWindowAttribute(
+                        HWND(hwnd.0),
+                        windows::Win32::Graphics::Dwm::DWMWA_USE_IMMERSIVE_DARK_MODE,
+                        &use_dark as *const u32 as *const std::ffi::c_void,
+                        std::mem::size_of::<u32>() as u32,
+                    );
+                }
+            }
             let _ = clear_mica(&window);
             let _ = clear_tabbed(&window);
             let _ = clear_acrylic(&window);
             match mode.as_str() {
                 "mica" => {
                     if apply_mica(&window, Some(dark)).is_err() {
-                        let _ = apply_acrylic(&window, Some((18, 18, 18, 160)));
+                        let _ = apply_acrylic(&window, Some((18, 18, 22, 200)));
                     }
                 }
                 "mica-alt" => {
@@ -818,9 +831,9 @@ fn set_window_backdrop(app: AppHandle, mode: String, dark: bool) -> Result<(), S
                 }
                 "acrylic" => {
                     let tint = if dark {
-                        (24, 24, 28, 165)
+                        (20, 20, 24, 195)
                     } else {
-                        (245, 245, 248, 175)
+                        (245, 245, 248, 190)
                     };
                     let _ = apply_acrylic(&window, Some(tint));
                 }

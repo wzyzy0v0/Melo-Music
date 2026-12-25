@@ -31,6 +31,7 @@ import type {
   PlayMode,
   PlaybackMetaBadge,
   PlaylistSummary,
+  PrimarySourceId,
   QqProfile,
   SmartPlaylistRule,
   SmtcStatus,
@@ -100,6 +101,7 @@ interface PersistedPrefs {
   likeTargetMode: 'auto' | 'netease' | 'local' | 'ask';
   closeToTray: boolean;
   desktopLyrics: DesktopLyricsConfig;
+  primarySource?: PrimarySourceId;
   visibleSources: VisibleSources;
   sidebarOnlineCollapsed: boolean;
   lyricProviderOrder: LyricProviderId[];
@@ -529,6 +531,7 @@ export interface PlayerStore {
   heartbeatActive: boolean;
   closeToTray: boolean;
   desktopLyrics: DesktopLyricsConfig;
+  primarySource: PrimarySourceId;
   visibleSources: VisibleSources;
   sidebarOnlineCollapsed: boolean;
   lyricProviderOrder: LyricProviderId[];
@@ -680,6 +683,7 @@ export interface PlayerStore {
   setDesktopLyrics: (patch: Partial<DesktopLyricsConfig>) => void;
   applyDesktopLyricsPreset: (mode: DesktopLyricsMode) => void;
   resetDesktopLyrics: () => void;
+  setPrimarySource: (src: PrimarySourceId) => void;
   setSourceVisible: (key: keyof VisibleSources, visible: boolean) => void;
   setSidebarOnlineCollapsed: (collapsed: boolean) => void;
   setLyricProviderOrder: (order: LyricProviderId[]) => void;
@@ -849,6 +853,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   heartbeatActive: false,
   closeToTray: initialPrefs.closeToTray ?? true,
   desktopLyrics: migrateDesktopLyrics(initialPrefs.desktopLyrics),
+  primarySource: initialPrefs.primarySource || 'netease',
   visibleSources: { ...DEFAULT_VISIBLE_SOURCES, ...(initialPrefs.visibleSources || {}) },
   sidebarOnlineCollapsed: initialPrefs.sidebarOnlineCollapsed ?? false,
   lyricProviderOrder:
@@ -1355,6 +1360,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     savePrefs({ desktopLyrics: next });
     set({ desktopLyrics: next });
     syncDesktopLyricsConfig(next);
+  },
+  setPrimarySource: (primarySource) => {
+    savePrefs({ primarySource });
+    set({ primarySource });
   },
   setSourceVisible: (key, visible) => {
     const next = { ...get().visibleSources, [key]: visible };

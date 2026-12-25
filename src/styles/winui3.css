@@ -1,24 +1,26 @@
 :root {
   color-scheme: light;
-  --win-bg-shell: rgba(246, 246, 247, 0.78);
-  --win-layer-bg: rgba(255, 255, 255, 0.84);
-  --win-card-bg: rgba(248, 248, 250, 0.88);
-  --win-card-hover: rgba(255, 255, 255, 0.98);
-  --win-stroke: rgba(0, 0, 0, 0.055);
-  --win-stroke-strong: rgba(0, 0, 0, 0.105);
+  --win-bg-shell: rgba(246, 246, 247, 0.80);
+  --win-layer-bg: rgba(255, 255, 255, 0.86);
+  --win-surface: rgba(255, 255, 255, 0.88);
+  --win-surface-2: rgba(242, 242, 245, 0.92);
+  --win-card-bg: rgba(248, 248, 250, 0.90);
+  --win-card-hover: rgba(255, 255, 255, 0.99);
+  --win-stroke: rgba(0, 0, 0, 0.06);
+  --win-stroke-strong: rgba(0, 0, 0, 0.115);
   --win-text-primary: #18181b;
-  --win-text-secondary: #64646c;
-  --win-text-tertiary: #96969f;
+  --win-text-secondary: #5f5f68;
+  --win-text-tertiary: #8e8e98;
   --win-accent: #3a587a;
   --win-accent-light: #5c7fa6;
   --win-accent-soft: color-mix(in oklab, var(--win-accent) 11%, transparent);
   --win-accent-glow: color-mix(in oklab, var(--win-accent) 14%, transparent);
   --win-play-bg: #18181b;
   --win-play-fg: #ffffff;
-  --win-nav-hover: rgba(0, 0, 0, 0.038);
-  --win-nav-active: rgba(0, 0, 0, 0.055);
-  --win-playerbar-bg: rgba(252, 252, 254, 0.82);
-  --win-dock-bg: rgba(252, 252, 254, 0.82);
+  --win-nav-hover: rgba(0, 0, 0, 0.04);
+  --win-nav-active: rgba(0, 0, 0, 0.06);
+  --win-playerbar-bg: rgba(252, 252, 254, 0.86);
+  --win-dock-bg: rgba(252, 252, 254, 0.84);
   --win-dock-highlight: rgba(255, 255, 255, 0.85);
   --win-shadow-card: 0 2px 10px rgba(0, 0, 0, 0.045);
   --win-shadow-dock: 0 10px 30px rgba(0, 0, 0, 0.095), inset 0 1px 0 var(--win-dock-highlight);
@@ -27,28 +29,30 @@
 
 [data-theme='dark'] {
   color-scheme: dark;
-  --win-bg-shell: rgba(20, 20, 23, 0.56);
-  --win-layer-bg: rgba(28, 28, 32, 0.68);
-  --win-card-bg: rgba(255, 255, 255, 0.042);
-  --win-card-hover: rgba(255, 255, 255, 0.078);
-  --win-stroke: rgba(255, 255, 255, 0.075);
-  --win-stroke-strong: rgba(255, 255, 255, 0.135);
+  --win-bg-shell: rgba(20, 20, 24, 0.84);
+  --win-layer-bg: rgba(28, 29, 34, 0.88);
+  --win-surface: rgba(34, 35, 42, 0.92);
+  --win-surface-2: rgba(44, 46, 54, 0.88);
+  --win-card-bg: rgba(255, 255, 255, 0.048);
+  --win-card-hover: rgba(255, 255, 255, 0.088);
+  --win-stroke: rgba(255, 255, 255, 0.08);
+  --win-stroke-strong: rgba(255, 255, 255, 0.145);
   --win-text-primary: #f4f4f6;
-  --win-text-secondary: #a4a4ae;
-  --win-text-tertiary: #74747e;
+  --win-text-secondary: #adadb7;
+  --win-text-tertiary: #787884;
   --win-accent: #9bb8d8;
   --win-accent-light: #bfd4eb;
-  --win-accent-soft: color-mix(in oklab, var(--win-accent) 16%, transparent);
-  --win-accent-glow: color-mix(in oklab, var(--win-accent) 22%, transparent);
+  --win-accent-soft: color-mix(in oklab, var(--win-accent) 18%, transparent);
+  --win-accent-glow: color-mix(in oklab, var(--win-accent) 24%, transparent);
   --win-play-bg: #f4f4f6;
   --win-play-fg: #141418;
-  --win-nav-hover: rgba(255, 255, 255, 0.055);
-  --win-nav-active: rgba(255, 255, 255, 0.085);
-  --win-playerbar-bg: rgba(28, 29, 34, 0.80);
-  --win-dock-bg: rgba(28, 29, 34, 0.78);
-  --win-dock-highlight: rgba(255, 255, 255, 0.09);
-  --win-shadow-card: 0 4px 16px rgba(0, 0, 0, 0.24);
-  --win-shadow-dock: 0 14px 36px rgba(0, 0, 0, 0.42), inset 0 1px 0 var(--win-dock-highlight);
+  --win-nav-hover: rgba(255, 255, 255, 0.06);
+  --win-nav-active: rgba(255, 255, 255, 0.095);
+  --win-playerbar-bg: rgba(30, 31, 38, 0.90);
+  --win-dock-bg: rgba(30, 31, 38, 0.86);
+  --win-dock-highlight: rgba(255, 255, 255, 0.10);
+  --win-shadow-card: 0 4px 16px rgba(0, 0, 0, 0.28);
+  --win-shadow-dock: 0 14px 36px rgba(0, 0, 0, 0.46), inset 0 1px 0 var(--win-dock-highlight);
   --win-scrollbar-thumb: rgba(244, 244, 246, 0.24);
 }
 
@@ -1543,6 +1547,333 @@ body,
   .win-search-capsule {
     border: 1px solid CanvasText;
   }
+}
+
+/* ==================== UNIFIED WINUI 3 × YESPLAYMUSIC COMPONENTS ==================== */
+.win-nav-badge {
+  margin-left: auto;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--win-nav-hover);
+  color: var(--win-text-tertiary);
+  border: 1px solid var(--win-stroke);
+  flex-shrink: 0;
+  line-height: 1.3;
+}
+
+.win-nav-badge.primary {
+  background: var(--win-accent-soft);
+  color: var(--win-accent);
+  border-color: color-mix(in oklab, var(--win-accent) 24%, transparent);
+}
+
+.win-nav-mini-add {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--win-text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  margin-right: 4px;
+  margin-top: 6px;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.win-nav-mini-add:hover {
+  background: var(--win-nav-hover);
+  color: var(--win-text-primary);
+}
+
+/* Unified Buttons & Segmented Pivot */
+.win-btn-primary {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: none;
+  background: var(--win-play-bg);
+  color: var(--win-play-fg);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+  transition: transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.14s ease;
+}
+
+.win-btn-primary:hover:not(:disabled) {
+  transform: scale(1.02);
+  opacity: 0.92;
+}
+
+.win-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.win-btn-subtle {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--win-stroke-strong);
+  background: var(--win-card-bg);
+  color: var(--win-text-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.win-btn-subtle:hover:not(:disabled) {
+  background: var(--win-card-hover);
+  border-color: var(--win-stroke-strong);
+}
+
+.win-btn-subtle.active {
+  background: var(--win-accent-soft);
+  color: var(--win-accent);
+  border-color: color-mix(in oklab, var(--win-accent) 28%, transparent);
+}
+
+/* Source Banner Card (Primary vs Supplementary indicator + 1-click switch) */
+.win-source-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px 20px;
+  margin-bottom: 18px;
+  border-radius: 14px;
+  background: var(--win-card-bg);
+  border: 1px solid var(--win-stroke);
+  box-shadow: var(--win-shadow-card);
+}
+
+.win-source-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--win-nav-hover);
+  color: var(--win-text-secondary);
+  border: 1px solid var(--win-stroke);
+}
+
+.win-source-role-pill.primary {
+  background: var(--win-accent-soft);
+  color: var(--win-accent);
+  border-color: color-mix(in oklab, var(--win-accent) 26%, transparent);
+}
+
+/* Refined WinUI 3 Primary Source Selector Grid in Settings */
+.win-primary-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.win-primary-option {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--win-stroke);
+  background: var(--win-nav-hover);
+  color: var(--win-text-primary);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.win-primary-option:hover {
+  background: var(--win-card-hover);
+}
+
+.win-primary-option.active {
+  background: var(--win-accent-soft);
+  border-color: var(--win-accent);
+}
+
+/* Global Dark/Light Polish for Fluent UI & Modals */
+[data-theme='dark'] .win-modal-card {
+  background: rgba(30, 31, 38, 0.96);
+  border-color: var(--win-stroke-strong);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.56);
+}
+
+[data-theme='dark'] .win-context-menu {
+  background: rgba(32, 33, 40, 0.95);
+  border-color: var(--win-stroke-strong);
+}
+
+.win-pivot-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--win-nav-hover);
+  border: 1px solid var(--win-stroke);
+  flex-wrap: wrap;
+}
+
+.win-pivot-btn {
+  height: 30px;
+  padding: 0 13px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--win-text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+  white-space: nowrap;
+}
+
+.win-pivot-btn:hover {
+  color: var(--win-text-primary);
+}
+
+.win-pivot-btn.active {
+  background: var(--win-card-hover);
+  color: var(--win-text-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+
+[data-theme='dark'] .win-pivot-btn.active {
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+}
+
+/* Editorial playlist/album grid cards (used across views) */
+.win-album-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 18px;
+}
+
+.win-playlist-card {
+  position: relative;
+  background: transparent;
+  border: none;
+  border-radius: 10px;
+  padding: 0;
+  box-shadow: none;
+}
+
+.win-playlist-card:hover {
+  background: transparent;
+  transform: translateY(-2px);
+}
+
+.win-playlist-cover {
+  border-radius: 10px;
+  border: 1px solid var(--win-stroke);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+  transition: box-shadow 0.2s ease;
+}
+
+.win-playlist-card:hover .win-playlist-cover {
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.16);
+}
+
+/* Editorial Detail Hero */
+.win-detail-hero {
+  display: flex;
+  align-items: flex-end;
+  gap: 24px;
+  padding: 20px 24px;
+  border-radius: 16px;
+  background: var(--win-card-bg);
+  border: 1px solid var(--win-stroke);
+  margin-bottom: 22px;
+  flex-wrap: wrap;
+}
+
+.win-detail-cover {
+  width: 176px;
+  height: 176px;
+  border-radius: 14px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--win-nav-active);
+  border: 1px solid var(--win-stroke);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--win-text-tertiary);
+}
+
+.win-detail-cover.artist {
+  border-radius: 50%;
+}
+
+.win-detail-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Stats KPI Cards */
+.win-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.win-kpi-card {
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: var(--win-card-bg);
+  border: 1px solid var(--win-stroke);
+  box-shadow: var(--win-shadow-card);
+}
+
+.win-kpi-label {
+  font-size: 12px;
+  color: var(--win-text-secondary);
+}
+
+.win-kpi-value {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.win-view-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
 }
 
 /* ===== WinUI 3 Native SettingsCard & SettingsExpander ===== */

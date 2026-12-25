@@ -16,6 +16,8 @@ type QqTab = 'playlists' | 'toplists';
 export const QqMusicView: React.FC = () => {
   const qqProfile = usePlayerStore((s) => s.qqProfile);
   const setQqProfile = usePlayerStore((s) => s.setQqProfile);
+  const primarySource = usePlayerStore((s) => s.primarySource);
+  const setPrimarySource = usePlayerStore((s) => s.setPrimarySource);
   const qqPlaylists = usePlayerStore((s) => s.qqPlaylists);
   const setQqPlaylists = usePlayerStore((s) => s.setQqPlaylists);
   const openDetail = usePlayerStore((s) => s.openDetail);
@@ -149,33 +151,56 @@ export const QqMusicView: React.FC = () => {
 
   return (
     <div>
-      <div className="win-page-header">
-        <h1 className="win-page-title">QQ 音乐</h1>
+      <div className="win-view-head">
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <h1 className="win-page-title">QQ 音乐</h1>
+            <span className={`win-source-role-pill ${primarySource === 'qq' ? 'primary' : ''}`}>
+              {primarySource === 'qq' ? '主音源' : '补充音源 · 自动补位'}
+            </span>
+          </div>
+          <p className="win-page-subtitle">
+            {primarySource === 'qq'
+              ? '当前主页与侧边栏歌单优先展示 QQ 音乐'
+              : '用于无版权曲目自动补源与跨源搜索'}
+          </p>
+        </div>
 
-        {qqProfile ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Button
-              appearance="secondary"
-              icon={<ArrowClockwise16Regular />}
-              disabled={loading}
-              onClick={refreshAccount}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {primarySource !== 'qq' && (
+            <button
+              className="win-btn-subtle"
+              onClick={() => {
+                setPrimarySource('qq');
+                showToast('已将 QQ 音乐设为主音源');
+              }}
             >
-              刷新
-            </Button>
-            <Button appearance="subtle" icon={<SignOut20Regular />} onClick={handleLogout}>
-              退出
-            </Button>
-          </div>
-        ) : (
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Button appearance="primary" icon={<Open16Regular />} onClick={handleOpenWebLogin}>
-              QQ / 微信扫码登录
-            </Button>
-            <Button appearance="secondary" onClick={() => setShowCookieBox((v) => !v)}>
-              Cookie 登录
-            </Button>
-          </div>
-        )}
+              设为主音源
+            </button>
+          )}
+          {qqProfile ? (
+            <>
+              <button className="win-btn-subtle" disabled={loading} onClick={refreshAccount}>
+                <ArrowClockwise16Regular />
+                <span>刷新</span>
+              </button>
+              <button className="win-btn-subtle" onClick={handleLogout}>
+                <SignOut20Regular />
+                <span>退出</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="win-btn-primary" onClick={handleOpenWebLogin}>
+                <Open16Regular />
+                <span>QQ / 微信扫码登录</span>
+              </button>
+              <button className="win-btn-subtle" onClick={() => setShowCookieBox((v) => !v)}>
+                Cookie 登录
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {qqProfile && (

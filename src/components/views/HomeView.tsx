@@ -40,6 +40,7 @@ function formatPlayCount(count?: number): string {
 export const HomeView: React.FC = () => {
   const setActiveTab = usePlayerStore((s) => s.setActiveTab);
   const openDetail = usePlayerStore((s) => s.openDetail);
+  const primarySource = usePlayerStore((s) => s.primarySource);
   const localTracks = usePlayerStore((s) => s.localTracks);
   const recentTracks = usePlayerStore((s) => s.recentTracks);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
@@ -50,6 +51,7 @@ export const HomeView: React.FC = () => {
   const setNeteaseDailySongs = usePlayerStore((s) => s.setNeteaseDailySongs);
   const neteaseRecommendPlaylists = usePlayerStore((s) => s.neteaseRecommendPlaylists);
   const setNeteaseRecommendPlaylists = usePlayerStore((s) => s.setNeteaseRecommendPlaylists);
+  const qqPlaylists = usePlayerStore((s) => s.qqPlaylists);
   const sidecarOnline = usePlayerStore((s) => s.sidecarOnline);
   const showToast = usePlayerStore((s) => s.showToast);
 
@@ -124,8 +126,18 @@ export const HomeView: React.FC = () => {
     [localTracks]
   );
 
-  const playPlaylistDirect = async (e: React.MouseEvent, pl: PlaylistSummary) => {
+  const playPlaylistDirect = async (
+    e: React.MouseEvent,
+    pl: { id: string; name: string; coverUrl?: string; source: 'netease' | 'qq' | 'apple' | 'local' }
+  ) => {
     e.stopPropagation();
+    if (pl.source === 'local') {
+      const localPl = localPlaylists.find((p) => p.id === pl.id);
+      if (localPl?.tracks?.length) {
+        audioEngine.playTrack(localPl.tracks[0], localPl.tracks);
+        return;
+      }
+    }
     if (pl.source === 'netease') {
       try {
         const res = await neteaseApi.playlistTracks(pl.id);
@@ -215,15 +227,7 @@ export const HomeView: React.FC = () => {
       fallbackGrad: 'linear-gradient(135deg, #52525b, #27272a)',
       icon: <HeartPulse20Filled />,
       onClick: () => {
-        if (neteaseProfile) {
-          audioEngine.toggleHeartbeatMode().catch(() => {});
-        } else if (likedPool.length > 0) {
-          audioEngine.playTrack(likedPool[0], likedPool);
-        } else if (recentTracks.length > 0) {
-          audioEngine.playTrack(recentTracks[0], recentTracks);
-        } else {
-          setActiveTab('netease');
-        }
+        audioEngine.startHeartbeatMode().catch(() => {});
       },
     },
     {
@@ -324,6 +328,35 @@ export const HomeView: React.FC = () => {
     },
   ];
 
+  const displayPlaylists = useMemo(() => {
+    if (primarySource === 'qq' && qqPlaylists.length > 0) return qqPlaylists;
+    if (primarySource === 'local' && localPlaylists.length > 0) {
+      return localPlaylists.map((pl) => ({
+        id: pl.id,
+        name: pl.name,
+        coverUrl: pl.coverUrl || pl.tracks[0]?.coverUrl || '',
+        trackCount: pl.tracks.length,
+        playCount: 0,
+        source: 'local' as const,
+      }));
+    }
+    return neteaseRecommendPlaylists;
+  }, [primarySource, qqPlaylists, localPlaylists, neteaseRecommendPlaylists]);
+
+  const playlistSectionTitle =
+    primarySource === 'qq' && qqPlaylists.length > 0
+      ? 'QQ 音乐歌单'
+      : primarySource === 'local' && localPlaylists.length > 0
+      ? '我的跨源歌单'
+      : '推荐歌单';
+
+  const playlistSectionTab =
+    primarySource === 'qq' && qqPlaylists.length > 0
+      ? 'qq'
+      : primarySource === 'local' && localPlaylists.length > 0
+      ? 'playlists'
+      : 'netease';
+
   const todayList = showAllDaily ? neteaseDailySongs : neteaseDailySongs.slice(0, 8);
 
   return (
@@ -389,19 +422,19 @@ export const HomeView: React.FC = () => {
         </button>
       </section>
 
-      {/* Section 2: Recommended Playlists Horizontal Carousel with Play-Count Badges */}
+      {/* Section 2: Primary Source Recommended Playlists Horizontal Carousel */}
       <section>
         <div className="home-sec-head">
           <button
             className="home-sec-title-btn"
-            onClick={() => setActiveTab('netease')}
+            onClick={() => setActiveTab(playlistSectionTab)}
           >
-            <span>推荐歌单</span>
+            <span>{playlistSectionTitle}</span>
             <ChevronRight20Regular style={{ opacity: 0.7 }} />
           </button>
         </div>
 
-        {neteaseRecommendPlaylists.length > 0 ? (
+        {displayPlaylists.length > 0 ? (
           <div className="home-carousel-wrap">
             <button
               className="home-carousel-nav left"
@@ -411,7 +444,7 @@ export const HomeView: React.FC = () => {
               <ChevronLeft16Regular />
             </button>
             <div ref={plStripRef} className="home-playlist-strip">
-              {neteaseRecommendPlaylists.map((pl) => {
+              {displayPlaylists.map((pl) => {
                 const playLabel = formatPlayCount(pl.playCount);
                 return (
                   <div

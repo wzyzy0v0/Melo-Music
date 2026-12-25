@@ -595,27 +595,13 @@ export const CrossPlaylistsView: React.FC = () => {
       >
         <h2 style={{ margin: 0, fontSize: 22 }}>跨源歌单</h2>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <button
+        <button
             type="button"
+            className="win-btn-primary"
             onClick={() => {
               setImportOpen((v) => !v);
               setCreating(false);
               setSmartCreating(false);
-            }}
-            style={{
-              height: 34,
-              padding: '0 14px',
-              borderRadius: 999,
-              border: 'none',
-              background: 'var(--win-accent)',
-              color: '#fff',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              fontSize: 12.5,
-              fontWeight: 600,
-              cursor: 'pointer',
-              boxShadow: '0 2px 8px rgba(0, 120, 212, 0.24)',
             }}
           >
             <ArrowDownload16Regular />
@@ -831,7 +817,7 @@ export const CrossPlaylistsView: React.FC = () => {
                       width: 40,
                       height: 40,
                       borderRadius: 10,
-                      background: 'rgba(96, 205, 255, 0.14)',
+                      background: 'var(--win-accent-soft)',
                       color: 'var(--win-accent)',
                       display: 'flex',
                       alignItems: 'center',

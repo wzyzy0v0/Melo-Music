@@ -94,6 +94,8 @@ export interface ExternalMediaState {
   durationMs: number;
 }
 
+export type PrimarySourceId = 'netease' | 'qq' | 'local' | 'apple';
+
 export interface VisibleSources {
   netease: boolean;
   qq: boolean;

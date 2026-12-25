@@ -239,6 +239,8 @@ export const SettingsView: React.FC = () => {
   const setDiscordRpc = usePlayerStore((s) => s.setDiscordRpc);
   const lastFm = usePlayerStore((s) => s.lastFm);
   const setLastFm = usePlayerStore((s) => s.setLastFm);
+  const primarySource = usePlayerStore((s) => s.primarySource);
+  const setPrimarySource = usePlayerStore((s) => s.setPrimarySource);
   const visibleSources = usePlayerStore((s) => s.visibleSources);
   const setSourceVisible = usePlayerStore((s) => s.setSourceVisible);
   const sidebarOnlineCollapsed = usePlayerStore((s) => s.sidebarOnlineCollapsed);
@@ -788,11 +790,40 @@ export const SettingsView: React.FC = () => {
 
               <SettingsExpander
                 icon={<Cloud20Regular />}
-                title="在线登录与音源显示"
-                defaultOpen={false}
+                title="主音源与补充音源"
+                description="主页与侧边栏优先显示主音源歌单；其余音源归为补充音源用于无版权补位"
+                defaultOpen={true}
               >
+                <div style={{ padding: '4px 0 12px' }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>选择主音源</div>
+                  <div className="win-primary-picker">
+                    {(
+                      [
+                        { id: 'netease', label: '网易云音乐', desc: '推荐 / 心动 / 云盘' },
+                        { id: 'qq', label: 'QQ 音乐', desc: '绿钻歌单与榜单' },
+                        { id: 'local', label: '本地音乐', desc: '无损 FLAC 与专辑墙' },
+                        { id: 'apple', label: 'Apple Music', desc: '资料库与同步播放' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`win-primary-option ${primarySource === opt.id ? 'active' : ''}`}
+                        onClick={() => {
+                          setPrimarySource(opt.id);
+                          showToast(`已将「${opt.label}」设为主音源`);
+                        }}
+                      >
+                        <span style={{ fontSize: 13, fontWeight: 600 }}>{opt.label}</span>
+                        <span style={{ fontSize: 11.5, color: 'var(--win-text-secondary)' }}>
+                          {opt.desc}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <SettingsSubRow
-                  title="默认折叠侧栏在线分组"
+                  title="默认折叠侧栏「补充音源」分组"
                   control={
                     <Switch
                       checked={sidebarOnlineCollapsed}

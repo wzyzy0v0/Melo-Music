@@ -25,6 +25,8 @@ type AmTab = 'library' | 'playlists' | 'recent' | 'search';
 
 export const AppleMusicView: React.FC = () => {
   const appleStatus = usePlayerStore((s) => s.appleStatus);
+  const primarySource = usePlayerStore((s) => s.primarySource);
+  const setPrimarySource = usePlayerStore((s) => s.setPrimarySource);
   const setActiveTab = usePlayerStore((s) => s.setActiveTab);
   const showToast = usePlayerStore((s) => s.showToast);
 
@@ -104,33 +106,50 @@ export const AppleMusicView: React.FC = () => {
 
   return (
     <div>
-      <div className="win-page-header">
-        <h1 className="win-page-title">Apple Music</h1>
+      <div className="win-view-head">
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <h1 className="win-page-title">Apple Music</h1>
+            <span className={`win-source-role-pill ${primarySource === 'apple' ? 'primary' : ''}`}>
+              {primarySource === 'apple' ? '主音源' : '补充音源 · 自动补位'}
+            </span>
+          </div>
+          <p className="win-page-subtitle">
+            {primarySource === 'apple'
+              ? '当前为主音源'
+              : '用于无版权曲目补源与跨源资料库同步'}
+          </p>
+        </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <Button appearance="primary" icon={<Open20Regular />} onClick={handleOpenLogin}>
-            {appleStatus?.bridgeConnected ? '显示窗口' : '登录 Apple ID'}
-          </Button>
-          <Button appearance="secondary" onClick={handleResetWindow}>
-            重载窗口
-          </Button>
-          {appleStatus?.bridgeConnected && (
-            <Button
-              appearance="secondary"
-              icon={<EyeOff20Regular />}
-              onClick={() => hideAppleMusicWindow().catch(() => {})}
+          {primarySource !== 'apple' && (
+            <button
+              className="win-btn-subtle"
+              onClick={() => {
+                setPrimarySource('apple');
+                showToast('已将 Apple Music 设为主音源');
+              }}
             >
-              隐藏到后台
-            </Button>
+              设为主音源
+            </button>
           )}
-          <Button
-            appearance="secondary"
-            icon={<ArrowSync20Regular />}
-            disabled={loading}
-            onClick={handleSyncAll}
-          >
-            {loading ? '同步中…' : '同步资料库'}
-          </Button>
+          <button className="win-btn-primary" onClick={handleOpenLogin}>
+            <Open20Regular />
+            <span>{appleStatus?.bridgeConnected ? '显示窗口' : '登录 Apple ID'}</span>
+          </button>
+          <button className="win-btn-subtle" onClick={handleResetWindow}>
+            重载窗口
+          </button>
+          {appleStatus?.bridgeConnected && (
+            <button className="win-btn-subtle" onClick={() => hideAppleMusicWindow().catch(() => {})}>
+              <EyeOff20Regular />
+              <span>隐藏到后台</span>
+            </button>
+          )}
+          <button className="win-btn-subtle" disabled={loading} onClick={handleSyncAll}>
+            <ArrowSync20Regular />
+            <span>{loading ? '同步中…' : '同步资料库'}</span>
+          </button>
         </div>
       </div>
 

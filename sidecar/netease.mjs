@@ -634,10 +634,22 @@ export function registerNeteaseRoutes(app) {
 
   app.get('/api/netease/heartbeat', async (req, res) => {
     try {
-      const id = String(req.query.id || '').trim();
-      const pid = String(req.query.pid || '').trim();
+      let id = String(req.query.id || '').trim();
+      let pid = String(req.query.pid || '').trim();
       const keyword = String(req.query.keyword || '').trim();
       let tracks = [];
+
+      // 0. Auto-resolve a seed song id from pid playlist if caller didn't pass one
+      if (!id && pid) {
+        try {
+          const plData = await callApi('playlist_track_all', { id: pid, limit: 12, offset: 0 });
+          const plSongs = Array.isArray(plData?.songs) ? plData.songs : [];
+          if (plSongs.length > 0) {
+            const pick = plSongs[Math.floor(Math.random() * Math.min(plSongs.length, 6))];
+            if (pick?.id) id = String(pick.id);
+          }
+        } catch {}
+      }
 
       // 1. Official NetEase Heartbeat Mode (playmode_intelligence_list) when song id + pid available
       if (id && pid) {
@@ -647,7 +659,7 @@ export function registerNeteaseRoutes(app) {
           tracks = raw
             .map((item) => item?.songInfo || item)
             .filter((s) => s && s.id)
-            .map(normalizeTrack);
+            .map(normalizeSong);
         } catch {}
       }
 
@@ -656,16 +668,25 @@ export function registerNeteaseRoutes(app) {
         try {
           const simi = await callApi('simi_song', { id });
           const raw = Array.isArray(simi?.songs) ? simi.songs : [];
-          tracks = raw.map(normalizeTrack);
+          tracks = raw.map(normalizeSong);
         } catch {}
       }
 
-      // 3. Cross-source fallback: search by seed keyword (artist / title)
+      // 3. Fallback to daily recommendations when logged in
+      if (tracks.length === 0) {
+        try {
+          const daily = await callApi('recommend_songs');
+          const raw = Array.isArray(daily?.data?.dailySongs) ? daily.data.dailySongs : [];
+          tracks = raw.map(normalizeSong);
+        } catch {}
+      }
+
+      // 4. Cross-source fallback: search by seed keyword (artist / title)
       if (tracks.length === 0 && keyword) {
         try {
           const sr = await callApi('cloudsearch', { keywords: keyword, limit: 25, type: 1 });
           const raw = Array.isArray(sr?.result?.songs) ? sr.result.songs : [];
-          tracks = raw.map(normalizeTrack);
+          tracks = raw.map(normalizeSong);
         } catch {}
       }
 

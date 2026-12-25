@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Input, Tab, TabList } from '@fluentui/react-components';
-import { Search20Regular } from '@fluentui/react-icons';
+import { Search16Regular } from '@fluentui/react-icons';
 import { appleApi, lxApi, neteaseApi, qqApi } from '../../services/api';
 import { usePlayerStore } from '../../store/playerStore';
 import type { Track } from '../../types/music';
@@ -12,21 +11,24 @@ type LxPlatform = 'tx' | 'kw' | 'kg';
 export const SearchView: React.FC = () => {
   const searchQuery = usePlayerStore((s) => s.searchQuery);
   const setSearchQuery = usePlayerStore((s) => s.setSearchQuery);
+  const primarySource = usePlayerStore((s) => s.primarySource);
   const localTracks = usePlayerStore((s) => s.localTracks);
   const visibleSources = usePlayerStore((s) => s.visibleSources);
   const showToast = usePlayerStore((s) => s.showToast);
 
-  const initialScope: SearchScope = visibleSources.netease
-    ? 'netease'
-    : visibleSources.qq
-    ? 'qq'
-    : visibleSources.lx
-    ? 'lx'
-    : visibleSources.apple
-    ? 'apple'
-    : 'local';
+  const orderedScopes: Array<{ id: SearchScope; label: string; isPrimary?: boolean }> = [];
+  const addScope = (id: SearchScope, label: string, enabled: boolean) => {
+    if (!enabled) return;
+    orderedScopes.push({ id, label, isPrimary: id === primarySource });
+  };
+  addScope('netease', '网易云', visibleSources.netease);
+  addScope('qq', 'QQ 音乐', visibleSources.qq);
+  addScope('local', '本地音乐', true);
+  addScope('apple', 'Apple Music', visibleSources.apple);
+  addScope('lx', 'LX 补充源', visibleSources.lx);
+  orderedScopes.sort((a, b) => (a.isPrimary ? -1 : b.isPrimary ? 1 : 0));
 
-  const [scope, setScope] = useState<SearchScope>(initialScope);
+  const [scope, setScope] = useState<SearchScope>(orderedScopes[0]?.id || 'local');
   const [lxPlatform, setLxPlatform] = useState<LxPlatform>('tx');
   const [loading, setLoading] = useState(false);
   const [neteaseResults, setNeteaseResults] = useState<Track[]>([]);
@@ -91,6 +93,14 @@ export const SearchView: React.FC = () => {
       )
     : [];
 
+  const counts: Record<SearchScope, number> = {
+    netease: neteaseResults.length,
+    qq: qqResults.length,
+    lx: lxResults.length,
+    apple: appleResults.length,
+    local: localResults.length,
+  };
+
   const currentList =
     scope === 'netease'
       ? neteaseResults
@@ -103,58 +113,70 @@ export const SearchView: React.FC = () => {
       : localResults;
 
   return (
-    <div>
-      <div className="win-page-header">
-        <h1 className="win-page-title">搜索</h1>
+    <div style={{ maxWidth: 1120 }}>
+      <div className="win-view-head">
+        <div>
+          <h1 className="win-page-title">跨源搜索</h1>
+          <p className="win-page-subtitle">主音源优先呈现，其余补充音源同步检索无版权曲目</p>
+        </div>
       </div>
 
-      <div style={{ display: 'flex', gap: 8, marginBottom: 16, maxWidth: 540 }}>
-        <Input
-          style={{ flex: 1 }}
-          contentBefore={<Search20Regular />}
-          placeholder="输入歌曲名、歌手或专辑名…"
-          value={searchQuery}
-          onChange={(_, d) => setSearchQuery(d.value)}
-          onKeyDown={(e) => e.key === 'Enter' && executeSearch()}
-        />
-        <Button appearance="primary" onClick={() => executeSearch()} disabled={loading}>
+      <div style={{ display: 'flex', gap: 10, marginBottom: 18, maxWidth: 580, alignItems: 'center' }}>
+        <div className="win-search-capsule" style={{ flex: 1, height: 38, maxWidth: 'none' }}>
+          <Search16Regular style={{ flexShrink: 0, opacity: 0.72 }} />
+          <input
+            placeholder="输入歌曲名、歌手或专辑名…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && executeSearch()}
+          />
+        </div>
+        <button className="win-btn-primary" style={{ height: 38 }} onClick={() => executeSearch()} disabled={loading}>
           {loading ? '搜索中…' : '搜索'}
-        </Button>
+        </button>
       </div>
 
-      <div style={{ marginBottom: 14 }}>
-        <TabList selectedValue={scope} onTabSelect={(_, d) => setScope(d.value as SearchScope)}>
-          {visibleSources.netease && <Tab value="netease">网易云 ({neteaseResults.length})</Tab>}
-          {visibleSources.qq && <Tab value="qq">QQ 音乐 ({qqResults.length})</Tab>}
-          {visibleSources.lx && <Tab value="lx">LX 音源 ({lxResults.length})</Tab>}
-          {visibleSources.apple && <Tab value="apple">Apple Music ({appleResults.length})</Tab>}
-          <Tab value="local">本地音乐 ({localResults.length})</Tab>
-        </TabList>
-      </div>
-
-      {scope === 'lx' && (
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 14 }}>
-          <span style={{ fontSize: 12.5, color: 'var(--win-text-secondary)' }}>LX 检索平台：</span>
-          {(
-            [
-              { id: 'kw', label: '酷我 (kw)' },
-              { id: 'kg', label: '酷狗 (kg)' },
-              { id: 'tx', label: 'QQ 音乐 (tx)' },
-            ] as const
-          ).map((p) => (
-            <Button
-              key={p.id}
-              size="small"
-              appearance={lxPlatform === p.id ? 'primary' : 'secondary'}
-              onClick={() => handleSwitchLxPlatform(p.id)}
+      <div style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <div className="win-pivot-bar" role="tablist">
+          {orderedScopes.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={scope === item.id}
+              className={`win-pivot-btn ${scope === item.id ? 'active' : ''}`}
+              onClick={() => setScope(item.id)}
             >
-              {p.label}
-            </Button>
+              {item.label}
+              {item.isPrimary ? ' · 主' : ''} ({counts[item.id]})
+            </button>
           ))}
         </div>
-      )}
 
-      <TrackTable tracks={currentList} emptyText={loading ? '搜索中…' : '暂无结果'} />
+        {scope === 'lx' && (
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <span style={{ fontSize: 12, color: 'var(--win-text-tertiary)' }}>平台</span>
+            {(
+              [
+                { id: 'kw', label: '酷我' },
+                { id: 'kg', label: '酷狗' },
+                { id: 'tx', label: 'QQ' },
+              ] as const
+            ).map((p) => (
+              <button
+                key={p.id}
+                className={`win-btn-subtle ${lxPlatform === p.id ? 'active' : ''}`}
+                style={{ height: 28, padding: '0 10px', fontSize: 12 }}
+                onClick={() => handleSwitchLxPlatform(p.id)}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <TrackTable tracks={currentList} emptyText={loading ? '搜索中…' : '输入关键词开始跨源检索'} />
     </div>
   );
 };

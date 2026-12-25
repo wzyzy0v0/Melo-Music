@@ -156,8 +156,14 @@ export const CloudLibraryView: React.FC = () => {
 
   return (
     <div>
-      <div className="win-page-header">
-        <h1 className="win-page-title">私有云音乐库</h1>
+      <div className="win-view-head">
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <h1 className="win-page-title">私有云音乐库</h1>
+            <span className="win-source-role-pill">补充音源 · NAS / WebDAV</span>
+          </div>
+          <p className="win-page-subtitle">连接 Navidrome / Subsonic 或 WebDAV，与本地与主音源统一播放</p>
+        </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <Button
             appearance="primary"
