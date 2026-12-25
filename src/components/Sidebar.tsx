@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Add12Regular,
   ArrowDownload20Regular,
@@ -55,6 +55,17 @@ export const Sidebar: React.FC = () => {
   const [fmLoading, setFmLoading] = useState(false);
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<{ key: string; pos: 'top' | 'bottom' } | null>(null);
+  const [dragGhost, setDragGhost] = useState<{
+    x: number;
+    y: number;
+    name: string;
+    coverUrl?: string;
+  } | null>(null);
+
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const suppressClickRef = useRef(false);
+  const orderedRef = useRef<UnifiedPlaylistItem[]>([]);
+  const orderPrefRef = useRef<string[]>([]);
 
   const collapsed = usePlayerStore((s) => s.sidebarCollapsed);
   const activeTab = usePlayerStore((s) => s.activeTab);
@@ -80,6 +91,7 @@ export const Sidebar: React.FC = () => {
   const lxSources = usePlayerStore((s) => s.lxSources);
   const localTracks = usePlayerStore((s) => s.localTracks);
   const localPlaylists = usePlayerStore((s) => s.localPlaylists);
+  const smartPlaylists = usePlayerStore((s) => s.smartPlaylists);
   const downloadTasks = usePlayerStore((s) => s.downloadTasks);
   const activeDownloadsCount = downloadTasks.filter((t) => t.status === 'downloading').length;
   const cloudServers = usePlayerStore((s) => s.cloudServers);
@@ -206,6 +218,9 @@ export const Sidebar: React.FC = () => {
     });
   }, [primaryPlaylists, likedPlaylist, pinnedPlaylists, localPlaylists, sidebarPlaylistOrder]);
 
+  orderedRef.current = orderedPlaylists;
+  orderPrefRef.current = sidebarPlaylistOrder;
+
   const shownPlaylists = showAllSourcePls ? orderedPlaylists : orderedPlaylists.slice(0, 12);
 
   // Supplementary sources section (includes primary online account shortcut when collapsed neatly at bottom)
@@ -259,36 +274,111 @@ export const Sidebar: React.FC = () => {
     }
   };
 
-  const handleDropOnPlaylist = (targetKey: string, pos: 'top' | 'bottom') => {
-    if (!draggingKey || draggingKey === targetKey) {
-      setDraggingKey(null);
-      setDragOver(null);
-      return;
-    }
-    const keys = orderedPlaylists.map((p) => p.key);
-    const fromIdx = keys.indexOf(draggingKey);
-    if (fromIdx < 0) {
-      setDraggingKey(null);
-      setDragOver(null);
-      return;
-    }
-    keys.splice(fromIdx, 1);
-    let toIdx = keys.indexOf(targetKey);
-    if (toIdx < 0) {
-      setDraggingKey(null);
-      setDragOver(null);
-      return;
-    }
-    if (pos === 'bottom') toIdx += 1;
-    keys.splice(toIdx, 0, draggingKey);
+  // Pointer-based drag & drop (works reliably inside Tauri WebView2 where HTML5 draggable is often blocked)
+  const startPointerDrag = (e: React.PointerEvent<HTMLDivElement>, pl: UnifiedPlaylistItem) => {
+    if (collapsed || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button')) return;
 
-    // Keep any hidden/offline keys at the end so switching primary source preserves their order
-    const visibleSet = new Set(keys);
-    const extras = sidebarPlaylistOrder.filter((k) => !visibleSet.has(k));
-    setSidebarPlaylistOrder([...keys, ...extras]);
-    setDraggingKey(null);
-    setDragOver(null);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let started = false;
+    let latestOver: { key: string; pos: 'top' | 'bottom' } | null = null;
+
+    const computeDropTarget = (clientY: number) => {
+      const container = listRef.current;
+      if (!container) return null;
+      const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-pl-key]'));
+      for (const row of rows) {
+        const key = row.dataset.plKey;
+        if (!key) continue;
+        const rect = row.getBoundingClientRect();
+        if (clientY >= rect.top && clientY <= rect.bottom) {
+          const pos: 'top' | 'bottom' =
+            clientY - rect.top < rect.height / 2 ? 'top' : 'bottom';
+          return key === pl.key ? null : { key, pos };
+        }
+      }
+      if (rows.length > 0) {
+        const first = rows[0];
+        const last = rows[rows.length - 1];
+        if (clientY < first.getBoundingClientRect().top && first.dataset.plKey !== pl.key) {
+          return { key: first.dataset.plKey!, pos: 'top' as const };
+        }
+        if (clientY > last.getBoundingClientRect().bottom && last.dataset.plKey !== pl.key) {
+          return { key: last.dataset.plKey!, pos: 'bottom' as const };
+        }
+      }
+      return null;
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!started) {
+        if (Math.hypot(dx, dy) < 6) return;
+        started = true;
+        setDraggingKey(pl.key);
+      }
+      ev.preventDefault();
+      const over = computeDropTarget(ev.clientY);
+      latestOver = over;
+      setDragOver(over);
+      setDragGhost({
+        x: ev.clientX + 14,
+        y: ev.clientY - 18,
+        name: pl.name,
+        coverUrl: pl.coverUrl,
+      });
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove, { capture: true });
+      window.removeEventListener('pointerup', onUp, { capture: true });
+      window.removeEventListener('pointercancel', onUp, { capture: true });
+    };
+
+    const onUp = () => {
+      cleanup();
+      if (started) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 80);
+
+        if (latestOver && latestOver.key !== pl.key) {
+          const keys = orderedRef.current.map((item) => item.key);
+          const fromIdx = keys.indexOf(pl.key);
+          if (fromIdx >= 0) {
+            keys.splice(fromIdx, 1);
+            let toIdx = keys.indexOf(latestOver.key);
+            if (toIdx >= 0) {
+              if (latestOver.pos === 'bottom') toIdx += 1;
+              keys.splice(toIdx, 0, pl.key);
+              const visibleSet = new Set(keys);
+              const extras = orderPrefRef.current.filter((k) => !visibleSet.has(k));
+              setSidebarPlaylistOrder([...keys, ...extras]);
+            }
+          }
+        }
+      }
+      setDraggingKey(null);
+      setDragOver(null);
+      setDragGhost(null);
+    };
+
+    window.addEventListener('pointermove', onMove, { capture: true, passive: false });
+    window.addEventListener('pointerup', onUp, { capture: true });
+    window.addEventListener('pointercancel', onUp, { capture: true });
   };
+
+  useEffect(() => {
+    return () => {
+      setDraggingKey(null);
+      setDragOver(null);
+      setDragGhost(null);
+    };
+  }, []);
 
   const discoverNav: NavEntry[] = [
     {
@@ -346,52 +436,24 @@ export const Sidebar: React.FC = () => {
     return (
       <div
         key={pl.key}
-        draggable={!collapsed}
-        onDragStart={(e) => {
-          setDraggingKey(pl.key);
-          e.dataTransfer.effectAllowed = 'move';
-          e.dataTransfer.setData('text/plain', pl.key);
-        }}
-        onDragOver={(e) => {
-          if (!draggingKey || draggingKey === pl.key) return;
-          e.preventDefault();
-          e.dataTransfer.dropEffect = 'move';
-          const rect = e.currentTarget.getBoundingClientRect();
-          const pos: 'top' | 'bottom' =
-            e.clientY - rect.top < rect.height / 2 ? 'top' : 'bottom';
-          if (!dragOver || dragOver.key !== pl.key || dragOver.pos !== pos) {
-            setDragOver({ key: pl.key, pos });
-          }
-        }}
-        onDragLeave={() => {
-          if (dragOver?.key === pl.key) setDragOver(null);
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          const rect = e.currentTarget.getBoundingClientRect();
-          const pos: 'top' | 'bottom' =
-            e.clientY - rect.top < rect.height / 2 ? 'top' : 'bottom';
-          handleDropOnPlaylist(pl.key, pos);
-        }}
-        onDragEnd={() => {
-          setDraggingKey(null);
-          setDragOver(null);
-        }}
+        data-pl-key={pl.key}
+        onPointerDown={(e) => startPointerDrag(e, pl)}
         className={`win-nav-item win-pinned-item win-pl-draggable ${isCurrent ? 'active' : ''} ${
           isDragging ? 'dragging' : ''
         } ${dropPos === 'top' ? 'drag-over-top' : ''} ${
           dropPos === 'bottom' ? 'drag-over-bottom' : ''
         }`}
-        onClick={() =>
+        onClick={() => {
+          if (suppressClickRef.current) return;
           openDetail({
             type: 'playlist',
             id: pl.id,
             name: pl.name,
             coverUrl: pl.coverUrl,
             source: pl.source,
-          })
-        }
-        title={`${pl.name}（可拖动排序）`}
+          });
+        }}
+        title={`${pl.name}（按住拖动调整顺序）`}
         role="button"
         tabIndex={0}
       >
@@ -443,6 +505,7 @@ export const Sidebar: React.FC = () => {
   };
 
   const totalPlaylistCount = orderedPlaylists.length;
+  const managedCount = localPlaylists.length + smartPlaylists.length;
 
   return (
     <aside className={`win-sidebar ${collapsed ? 'collapsed' : ''}`}>
@@ -563,14 +626,14 @@ export const Sidebar: React.FC = () => {
             {
               id: 'playlists',
               label: '我的歌单',
-              count: localPlaylists.length > 0 ? localPlaylists.length : undefined,
+              count: totalPlaylistCount + smartPlaylists.length > 0 ? totalPlaylistCount + smartPlaylists.length : managedCount || undefined,
               icon: <Library20Regular />,
             },
             true
           )}
         </div>
 
-        {/* Group 3: Unified Draggable Playlists (Primary Source + Pinned + Cross-Source freely mixed) */}
+        {/* Group 3: Unified Pointer-Draggable Playlists (Primary + Pinned + Cross-Source freely mixed) */}
         {!collapsed && (
           <div className="win-nav-group" style={{ marginTop: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center' }}>
@@ -578,7 +641,7 @@ export const Sidebar: React.FC = () => {
                 className="win-nav-section-toggle"
                 style={{ flex: 1 }}
                 onClick={() => setPlaylistsExpanded((v) => !v)}
-                title={playlistsExpanded ? '折叠歌单' : '展开歌单（支持拖动混排排序）'}
+                title={playlistsExpanded ? '折叠歌单' : '展开歌单（按住拖动混排排序）'}
               >
                 <span>
                   歌单列表{totalPlaylistCount > 0 ? ` ${totalPlaylistCount}` : ''}
@@ -587,8 +650,8 @@ export const Sidebar: React.FC = () => {
               </button>
               <button
                 className="win-nav-mini-add"
-                title="管理 / 新建跨源歌单"
-                aria-label="管理跨源歌单"
+                title="管理 / 新建歌单"
+                aria-label="管理歌单"
                 onClick={() => setActiveTab('playlists')}
               >
                 <Add12Regular />
@@ -596,7 +659,7 @@ export const Sidebar: React.FC = () => {
             </div>
 
             {playlistsExpanded && (
-              <>
+              <div ref={listRef} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                 {shownPlaylists.map(renderPlaylistRow)}
                 {orderedPlaylists.length > 12 && (
                   <button
@@ -614,7 +677,7 @@ export const Sidebar: React.FC = () => {
 
                 {totalPlaylistCount === 0 && (
                   <button
-                    className="win-nav-item"
+                    className={`win-nav-item ${activeTab === 'playlists' ? 'active' : ''}`}
                     style={{ height: 34, fontSize: 12.5, color: 'var(--win-text-secondary)' }}
                     onClick={() => setActiveTab('playlists')}
                   >
@@ -622,7 +685,7 @@ export const Sidebar: React.FC = () => {
                     <span className="win-ellipsis">创建跨源歌单</span>
                   </button>
                 )}
-              </>
+              </div>
             )}
           </div>
         )}
@@ -649,6 +712,25 @@ export const Sidebar: React.FC = () => {
       <div className="win-nav-group" style={{ flexShrink: 0, paddingTop: 6 }}>
         {renderItem({ id: 'settings', label: '设置', icon: <Settings20Regular /> })}
       </div>
+
+      {dragGhost && (
+        <div
+          className="win-drag-ghost"
+          style={{ left: dragGhost.x, top: dragGhost.y }}
+          aria-hidden="true"
+        >
+          {dragGhost.coverUrl ? (
+            <img
+              src={dragGhost.coverUrl}
+              alt=""
+              style={{ width: 24, height: 24, borderRadius: 5, objectFit: 'cover', flexShrink: 0 }}
+            />
+          ) : (
+            <MusicNote220Regular style={{ width: 16, height: 16, opacity: 0.7 }} />
+          )}
+          <span className="win-ellipsis">{dragGhost.name}</span>
+        </div>
+      )}
     </aside>
   );
 };

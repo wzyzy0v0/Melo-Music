@@ -15,10 +15,11 @@ import {
   MusicNote220Regular,
   Pin20Filled,
   Pin20Regular,
+  Play16Filled,
   Sparkle16Regular,
 } from '@fluentui/react-icons';
 import { save } from '@tauri-apps/plugin-dialog';
-import { isTauri, playlistImportApi, writeTextFileNative } from '../../services/api';
+import { isTauri, neteaseApi, playlistImportApi, qqApi, writeTextFileNative } from '../../services/api';
 import { audioEngine } from '../../services/audioEngine';
 import { usePlayerStore } from '../../store/playerStore';
 import type { CrossPlaylist, SmartPlaylistRule, Track } from '../../types/music';
@@ -39,6 +40,11 @@ const SOURCE_LABELS: Record<string, string> = {
 export const CrossPlaylistsView: React.FC = () => {
   const localPlaylists = usePlayerStore((s) => s.localPlaylists);
   const smartPlaylists = usePlayerStore((s) => s.smartPlaylists);
+  const primarySource = usePlayerStore((s) => s.primarySource);
+  const neteasePlaylists = usePlayerStore((s) => s.neteasePlaylists);
+  const qqPlaylists = usePlayerStore((s) => s.qqPlaylists);
+  const openDetail = usePlayerStore((s) => s.openDetail);
+  const setActiveTab = usePlayerStore((s) => s.setActiveTab);
   const addSmartPlaylist = usePlayerStore((s) => s.addSmartPlaylist);
   const deleteSmartPlaylist = usePlayerStore((s) => s.deleteSmartPlaylist);
   const localTracks = usePlayerStore((s) => s.localTracks);
@@ -57,6 +63,7 @@ export const CrossPlaylistsView: React.FC = () => {
   const openContextMenu = usePlayerStore((s) => s.openContextMenu);
   const showToast = usePlayerStore((s) => s.showToast);
 
+  const [categoryTab, setCategoryTab] = useState<'primary' | 'cross' | 'aggregate'>('cross');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedSmartId, setSelectedSmartId] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
@@ -581,24 +588,56 @@ export const CrossPlaylistsView: React.FC = () => {
     );
   }
 
+  const primarySourcePlaylists = useMemo(() => {
+    if (primarySource === 'netease') return neteasePlaylists;
+    if (primarySource === 'qq') return qqPlaylists;
+    return neteasePlaylists.length > 0 ? neteasePlaylists : qqPlaylists;
+  }, [primarySource, neteasePlaylists, qqPlaylists]);
+
+  const primarySourceLabel =
+    primarySource === 'netease'
+      ? '网易云音乐'
+      : primarySource === 'qq'
+      ? 'QQ 音乐'
+      : primarySource === 'apple'
+      ? 'Apple Music'
+      : '本地音乐';
+
+  const handleQuickPlayPrimary = async (
+    e: React.MouseEvent,
+    pl: { id: string; source: string; name: string }
+  ) => {
+    e.stopPropagation();
+    try {
+      const data =
+        pl.source === 'qq'
+          ? await qqApi.playlistTracks(pl.id)
+          : await neteaseApi.playlistTracks(pl.id);
+      if (data.songs?.length) {
+        await audioEngine.playTrack(data.songs[0], data.songs);
+      } else {
+        showToast('歌单暂无可播放曲目');
+      }
+    } catch {
+      showToast('歌单曲目加载失败');
+    }
+  };
+
   return (
-    <div className="win-page">
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-          marginBottom: 16,
-          flexWrap: 'wrap',
-        }}
-      >
-        <h2 style={{ margin: 0, fontSize: 22 }}>跨源歌单</h2>
+    <div className="win-page" style={{ paddingBottom: 24 }}>
+      <div className="win-page-header" style={{ marginBottom: 14 }}>
+        <div>
+          <h1 className="win-page-title">我的歌单</h1>
+          <div className="win-page-subtitle">
+            主源歌单 {primarySourcePlaylists.length} · 跨源歌单 {localPlaylists.length} · 聚合歌单 {smartPlaylists.length}
+          </div>
+        </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <button
+          <button
             type="button"
             className="win-btn-primary"
             onClick={() => {
+              setCategoryTab('cross');
               setImportOpen((v) => !v);
               setCreating(false);
               setSmartCreating(false);
@@ -608,75 +647,67 @@ export const CrossPlaylistsView: React.FC = () => {
             <span>导入平台歌单</span>
           </button>
 
-          <div
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              padding: 3,
-              borderRadius: 999,
-              background: 'var(--win-card-bg)',
-              border: '1px solid var(--win-stroke)',
-              gap: 2,
+          <button
+            type="button"
+            className="win-btn-subtle"
+            onClick={() => {
+              setCategoryTab('cross');
+              setCreating((v) => !v);
+              setImportOpen(false);
+              setSmartCreating(false);
             }}
           >
-            {(
-              [
-                {
-                  key: 'create',
-                  label: '新建歌单',
-                  active: creating,
-                  icon: <Add16Regular />,
-                  onClick: () => {
-                    setCreating((v) => !v);
-                    setImportOpen(false);
-                    setSmartCreating(false);
-                  },
-                },
-                {
-                  key: 'smart',
-                  label: '规则歌单',
-                  active: smartCreating,
-                  icon: <FilterPlaylistIcon width={15} height={15} strokeWidth={1.6} />,
-                  onClick: () => {
-                    setSmartCreating((v) => !v);
-                    setImportOpen(false);
-                    setCreating(false);
-                  },
-                },
-                {
-                  key: 'ai',
-                  label: 'AI 建单',
-                  active: aiModalOpen,
-                  icon: <Sparkle16Regular />,
-                  onClick: () => setAiModalOpen(true),
-                },
-              ] as const
-            ).map((btn) => (
-              <button
-                key={btn.key}
-                type="button"
-                onClick={btn.onClick}
-                style={{
-                  height: 28,
-                  padding: '0 12px',
-                  borderRadius: 999,
-                  border: 'none',
-                  background: btn.active ? 'var(--win-nav-active)' : 'transparent',
-                  color: btn.active ? 'var(--win-accent)' : 'var(--win-text-primary)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  fontSize: 12.5,
-                  fontWeight: btn.active ? 600 : 500,
-                  cursor: 'pointer',
-                  transition: 'background 140ms ease, color 140ms ease',
-                }}
-              >
-                <span style={{ display: 'inline-flex', opacity: btn.active ? 1 : 0.78 }}>{btn.icon}</span>
-                <span>{btn.label}</span>
-              </button>
-            ))}
-          </div>
+            <Add16Regular />
+            <span>新建歌单</span>
+          </button>
+
+          <button
+            type="button"
+            className="win-btn-subtle"
+            onClick={() => {
+              setCategoryTab('aggregate');
+              setSmartCreating((v) => !v);
+              setImportOpen(false);
+              setCreating(false);
+            }}
+          >
+            <FilterPlaylistIcon width={15} height={15} strokeWidth={1.6} />
+            <span>新建聚合规则</span>
+          </button>
+
+          <button
+            type="button"
+            className="win-btn-subtle"
+            onClick={() => setAiModalOpen(true)}
+          >
+            <Sparkle16Regular />
+            <span>AI 建单</span>
+          </button>
+        </div>
+      </div>
+
+      {/* WinUI 3 Three-Category Switcher */}
+      <div style={{ marginBottom: 18 }}>
+        <div className="win-pl-tabs" role="tablist" aria-label="歌单分类">
+          {(
+            [
+              { id: 'primary', label: '主源歌单', count: primarySourcePlaylists.length },
+              { id: 'cross', label: '跨源歌单', count: localPlaylists.length },
+              { id: 'aggregate', label: '聚合歌单', count: smartPlaylists.length },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={categoryTab === t.id}
+              className={`win-pl-tab-btn ${categoryTab === t.id ? 'active' : ''}`}
+              onClick={() => setCategoryTab(t.id)}
+            >
+              <span>{t.label}</span>
+              <span className="win-pl-tab-count">{t.count}</span>
+            </button>
+          ))}
         </div>
       </div>
 
@@ -785,145 +816,249 @@ export const CrossPlaylistsView: React.FC = () => {
         </div>
       )}
 
-      {smartPlaylists.length > 0 && (
-        <div style={{ marginBottom: 22 }}>
-          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--win-text-secondary)', marginBottom: 10 }}>
-            规则歌单（随曲库与听歌记录自动更新）
+      {/* Category 1: Primary Source Playlists */}
+      {categoryTab === 'primary' && (
+        primarySourcePlaylists.length === 0 ? (
+          <div className="win-card" style={{ textAlign: 'center', padding: 44 }}>
+            <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>
+              暂无{primarySourceLabel}歌单
+            </div>
+            <div style={{ fontSize: 13, color: 'var(--win-text-secondary)', marginBottom: 16 }}>
+              登录后会自动同步主音源歌单，侧边栏支持按住拖动自由排序。
+            </div>
+            <Button
+              appearance="primary"
+              onClick={() =>
+                setActiveTab(primarySource === 'qq' ? 'qq' : primarySource === 'apple' ? 'apple' : 'netease')
+              }
+            >
+              前往{primarySourceLabel}
+            </Button>
           </div>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-              gap: 10,
-            }}
-          >
-            {smartPlaylists.map((rule) => {
-              const count = (smartEvaluated.get(rule.id) || []).length;
+        ) : (
+          <div className="win-grid-cards">
+            {primarySourcePlaylists.map((pl) => {
+              const pinned = pinnedPlaylists.some((p) => p.id === pl.id && p.source === pl.source);
               return (
                 <div
-                  key={rule.id}
-                  className="win-card"
-                  style={{
-                    padding: '12px 14px',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 12,
-                  }}
-                  onClick={() => setSelectedSmartId(rule.id)}
+                  key={`${pl.source}_${pl.id}`}
+                  className="home-pl-card"
+                  style={{ width: 'auto', position: 'relative' }}
+                  onClick={() =>
+                    openDetail({
+                      type: 'playlist',
+                      id: pl.id,
+                      name: pl.name,
+                      coverUrl: pl.coverUrl,
+                      source: pl.source === 'qq' ? 'qq' : 'netease',
+                    })
+                  }
                 >
-                  <div
-                    style={{
-                      width: 40,
-                      height: 40,
-                      borderRadius: 10,
-                      background: 'var(--win-accent-soft)',
-                      color: 'var(--win-accent)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <FilterPlaylistIcon />
+                  <div className="home-pl-cover-wrap">
+                    {pl.coverUrl ? (
+                      <img src={pl.coverUrl} alt={pl.name} loading="lazy" decoding="async" />
+                    ) : (
+                      <div
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          background: 'var(--win-surface-2)',
+                        }}
+                      >
+                        <MusicNote220Regular style={{ fontSize: 34, opacity: 0.45 }} />
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      className="win-card-pin-btn"
+                      style={{ top: 8, right: 8, opacity: pinned ? 1 : undefined }}
+                      title={pinned ? '已固定在侧边栏' : '固定到侧边栏'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const nowPinned = togglePinPlaylist({
+                          id: pl.id,
+                          name: pl.name,
+                          coverUrl: pl.coverUrl,
+                          source: pl.source === 'qq' ? 'qq' : 'netease',
+                        });
+                        showToast(nowPinned ? `已固定「${pl.name}」` : `已取消固定「${pl.name}」`);
+                      }}
+                    >
+                      {pinned ? <Pin20Filled style={{ width: 14, height: 14 }} /> : <Pin20Regular style={{ width: 14, height: 14 }} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="home-pl-play-btn"
+                      title="播放歌单"
+                      onClick={(e) => handleQuickPlayPrimary(e, pl)}
+                    >
+                      <Play16Filled />
+                    </button>
                   </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className="win-ellipsis" style={{ fontWeight: 600, fontSize: 13.5 }}>
-                      {rule.name}
-                    </div>
-                    <div style={{ fontSize: 12, color: 'var(--win-text-secondary)', marginTop: 2 }}>
-                      自动匹配 {count} 首
-                    </div>
+                  <div className="win-playlist-name">{pl.name}</div>
+                  <div className="win-playlist-meta">
+                    {pl.trackCount ? `${pl.trackCount} 首` : pl.creator || primarySourceLabel}
                   </div>
                 </div>
               );
             })}
           </div>
-        </div>
+        )
       )}
 
-      {localPlaylists.length === 0 ? (
-        <div className="win-card" style={{ textAlign: 'center', padding: 44 }}>
-          <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>还没有跨源歌单</div>
-          <div style={{ fontSize: 13, color: 'var(--win-text-secondary)', marginBottom: 16 }}>
-            支持把网易云、QQ 音乐、酷狗、酷我、Apple Music 歌单一键导进来，也能混合收藏本地和各平台歌曲。
+      {/* Category 3: Aggregate / Smart Dynamic Playlists */}
+      {categoryTab === 'aggregate' && (
+        smartPlaylists.length === 0 ? (
+          <div className="win-card" style={{ textAlign: 'center', padding: 44 }}>
+            <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>还没有聚合歌单</div>
+            <div style={{ fontSize: 13, color: 'var(--win-text-secondary)', marginBottom: 16 }}>
+              按无损音质、播放次数、未播天数或歌手关键词自动聚合生成动态歌单。
+            </div>
+            <Button appearance="primary" onClick={() => setSmartCreating(true)}>
+              创建聚合规则
+            </Button>
           </div>
-          <Button
-            appearance="primary"
-            icon={<ArrowDownload20Regular />}
-            onClick={() => setImportOpen(true)}
+        ) : (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(248px, 1fr))',
+              gap: 14,
+            }}
           >
-            导入第一个歌单
-          </Button>
-        </div>
-      ) : (
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(176px, 1fr))',
-            gap: 14,
-          }}
-        >
-          {localPlaylists.map((pl) => {
-            const cover = pl.coverUrl || pl.tracks[0]?.coverUrl || '';
-            return (
-              <div
-                key={pl.id}
-                className="win-card"
-                style={{ padding: 10, cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 8 }}
-                onClick={() => setSelectedId(pl.id)}
-              >
+            {smartPlaylists.map((rule) => {
+              const matched = smartEvaluated.get(rule.id) || [];
+              const tags: string[] = [];
+              if (rule.losslessOnly) tags.push('无损音质');
+              if (rule.sourceFilter === 'local') tags.push('仅本地');
+              else if (rule.sourceFilter === 'liked') tags.push('仅收藏');
+              if (rule.artistContains) tags.push(`歌手：${rule.artistContains}`);
+              if (rule.minPlayCount) tags.push(`≥ ${rule.minPlayCount} 次播放`);
+              if (rule.notPlayedDays) tags.push(`${rule.notPlayedDays} 天未播`);
+              if (tags.length === 0) tags.push('自动聚合');
+              return (
                 <div
-                  style={{
-                    width: '100%',
-                    aspectRatio: '1 / 1',
-                    borderRadius: 8,
-                    overflow: 'hidden',
-                    background: 'var(--win-surface-2)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    position: 'relative',
-                  }}
+                  key={rule.id}
+                  className="win-agg-card"
+                  onClick={() => setSelectedSmartId(rule.id)}
                 >
-                  {cover ? (
-                    <img
-                      src={cover}
-                      alt={pl.name}
-                      loading="lazy"
-                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                    />
-                  ) : (
-                    <MusicNote220Regular style={{ fontSize: 34, opacity: 0.45 }} />
-                  )}
-                  {pl.sourcePlatform && (
-                    <span
-                      style={{
-                        position: 'absolute',
-                        left: 6,
-                        top: 6,
-                        fontSize: 10.5,
-                        padding: '2px 6px',
-                        borderRadius: 4,
-                        background: 'rgba(0,0,0,0.62)',
-                        color: '#fff',
-                        backdropFilter: 'blur(6px)',
-                      }}
-                    >
-                      {pl.sourcePlatform}
-                    </span>
-                  )}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <div className="win-agg-icon-box">
+                      <FilterPlaylistIcon width={20} height={20} />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="win-ellipsis" style={{ fontWeight: 600, fontSize: 14.5 }}>
+                        {rule.name}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--win-text-secondary)', marginTop: 2 }}>
+                        自动匹配 {matched.length} 首
+                      </div>
+                    </div>
+                    {matched.length > 0 && (
+                      <button
+                        type="button"
+                        className="win-btn-subtle"
+                        style={{ width: 32, height: 32, padding: 0, borderRadius: '50%' }}
+                        title="播放全部"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          audioEngine.playTrack(matched[0], matched);
+                        }}
+                      >
+                        <Play16Filled />
+                      </button>
+                    )}
+                  </div>
+                  <div className="win-wiki-tags">
+                    {tags.map((tg) => (
+                      <span key={tg} className="win-wiki-tag" style={{ fontSize: 11 }}>
+                        {tg}
+                      </span>
+                    ))}
+                  </div>
                 </div>
-                <div className="win-ellipsis" style={{ fontWeight: 600, fontSize: 13.5 }}>
-                  {pl.name}
+              );
+            })}
+          </div>
+        )
+      )}
+
+      {/* Category 2: Cross-Source Playlists */}
+      {categoryTab === 'cross' && (
+        localPlaylists.length === 0 ? (
+          <div className="win-card" style={{ textAlign: 'center', padding: 44 }}>
+            <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>还没有跨源歌单</div>
+            <div style={{ fontSize: 13, color: 'var(--win-text-secondary)', marginBottom: 16 }}>
+              支持把网易云、QQ 音乐、酷狗、酷我、Apple Music 歌单一键导进来，也能混合收藏本地和各平台歌曲。
+            </div>
+            <Button
+              appearance="primary"
+              icon={<ArrowDownload20Regular />}
+              onClick={() => setImportOpen(true)}
+            >
+              导入第一个歌单
+            </Button>
+          </div>
+        ) : (
+          <div className="win-grid-cards">
+            {localPlaylists.map((pl) => {
+              const cover = pl.coverUrl || pl.tracks[0]?.coverUrl || '';
+              return (
+                <div
+                  key={pl.id}
+                  className="home-pl-card"
+                  style={{ width: 'auto' }}
+                  onClick={() => setSelectedId(pl.id)}
+                >
+                  <div className="home-pl-cover-wrap">
+                    {cover ? (
+                      <img src={cover} alt={pl.name} loading="lazy" decoding="async" />
+                    ) : (
+                      <div
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          background: 'var(--win-surface-2)',
+                        }}
+                      >
+                        <MusicNote220Regular style={{ fontSize: 34, opacity: 0.45 }} />
+                      </div>
+                    )}
+                    {pl.sourcePlatform && (
+                      <span
+                        className="home-pl-playcount"
+                        style={{ right: 'auto', left: 8 }}
+                      >
+                        {pl.sourcePlatform}
+                      </span>
+                    )}
+                    {pl.tracks.length > 0 && (
+                      <button
+                        type="button"
+                        className="home-pl-play-btn"
+                        title="播放歌单"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          audioEngine.playTrack(pl.tracks[0], pl.tracks);
+                        }}
+                      >
+                        <Play16Filled />
+                      </button>
+                    )}
+                  </div>
+                  <div className="win-playlist-name">{pl.name}</div>
+                  <div className="win-playlist-meta">{pl.tracks.length} 首</div>
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--win-text-secondary)' }}>
-                  {pl.tracks.length} 首
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )
       )}
     </div>
   );

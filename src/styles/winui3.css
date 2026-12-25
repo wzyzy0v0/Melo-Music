@@ -2376,10 +2376,104 @@ body,
 
 /* ==================== Sidebar Playlist Drag & Drop ==================== */
 .win-pl-draggable {
-  cursor: pointer;
+  cursor: grab;
+  touch-action: none;
+}
+.win-pl-draggable:active {
+  cursor: grabbing;
 }
 .win-pl-draggable.dragging {
-  opacity: 0.42;
+  opacity: 0.36;
+}
+.win-drag-ghost {
+  position: fixed;
+  pointer-events: none;
+  z-index: 1200;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 210px;
+  height: 36px;
+  padding: 0 12px 0 6px;
+  border-radius: 9px;
+  background: var(--win-dock-bg);
+  border: 1px solid var(--win-stroke-strong);
+  box-shadow: var(--win-shadow-dock);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  color: var(--win-text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.win-pl-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--win-surface-2);
+  border: 1px solid var(--win-stroke);
+}
+.win-pl-tab-btn {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--win-text-secondary);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+.win-pl-tab-btn:hover {
+  color: var(--win-text-primary);
+}
+.win-pl-tab-btn.active {
+  background: var(--win-layer-bg);
+  color: var(--win-text-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08), inset 0 0 0 1px var(--win-stroke);
+}
+.win-pl-tab-count {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--win-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.win-pl-tab-btn.active .win-pl-tab-count {
+  color: var(--win-accent);
+}
+.win-agg-card {
+  position: relative;
+  border-radius: 12px;
+  background: var(--win-card-bg);
+  border: 1px solid var(--win-stroke);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+.win-agg-card:hover {
+  background: var(--win-card-hover);
+  border-color: var(--win-stroke-strong);
+  transform: translateY(-2px);
+  box-shadow: var(--win-shadow-card);
+}
+.win-agg-icon-box {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  background: var(--win-accent-soft);
+  color: var(--win-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 .win-pl-draggable.drag-over-top::after,
 .win-pl-draggable.drag-over-bottom::after {
@@ -2437,16 +2531,18 @@ body,
 }
 .win-color-swatches-row {
   margin-top: 12px;
+  padding: 5px 4px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 14px;
   flex-wrap: wrap;
 }
 .win-color-swatches {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  padding: 2px 4px;
   flex-wrap: wrap;
 }
 .win-color-swatch {
@@ -2455,6 +2551,7 @@ body,
   border-radius: 999px;
   border: 2px solid transparent;
   cursor: pointer;
+  flex-shrink: 0;
   transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 .win-color-swatch:hover {
