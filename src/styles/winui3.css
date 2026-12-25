@@ -1129,20 +1129,18 @@ body,
 }
 
 .win-lyric-pill-btn {
-  height: 26px;
-  min-width: 28px;
-  padding: 0 7px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--win-text-secondary);
-  font-size: 12px;
-  font-weight: 600;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.14s ease, color 0.14s ease;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
 .win-lyric-pill-btn:hover {
@@ -1154,6 +1152,33 @@ body,
   background: var(--win-accent-soft);
   color: var(--win-accent);
   border-color: color-mix(in oklab, var(--win-accent) 26%, transparent);
+}
+
+.win-comment-btn-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.win-comment-badge {
+  position: absolute;
+  top: -3px;
+  right: -6px;
+  min-width: 15px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--win-layer-bg);
+  border: 1px solid var(--win-stroke);
+  color: var(--win-text-secondary);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 12px;
+  text-align: center;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* Toast notification */

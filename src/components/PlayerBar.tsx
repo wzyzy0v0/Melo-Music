@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Button, Tooltip } from '@fluentui/react-components';
 import {
   ArrowRepeat120Regular,
@@ -17,11 +17,21 @@ import {
   Speaker220Regular,
   SpeakerMute20Regular,
   TextBulletListLtr20Regular,
+  TextQuote20Regular,
 } from '@fluentui/react-icons';
+import { neteaseApi } from '../services/api';
 import { audioEngine } from '../services/audioEngine';
 import { toggleLikeTrack } from '../services/trackActions';
 import { usePlayerStore } from '../store/playerStore';
 import { formatQualityWithKhz } from '../utils/quality';
+
+const commentCountCache = new Map<string, number>();
+
+export function formatCommentBadge(n: number): string {
+  if (!n || n <= 0) return '';
+  if (n < 10000) return String(n);
+  return `${Math.floor(n / 10000)}w+`;
+}
 
 export function formatMs(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '0:00';
@@ -80,7 +90,39 @@ export const PlayerBar: React.FC = () => {
   const openPlaylistPicker = usePlayerStore((s) => s.openPlaylistPicker);
   const desktopLyrics = usePlayerStore((s) => s.desktopLyrics);
   const setDesktopLyrics = usePlayerStore((s) => s.setDesktopLyrics);
+  const sidecarOnline = usePlayerStore((s) => s.sidecarOnline);
   const showToast = usePlayerStore((s) => s.showToast);
+
+  const [commentTotal, setCommentTotal] = useState(0);
+
+  useEffect(() => {
+    if (!currentTrack || !sidecarOnline) {
+      setCommentTotal(0);
+      return;
+    }
+    const cached = commentCountCache.get(currentTrack.id);
+    if (cached !== undefined) {
+      setCommentTotal(cached);
+      return;
+    }
+    let cancelled = false;
+    const rawId = currentTrack.source === 'netease' ? currentTrack.rawId : undefined;
+    const keyword = `${currentTrack.title} ${currentTrack.artist.split('/')[0] || ''}`.trim();
+    setCommentTotal(0);
+    neteaseApi
+      .songComments({ id: rawId, keyword, limit: 1, offset: 0 })
+      .then((res) => {
+        const count = Number(res?.total || 0);
+        commentCountCache.set(currentTrack.id, count);
+        if (!cancelled) setCommentTotal(count);
+      })
+      .catch(() => {
+        if (!cancelled) setCommentTotal(0);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.id, sidecarOnline]);
 
   const playModeTitle =
     playMode === 'shuffle'
@@ -338,6 +380,7 @@ export const PlayerBar: React.FC = () => {
         >
           <button
             className={`win-lyric-pill-btn ${desktopLyrics.enabled ? 'active' : ''}`}
+            aria-label="桌面 / 状态栏歌词"
             onClick={() => {
               const nextEnabled = !desktopLyrics.enabled;
               setDesktopLyrics({ enabled: nextEnabled });
@@ -379,19 +422,26 @@ export const PlayerBar: React.FC = () => {
               showToast(`已切换为：${labels[nextMode]}`);
             }}
           >
-            词
+            <TextQuote20Regular />
           </button>
         </Tooltip>
         <Tooltip content="评论与歌曲百科" relationship="label">
-          <Button
-            appearance="subtle"
-            size="small"
-            icon={<Comment20Regular />}
-            disabled={!currentTrack}
-            onClick={() =>
-              currentTrack && usePlayerStore.getState().openSongInfo(currentTrack)
-            }
-          />
+          <span className="win-comment-btn-wrap">
+            <Button
+              appearance="subtle"
+              size="small"
+              icon={<Comment20Regular />}
+              disabled={!currentTrack}
+              onClick={() =>
+                currentTrack && usePlayerStore.getState().openSongInfo(currentTrack)
+              }
+            />
+            {commentTotal > 0 && (
+              <span className="win-comment-badge" aria-label={`${commentTotal} 条评论`}>
+                {formatCommentBadge(commentTotal)}
+              </span>
+            )}
+          </span>
         </Tooltip>
         <Tooltip content="播放队列" relationship="label">
           <Button

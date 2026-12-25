@@ -16,8 +16,8 @@ import { usePlayerStore } from '../store/playerStore';
 
 function formatCount(n: number): string {
   if (!n || n <= 0) return '';
-  if (n >= 10000) return `${(n / 10000).toFixed(1)}万`;
-  return String(n);
+  if (n < 10000) return String(n);
+  return `${Math.floor(n / 10000)}w+`;
 }
 
 function formatYearDate(ms: number): string {

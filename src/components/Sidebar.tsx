@@ -91,7 +91,6 @@ export const Sidebar: React.FC = () => {
   const lxSources = usePlayerStore((s) => s.lxSources);
   const localTracks = usePlayerStore((s) => s.localTracks);
   const localPlaylists = usePlayerStore((s) => s.localPlaylists);
-  const smartPlaylists = usePlayerStore((s) => s.smartPlaylists);
   const downloadTasks = usePlayerStore((s) => s.downloadTasks);
   const activeDownloadsCount = downloadTasks.filter((t) => t.status === 'downloading').length;
   const cloudServers = usePlayerStore((s) => s.cloudServers);
@@ -505,7 +504,6 @@ export const Sidebar: React.FC = () => {
   };
 
   const totalPlaylistCount = orderedPlaylists.length;
-  const managedCount = localPlaylists.length + smartPlaylists.length;
 
   return (
     <aside className={`win-sidebar ${collapsed ? 'collapsed' : ''}`}>
@@ -626,7 +624,7 @@ export const Sidebar: React.FC = () => {
             {
               id: 'playlists',
               label: '我的歌单',
-              count: totalPlaylistCount + smartPlaylists.length > 0 ? totalPlaylistCount + smartPlaylists.length : managedCount || undefined,
+              count: totalPlaylistCount > 0 ? totalPlaylistCount : undefined,
               icon: <Library20Regular />,
             },
             true
