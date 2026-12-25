@@ -104,6 +104,7 @@ interface PersistedPrefs {
   primarySource?: PrimarySourceId;
   visibleSources: VisibleSources;
   sidebarOnlineCollapsed: boolean;
+  sidebarCollapsed: boolean;
   lyricProviderOrder: LyricProviderId[];
   externalSmtcEnabled: boolean;
   discordRpcEnabled: boolean;
@@ -534,6 +535,7 @@ export interface PlayerStore {
   primarySource: PrimarySourceId;
   visibleSources: VisibleSources;
   sidebarOnlineCollapsed: boolean;
+  sidebarCollapsed: boolean;
   lyricProviderOrder: LyricProviderId[];
   externalSmtcEnabled: boolean;
   externalMedia: ExternalMediaState | null;
@@ -686,6 +688,7 @@ export interface PlayerStore {
   setPrimarySource: (src: PrimarySourceId) => void;
   setSourceVisible: (key: keyof VisibleSources, visible: boolean) => void;
   setSidebarOnlineCollapsed: (collapsed: boolean) => void;
+  setSidebarCollapsed: (collapsed: boolean) => void;
   setLyricProviderOrder: (order: LyricProviderId[]) => void;
   setExternalSmtcEnabled: (v: boolean) => void;
   setExternalMedia: (state: ExternalMediaState | null) => void;
@@ -855,7 +858,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   desktopLyrics: migrateDesktopLyrics(initialPrefs.desktopLyrics),
   primarySource: initialPrefs.primarySource || 'netease',
   visibleSources: { ...DEFAULT_VISIBLE_SOURCES, ...(initialPrefs.visibleSources || {}) },
-  sidebarOnlineCollapsed: initialPrefs.sidebarOnlineCollapsed ?? false,
+  sidebarOnlineCollapsed: initialPrefs.sidebarOnlineCollapsed ?? true,
+  sidebarCollapsed: false,
   lyricProviderOrder:
     Array.isArray(initialPrefs.lyricProviderOrder) && initialPrefs.lyricProviderOrder.length > 0
       ? initialPrefs.lyricProviderOrder
@@ -1377,6 +1381,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     savePrefs({ sidebarOnlineCollapsed });
     set({ sidebarOnlineCollapsed });
   },
+  setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
   setLyricProviderOrder: (lyricProviderOrder) => {
     savePrefs({ lyricProviderOrder });
     set({ lyricProviderOrder });

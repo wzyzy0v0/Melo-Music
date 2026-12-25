@@ -79,6 +79,12 @@ const CloudLibraryView = lazy(() =>
 const NeteaseView = lazy(() =>
   import('./components/views/NeteaseView').then((m) => ({ default: m.NeteaseView }))
 );
+const ExploreView = lazy(() =>
+  import('./components/views/ExploreView').then((m) => ({ default: m.ExploreView }))
+);
+const RecentView = lazy(() =>
+  import('./components/views/RecentView').then((m) => ({ default: m.RecentView }))
+);
 const QqMusicView = lazy(() =>
   import('./components/views/QqMusicView').then((m) => ({ default: m.QqMusicView }))
 );
@@ -370,6 +376,12 @@ export const App: React.FC = () => {
     switch (activeTab) {
       case 'home':
         return <HomeView />;
+      case 'explore':
+        return <ExploreView />;
+      case 'recent':
+        return <RecentView />;
+      case 'ncm_cloud':
+        return <NeteaseView key="ncm_cloud" initialSubTab="cloud" />;
       case 'local':
         return <LocalMusicView />;
       case 'downloads':

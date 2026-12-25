@@ -8,15 +8,25 @@ import {
   DataBarVertical20Regular,
   Dismiss12Regular,
   Folder20Regular,
+  Grid20Filled,
+  Grid20Regular,
+  Heart20Filled,
+  Heart20Regular,
+  HeartPulse20Filled,
+  HeartPulse20Regular,
+  History20Regular,
+  Home20Filled,
   Home20Regular,
   Library20Regular,
   MusicNote120Regular,
   MusicNote220Regular,
-  Navigation20Regular,
   PlugConnected20Regular,
+  RadioButton20Regular,
   Search20Regular,
   Settings20Regular,
 } from '@fluentui/react-icons';
+import { neteaseApi } from '../services/api';
+import { audioEngine } from '../services/audioEngine';
 import { usePlayerStore } from '../store/playerStore';
 import type { NavTab, PlaylistSummary, PrimarySourceId } from '../types/music';
 
@@ -25,15 +35,17 @@ interface NavEntry {
   label: string;
   count?: number;
   icon: React.ReactNode;
+  activeIcon?: React.ReactNode;
   status?: 'online' | 'offline';
   badge?: string;
 }
 
 export const Sidebar: React.FC = () => {
-  const [collapsed, setCollapsed] = useState(false);
   const [playlistsExpanded, setPlaylistsExpanded] = useState(true);
   const [showAllSourcePls, setShowAllSourcePls] = useState(false);
+  const [fmLoading, setFmLoading] = useState(false);
 
+  const collapsed = usePlayerStore((s) => s.sidebarCollapsed);
   const activeTab = usePlayerStore((s) => s.activeTab);
   const detailTarget = usePlayerStore((s) => s.detailTarget);
   const setActiveTab = usePlayerStore((s) => s.setActiveTab);
@@ -42,6 +54,9 @@ export const Sidebar: React.FC = () => {
   const pinnedPlaylists = usePlayerStore((s) => s.pinnedPlaylists);
   const togglePinPlaylist = usePlayerStore((s) => s.togglePinPlaylist);
   const showToast = usePlayerStore((s) => s.showToast);
+  const heartbeatActive = usePlayerStore((s) => s.heartbeatActive);
+  const recentTracks = usePlayerStore((s) => s.recentTracks);
+  const likedTrackIds = usePlayerStore((s) => s.likedTrackIds);
   const neteaseProfile = usePlayerStore((s) => s.neteaseProfile);
   const neteasePlaylists = usePlayerStore((s) => s.neteasePlaylists);
   const qqProfile = usePlayerStore((s) => s.qqProfile);
@@ -60,26 +75,9 @@ export const Sidebar: React.FC = () => {
 
   const activeLxReady = lxSources.some((s) => s.id === activeLxSourceId && s.status === 'ready');
 
-  const mainNav: NavEntry[] = [
-    { id: 'home', label: '主页', icon: <Home20Regular /> },
-    { id: 'search', label: '跨源搜索', icon: <Search20Regular /> },
-    {
-      id: 'local',
-      label: '本地音乐',
-      count: localTracks.length > 0 ? localTracks.length : undefined,
-      icon: <Folder20Regular />,
-      badge: primarySource === 'local' ? '主' : undefined,
-    },
-    {
-      id: 'downloads',
-      label: '下载管理',
-      count: activeDownloadsCount > 0 ? activeDownloadsCount : undefined,
-      icon: <ArrowDownload20Regular />,
-    },
-    { id: 'stats', label: '听歌统计', icon: <DataBarVertical20Regular /> },
-  ];
-
-  const sourceEntries: Array<NavEntry & { sourceKey: keyof typeof visibleSources; primaryId?: PrimarySourceId }> = [
+  const sourceEntries: Array<
+    NavEntry & { sourceKey: keyof typeof visibleSources; primaryId?: PrimarySourceId }
+  > = [
     {
       sourceKey: 'netease',
       primaryId: 'netease',
@@ -120,44 +118,140 @@ export const Sidebar: React.FC = () => {
     },
   ];
 
-  const primaryOnlineEntry =
-    primarySource !== 'local'
-      ? sourceEntries.find((e) => e.primaryId === primarySource)
-      : undefined;
-
-  const supplementaryNav = sourceEntries.filter(
-    (e) => e.primaryId !== primarySource && visibleSources[e.sourceKey] !== false
-  );
-
   // Primary source playlists shown right above attached cross-source playlists
-  const primaryPlaylists: PlaylistSummary[] =
+  const rawPrimaryPlaylists: PlaylistSummary[] =
     primarySource === 'netease'
       ? neteasePlaylists
       : primarySource === 'qq'
       ? qqPlaylists
       : [];
-  const shownPrimaryPlaylists = showAllSourcePls ? primaryPlaylists : primaryPlaylists.slice(0, 6);
-  const shownPrimaryIds = new Set(shownPrimaryPlaylists.map((p) => `${p.source}_${p.id}`));
 
-  // Keep pinned playlists that aren't already visible in the primary playlist list
-  const extraPinned = pinnedPlaylists.filter((p) => !shownPrimaryIds.has(`${p.source}_${p.id}`));
+  // Identify primary "Liked Music" playlist so it's pinned cleanly under "我的" without duplication
+  const likedPlaylist =
+    rawPrimaryPlaylists.find((p) => /我喜欢|喜欢的音乐/.test(p.name)) ||
+    (primarySource === 'netease' ? rawPrimaryPlaylists[0] : undefined);
 
-  const renderItem = (item: NavEntry) => (
-    <button
-      key={item.id}
-      className={`win-nav-item ${activeTab === item.id ? 'active' : ''}`}
-      onClick={() => setActiveTab(item.id)}
-      title={collapsed ? item.label : undefined}
-    >
-      <span style={{ display: 'inline-flex', flexShrink: 0, opacity: 0.88 }}>{item.icon}</span>
-      {!collapsed && <span className="win-ellipsis">{item.label}</span>}
-      {!collapsed && item.badge && <span className="win-nav-badge primary">{item.badge}</span>}
-      {!collapsed && item.count !== undefined && (
-        <span className="win-nav-count">{item.count}</span>
-      )}
-      {!collapsed && item.status && <span className={`win-nav-dot ${item.status}`} />}
-    </button>
+  const primaryPlaylists = likedPlaylist
+    ? rawPrimaryPlaylists.filter((p) => p.id !== likedPlaylist.id)
+    : rawPrimaryPlaylists;
+
+  const shownPrimaryPlaylists = showAllSourcePls
+    ? primaryPlaylists
+    : primaryPlaylists.slice(0, 8);
+  const shownPrimaryIds = new Set(
+    shownPrimaryPlaylists.map((p) => `${p.source}_${p.id}`)
   );
+  if (likedPlaylist) shownPrimaryIds.add(`${likedPlaylist.source}_${likedPlaylist.id}`);
+
+  const extraPinned = pinnedPlaylists.filter(
+    (p) => !shownPrimaryIds.has(`${p.source}_${p.id}`)
+  );
+
+  // Supplementary sources section (includes primary online account shortcut when collapsed neatly at bottom)
+  const bottomSources = sourceEntries
+    .filter((e) => visibleSources[e.sourceKey] !== false)
+    .map((e) => (e.primaryId === primarySource ? { ...e, badge: '主' } : e));
+
+  const isLikedActive =
+    (likedPlaylist &&
+      activeTab === 'detail' &&
+      detailTarget?.type === 'playlist' &&
+      detailTarget.id === likedPlaylist.id &&
+      detailTarget.source === likedPlaylist.source) ||
+    false;
+
+  const handleOpenLiked = () => {
+    if (likedPlaylist) {
+      openDetail({
+        type: 'playlist',
+        id: likedPlaylist.id,
+        name: likedPlaylist.name,
+        coverUrl: likedPlaylist.coverUrl,
+        source: likedPlaylist.source as 'netease' | 'qq',
+      });
+      return;
+    }
+    if (primarySource === 'qq') {
+      setActiveTab('qq');
+      showToast('请先登录 QQ 音乐以查看我喜欢的音乐');
+      return;
+    }
+    if (primarySource === 'netease') {
+      setActiveTab('netease');
+      showToast('请先登录网易云以同步我喜欢的音乐');
+      return;
+    }
+    if (likedTrackIds.length > 0) {
+      setActiveTab('local');
+    } else {
+      showToast('还没有喜欢的歌曲，点击红心即可收藏');
+    }
+  };
+
+  const handleStartPersonalFm = async () => {
+    if (fmLoading) return;
+    if (!neteaseProfile) {
+      setActiveTab('netease');
+      showToast('请先登录网易云账号以开启私人漫游');
+      return;
+    }
+    setFmLoading(true);
+    try {
+      const res = await neteaseApi.personalFm();
+      if (res.songs?.length) {
+        await audioEngine.playTrack(res.songs[0], res.songs);
+        showToast('已开启私人漫游');
+      } else {
+        showToast('暂时没有获取到漫游歌曲');
+      }
+    } catch {
+      showToast('私人漫游加载失败，请检查网络连接');
+    } finally {
+      setFmLoading(false);
+    }
+  };
+
+  const discoverNav: NavEntry[] = [
+    {
+      id: 'home',
+      label: '主页',
+      icon: <Home20Regular />,
+      activeIcon: <Home20Filled />,
+    },
+    {
+      id: 'explore',
+      label: '精选',
+      icon: <Grid20Regular />,
+      activeIcon: <Grid20Filled />,
+    },
+    {
+      id: 'search',
+      label: '搜索',
+      icon: <Search20Regular />,
+    },
+  ];
+
+  const showNeteaseCloudEntry = primarySource === 'netease' || Boolean(neteaseProfile);
+
+  const renderItem = (item: NavEntry, accented = false) => {
+    const isActive = activeTab === item.id;
+    return (
+      <button
+        key={item.id}
+        className={`win-nav-item ${accented ? 'is-accented' : ''} ${isActive ? 'active' : ''}`}
+        onClick={() => setActiveTab(item.id)}
+        title={collapsed ? item.label : undefined}
+      >
+        <span className="win-nav-icon">{isActive && item.activeIcon ? item.activeIcon : item.icon}</span>
+        {!collapsed && <span className="win-ellipsis">{item.label}</span>}
+        {!collapsed && item.badge && <span className="win-nav-badge primary">{item.badge}</span>}
+        {!collapsed && item.count !== undefined && (
+          <span className="win-nav-count">{item.count}</span>
+        )}
+        {!collapsed && item.status && <span className={`win-nav-dot ${item.status}`} />}
+      </button>
+    );
+  };
 
   const renderPlaylistRow = (
     key: string,
@@ -190,7 +284,11 @@ export const Sidebar: React.FC = () => {
           <img className="win-pinned-cover" src={pl.coverUrl} alt="" decoding="async" />
         ) : (
           <span className="win-pinned-fallback">
-            {opts?.isCross ? <Library20Regular style={{ width: 13, height: 13 }} /> : <MusicNote220Regular style={{ width: 13, height: 13 }} />}
+            {opts?.isCross ? (
+              <Library20Regular style={{ width: 15, height: 15 }} />
+            ) : (
+              <MusicNote220Regular style={{ width: 15, height: 15 }} />
+            )}
           </span>
         )}
         {!collapsed && (
@@ -223,41 +321,122 @@ export const Sidebar: React.FC = () => {
     );
   };
 
+  const totalPlaylistCount = primaryPlaylists.length + localPlaylists.length;
+
   return (
     <aside className={`win-sidebar ${collapsed ? 'collapsed' : ''}`}>
       <div className="win-nav-scroll">
+        {/* Group 1: Discover */}
         <div className="win-nav-group">
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: collapsed ? 'center' : 'flex-end',
-              padding: '0 4px 2px',
-            }}
+          {discoverNav.map((item) => renderItem(item, true))}
+
+          <button
+            className="win-nav-item is-accented"
+            onClick={handleStartPersonalFm}
+            disabled={fmLoading}
+            title={collapsed ? '私人漫游' : '开启主音源私人漫游 FM'}
           >
-            <button
-              className="win-row-icon-btn"
-              onClick={() => setCollapsed((v) => !v)}
-              title={collapsed ? '展开导航栏' : '折叠导航栏'}
-              aria-label={collapsed ? '展开导航栏' : '折叠导航栏'}
-            >
-              <Navigation20Regular style={{ opacity: 0.72 }} />
-            </button>
-          </div>
+            <span className="win-nav-icon">
+              <RadioButton20Regular />
+            </span>
+            {!collapsed && (
+              <span className="win-ellipsis">{fmLoading ? '正在漫游…' : '私人漫游'}</span>
+            )}
+          </button>
 
-          {mainNav.map(renderItem)}
-
-          {primaryOnlineEntry && (
-            <>
-              {!collapsed && <div className="win-nav-section-label">主音源</div>}
-              {renderItem({ ...primaryOnlineEntry, badge: '主' })}
-            </>
+          {renderItem(
+            {
+              id: 'stats',
+              label: '听歌报告',
+              icon: <DataBarVertical20Regular />,
+            },
+            true
           )}
         </div>
 
-        {/* Attached Playlists Section: Primary Source Playlists + Cross-Source Playlists right after */}
+        {/* Group 2: Library / My */}
+        <div className="win-nav-group" style={{ marginTop: 6 }}>
+          {!collapsed && <div className="win-nav-section-label">我的</div>}
+
+          <div
+            className={`win-nav-item is-accented win-nav-liked-row ${isLikedActive ? 'active' : ''}`}
+            onClick={handleOpenLiked}
+            role="button"
+            tabIndex={0}
+            title={collapsed ? '我喜欢的音乐' : undefined}
+          >
+            <span className="win-nav-icon">
+              {isLikedActive ? <Heart20Filled /> : <Heart20Regular />}
+            </span>
+            {!collapsed && (
+              <>
+                <span className="win-ellipsis" style={{ flex: 1 }}>
+                  我喜欢的音乐
+                </span>
+                <button
+                  className={`win-nav-heartbeat-btn ${heartbeatActive ? 'active' : ''}`}
+                  title={heartbeatActive ? '心动模式已开启' : '心动模式'}
+                  aria-label="心动模式"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    audioEngine.startHeartbeatMode();
+                  }}
+                >
+                  {heartbeatActive ? (
+                    <HeartPulse20Filled style={{ width: 16, height: 16 }} />
+                  ) : (
+                    <HeartPulse20Regular style={{ width: 16, height: 16 }} />
+                  )}
+                </button>
+              </>
+            )}
+          </div>
+
+          {renderItem(
+            {
+              id: 'recent',
+              label: '最近播放',
+              count: recentTracks.length > 0 ? recentTracks.length : undefined,
+              icon: <History20Regular />,
+            },
+            true
+          )}
+
+          {renderItem(
+            {
+              id: 'local',
+              label: '本地音乐',
+              count: localTracks.length > 0 ? localTracks.length : undefined,
+              icon: <Folder20Regular />,
+              badge: primarySource === 'local' ? '主' : undefined,
+            },
+            true
+          )}
+
+          {renderItem(
+            {
+              id: 'downloads',
+              label: '下载管理',
+              count: activeDownloadsCount > 0 ? activeDownloadsCount : undefined,
+              icon: <ArrowDownload20Regular />,
+            },
+            true
+          )}
+
+          {showNeteaseCloudEntry &&
+            renderItem(
+              {
+                id: 'ncm_cloud',
+                label: '我的音乐网盘',
+                icon: <Cloud20Regular />,
+              },
+              true
+            )}
+        </div>
+
+        {/* Group 3: Primary Source Playlists + Attached Cross-Source Playlists */}
         {!collapsed ? (
-          <div className="win-nav-group" style={{ marginTop: 4 }}>
+          <div className="win-nav-group" style={{ marginTop: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center' }}>
               <button
                 className="win-nav-section-toggle"
@@ -265,7 +444,9 @@ export const Sidebar: React.FC = () => {
                 onClick={() => setPlaylistsExpanded((v) => !v)}
                 title={playlistsExpanded ? '折叠歌单' : '展开歌单'}
               >
-                <span>我的歌单</span>
+                <span>
+                  我的歌单{totalPlaylistCount > 0 ? ` ${totalPlaylistCount}` : ''}
+                </span>
                 {playlistsExpanded ? <ChevronDown12Regular /> : <ChevronRight12Regular />}
               </button>
               <button
@@ -288,7 +469,7 @@ export const Sidebar: React.FC = () => {
                     source: pl.source as 'netease' | 'qq',
                   })
                 )}
-                {primaryPlaylists.length > 6 && (
+                {primaryPlaylists.length > 8 && (
                   <button
                     className="win-nav-item"
                     style={{ height: 30, fontSize: 12, color: 'var(--win-text-tertiary)' }}
@@ -296,7 +477,7 @@ export const Sidebar: React.FC = () => {
                   >
                     <span>
                       {showAllSourcePls
-                        ? '收起主音源歌单'
+                        ? '收起歌单'
                         : `展开全部 (${primaryPlaylists.length})`}
                     </span>
                   </button>
@@ -320,38 +501,38 @@ export const Sidebar: React.FC = () => {
                   )
                 )}
 
-                <button
-                  className={`win-nav-item ${activeTab === 'playlists' ? 'active' : ''}`}
-                  style={{ height: 34, fontSize: 12.5, color: 'var(--win-text-secondary)' }}
-                  onClick={() => setActiveTab('playlists')}
-                >
-                  <Library20Regular style={{ opacity: 0.8 }} />
-                  <span className="win-ellipsis">跨源歌单管理</span>
-                  {localPlaylists.length > 0 && (
-                    <span className="win-nav-count">{localPlaylists.length}</span>
-                  )}
-                </button>
+                {totalPlaylistCount === 0 && (
+                  <button
+                    className={`win-nav-item ${activeTab === 'playlists' ? 'active' : ''}`}
+                    style={{ height: 34, fontSize: 12.5, color: 'var(--win-text-secondary)' }}
+                    onClick={() => setActiveTab('playlists')}
+                  >
+                    <Library20Regular style={{ opacity: 0.8 }} />
+                    <span className="win-ellipsis">创建跨源歌单</span>
+                  </button>
+                )}
               </>
             )}
           </div>
         ) : (
-          renderItem({ id: 'playlists', label: '跨源歌单', icon: <Library20Regular /> })
+          renderItem({ id: 'playlists', label: '跨源歌单', icon: <Library20Regular /> }, true)
         )}
 
-        {/* Supplementary Sources (used for fallback playback of unavailable tracks) */}
-        {supplementaryNav.length > 0 && (
-          <div className="win-nav-group" style={{ marginTop: 4 }}>
+        {/* Group 4: Collapsible Supplementary Sources & Account Management */}
+        {bottomSources.length > 0 && (
+          <div className="win-nav-group" style={{ marginTop: 8 }}>
             {!collapsed && (
               <button
                 className="win-nav-section-toggle"
                 onClick={() => setSidebarOnlineCollapsed(!sidebarOnlineCollapsed)}
-                title="非主音源用于无版权曲目自动补源"
+                title="管理主音源账号与无版权补充音源"
               >
                 <span>补充音源</span>
                 {sidebarOnlineCollapsed ? <ChevronRight12Regular /> : <ChevronDown12Regular />}
               </button>
             )}
-            {(!sidebarOnlineCollapsed || collapsed) && supplementaryNav.map(renderItem)}
+            {(!sidebarOnlineCollapsed || collapsed) &&
+              bottomSources.map((item) => renderItem(item))}
           </div>
         )}
       </div>

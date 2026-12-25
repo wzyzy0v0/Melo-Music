@@ -277,7 +277,7 @@ body,
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 4px 10px 96px;
+  padding: 4px 10px 12px;
   transition: width 0.2s cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -311,24 +311,25 @@ body,
 }
 
 .win-pinned-item {
-  height: 36px;
+  height: 40px;
   padding: 0 10px;
   gap: 10px;
   font-size: 13px;
 }
 
 .win-pinned-cover {
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
   object-fit: cover;
   flex-shrink: 0;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
 }
 
 .win-pinned-fallback {
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
   background: var(--win-nav-active);
   display: inline-flex;
   align-items: center;
@@ -433,22 +434,39 @@ body,
 
 .win-nav-item {
   position: relative;
-  height: 40px;
-  border-radius: 6px;
+  height: 38px;
+  border-radius: 8px;
   border: none;
   background: transparent;
   color: var(--win-text-primary);
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 12px;
+  gap: 11px;
+  padding: 0 10px;
   cursor: pointer;
   font-size: 13.5px;
   font-weight: 400;
   text-align: left;
-  transition: background 0.12s ease;
+  transition: background 0.14s ease, color 0.14s ease;
   overflow: hidden;
   white-space: nowrap;
+}
+
+.win-nav-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--win-text-secondary);
+  transition: color 0.14s ease;
+}
+
+.win-nav-item.is-accented .win-nav-icon {
+  color: var(--win-accent);
+  opacity: 0.92;
+}
+
+[data-theme='dark'] .win-nav-item.is-accented .win-nav-icon {
+  color: var(--win-text-secondary);
+  opacity: 0.9;
 }
 
 .win-nav-item:hover {
@@ -460,6 +478,17 @@ body,
   font-weight: 600;
 }
 
+[data-theme='dark'] .win-nav-item.active {
+  background: rgba(255, 255, 255, 0.085);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+.win-nav-item.active .win-nav-icon,
+[data-theme='dark'] .win-nav-item.is-accented.active .win-nav-icon {
+  color: var(--win-accent);
+  opacity: 1;
+}
+
 .win-nav-item.active::before {
   content: '';
   position: absolute;
@@ -469,6 +498,37 @@ body,
   width: 3px;
   border-radius: 99px;
   background: var(--win-accent);
+}
+
+.win-nav-liked-row {
+  padding-right: 6px;
+}
+
+.win-nav-heartbeat-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--win-stroke);
+  background: transparent;
+  color: var(--win-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.win-nav-heartbeat-btn:hover {
+  background: var(--win-nav-hover);
+  border-color: var(--win-stroke-strong);
+  color: var(--win-accent);
+}
+
+.win-nav-heartbeat-btn.active {
+  background: var(--win-accent-soft);
+  border-color: transparent;
+  color: var(--win-accent);
 }
 
 .win-nav-dot {

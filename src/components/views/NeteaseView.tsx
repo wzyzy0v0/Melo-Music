@@ -35,7 +35,11 @@ async function fetchAllCloudSongs(): Promise<{ songs: Track[]; count: number }> 
   return { songs, count: Math.max(total, songs.length) };
 }
 
-export const NeteaseView: React.FC = () => {
+interface NeteaseViewProps {
+  initialSubTab?: NcmTab;
+}
+
+export const NeteaseView: React.FC<NeteaseViewProps> = ({ initialSubTab }) => {
   const neteaseProfile = usePlayerStore((s) => s.neteaseProfile);
   const setNeteaseProfile = usePlayerStore((s) => s.setNeteaseProfile);
   const primarySource = usePlayerStore((s) => s.primarySource);
@@ -51,7 +55,10 @@ export const NeteaseView: React.FC = () => {
   const togglePinPlaylist = usePlayerStore((s) => s.togglePinPlaylist);
   const showToast = usePlayerStore((s) => s.showToast);
 
-  const [subTab, setSubTab] = useState<NcmTab>(neteaseProfile ? 'daily' : 'toplists');
+  const isCloudDirect = initialSubTab === 'cloud';
+  const [subTab, setSubTab] = useState<NcmTab>(
+    initialSubTab || (neteaseProfile ? 'daily' : 'toplists')
+  );
   const [toplists, setToplists] = useState<PlaylistSummary[]>([]);
   const [fmSongs, setFmSongs] = useState<Track[]>([]);
   const [cloudSongs, setCloudSongs] = useState<Track[]>([]);
@@ -123,10 +130,14 @@ export const NeteaseView: React.FC = () => {
 
   useEffect(() => {
     if (!neteaseProfile) return;
+    if (isCloudDirect) {
+      if (cloudSongs.length === 0 && !cloudLoading) refreshCloudSongs();
+      return;
+    }
     if (neteasePlaylists.length === 0 || neteaseDailySongs.length === 0) {
       refreshUserContent(neteaseProfile.userId);
     }
-  }, [neteaseProfile]);
+  }, [neteaseProfile, isCloudDirect]);
 
   const startQrLogin = async () => {
     stopPolling();
@@ -252,46 +263,18 @@ export const NeteaseView: React.FC = () => {
 
   return (
     <div>
-      <div className="win-view-head">
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <h1 className="win-page-title">网易云音乐</h1>
-            <span className={`win-source-role-pill ${primarySource === 'netease' ? 'primary' : ''}`}>
-              {primarySource === 'netease' ? '主音源' : '补充音源 · 自动补位'}
-            </span>
+      {isCloudDirect ? (
+        <div className="win-view-head">
+          <div>
+            <h1 className="win-page-title">我的音乐网盘</h1>
+            <p className="win-page-subtitle">
+              {neteaseProfile
+                ? `${neteaseProfile.nickname} 的网易云音乐云盘${cloudSongs.length > 0 ? ` · ${cloudSongs.length} 首` : ''}`
+                : '登录网易云音乐账号后即可查看与播放云盘歌曲'}
+            </p>
           </div>
-          <p className="win-page-subtitle">
-            {primarySource === 'netease'
-              ? '当前主页与侧边栏歌单优先展示网易云音乐'
-              : '用于无版权曲目自动补源与跨源搜索'}
-          </p>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          {primarySource !== 'netease' && (
-            <button
-              className="win-btn-subtle"
-              onClick={() => {
-                setPrimarySource('netease');
-                showToast('已将网易云音乐设为主音源');
-              }}
-            >
-              设为主音源
-            </button>
-          )}
-          {neteaseProfile ? (
-            <>
-              <button className="win-btn-subtle" onClick={handleRefreshFm}>
-                <RadioButton20Regular />
-                <span>私人 FM</span>
-              </button>
-              <button className="win-btn-subtle" onClick={handleLogout}>
-                <SignOut20Regular />
-                <span>退出</span>
-              </button>
-            </>
-          ) : (
-            <>
+          {!neteaseProfile && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <button className="win-btn-primary" onClick={startQrLogin}>
                 <QrCode20Regular />
                 <span>扫码登录</span>
@@ -299,13 +282,65 @@ export const NeteaseView: React.FC = () => {
               <button className="win-btn-subtle" onClick={() => setShowCookieBox((v) => !v)}>
                 Cookie 登录
               </button>
-            </>
+            </div>
           )}
         </div>
-      </div>
+      ) : (
+        <div className="win-view-head">
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <h1 className="win-page-title">网易云音乐</h1>
+              <span className={`win-source-role-pill ${primarySource === 'netease' ? 'primary' : ''}`}>
+                {primarySource === 'netease' ? '主音源' : '补充音源 · 自动补位'}
+              </span>
+            </div>
+            <p className="win-page-subtitle">
+              {primarySource === 'netease'
+                ? '当前主页与侧边栏歌单优先展示网易云音乐'
+                : '用于无版权曲目自动补源与跨源搜索'}
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {primarySource !== 'netease' && (
+              <button
+                className="win-btn-subtle"
+                onClick={() => {
+                  setPrimarySource('netease');
+                  showToast('已将网易云音乐设为主音源');
+                }}
+              >
+                设为主音源
+              </button>
+            )}
+            {neteaseProfile ? (
+              <>
+                <button className="win-btn-subtle" onClick={handleRefreshFm}>
+                  <RadioButton20Regular />
+                  <span>私人 FM</span>
+                </button>
+                <button className="win-btn-subtle" onClick={handleLogout}>
+                  <SignOut20Regular />
+                  <span>退出</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button className="win-btn-primary" onClick={startQrLogin}>
+                  <QrCode20Regular />
+                  <span>扫码登录</span>
+                </button>
+                <button className="win-btn-subtle" onClick={() => setShowCookieBox((v) => !v)}>
+                  Cookie 登录
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Logged-in Profile Card */}
-      {neteaseProfile && (
+      {neteaseProfile && !isCloudDirect && (
         <div
           className="win-card"
           style={{
@@ -386,25 +421,27 @@ export const NeteaseView: React.FC = () => {
       )}
 
       {/* Rich Tabs */}
-      <div style={{ marginBottom: 16 }}>
-        <TabList
-          selectedValue={subTab}
-          onTabSelect={(_, d) => {
-            const next = d.value as NcmTab;
-            setSubTab(next);
-            if (next === 'cloud' && cloudSongs.length === 0 && neteaseProfile) {
-              refreshCloudSongs();
-            }
-          }}
-        >
-          {neteaseProfile && <Tab value="daily">每日推荐 ({neteaseDailySongs.length})</Tab>}
-          {neteaseProfile && <Tab value="playlists">我的歌单 ({neteasePlaylists.length})</Tab>}
-          {neteaseProfile && <Tab value="cloud">音乐云盘 ({cloudSongs.length})</Tab>}
-          <Tab value="toplists">热门榜单</Tab>
-          <Tab value="recommend">推荐歌单</Tab>
-          {neteaseProfile && <Tab value="fm">私人 FM</Tab>}
-        </TabList>
-      </div>
+      {!isCloudDirect && (
+        <div style={{ marginBottom: 16 }}>
+          <TabList
+            selectedValue={subTab}
+            onTabSelect={(_, d) => {
+              const next = d.value as NcmTab;
+              setSubTab(next);
+              if (next === 'cloud' && cloudSongs.length === 0 && neteaseProfile) {
+                refreshCloudSongs();
+              }
+            }}
+          >
+            {neteaseProfile && <Tab value="daily">每日推荐 ({neteaseDailySongs.length})</Tab>}
+            {neteaseProfile && <Tab value="playlists">我的歌单 ({neteasePlaylists.length})</Tab>}
+            {neteaseProfile && <Tab value="cloud">音乐云盘 ({cloudSongs.length})</Tab>}
+            <Tab value="toplists">热门榜单</Tab>
+            <Tab value="recommend">推荐歌单</Tab>
+            {neteaseProfile && <Tab value="fm">私人 FM</Tab>}
+          </TabList>
+        </div>
+      )}
 
       {subTab === 'daily' && (
         <TrackTable

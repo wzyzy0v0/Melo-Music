@@ -2,6 +2,9 @@ export type MusicSource = 'local' | 'netease' | 'qq' | 'apple' | 'lx' | 'cloud';
 
 export type NavTab =
   | 'home'
+  | 'explore'
+  | 'recent'
+  | 'ncm_cloud'
   | 'local'
   | 'downloads'
   | 'playlists'

@@ -64,7 +64,7 @@ export const QueueDrawer: React.FC = () => {
                   padding: '7px 8px',
                   borderRadius: 7,
                   cursor: 'pointer',
-                  background: active ? 'rgba(96, 205, 255, 0.14)' : 'transparent',
+                  background: active ? 'var(--win-accent-soft)' : 'transparent',
                 }}
               >
                 <div className="win-track-cover" style={{ width: 38, height: 38 }}>

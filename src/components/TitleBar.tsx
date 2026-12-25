@@ -3,6 +3,7 @@ import {
   ChevronLeft16Regular,
   Dismiss16Regular,
   Maximize16Regular,
+  Navigation16Regular,
   PictureInPictureEnter16Regular,
   Search16Regular,
   SquareMultiple16Regular,
@@ -26,6 +27,8 @@ export const TitleBar: React.FC = () => {
   const setDarkMode = usePlayerStore((s) => s.setDarkMode);
   const closeToTray = usePlayerStore((s) => s.closeToTray);
   const setMiniMode = usePlayerStore((s) => s.setMiniMode);
+  const sidebarCollapsed = usePlayerStore((s) => s.sidebarCollapsed);
+  const setSidebarCollapsed = usePlayerStore((s) => s.setSidebarCollapsed);
   const [maximized, setMaximized] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -81,6 +84,15 @@ export const TitleBar: React.FC = () => {
   return (
     <header className="win-titlebar" data-tauri-drag-region>
       <div className="win-titlebar-left" data-tauri-drag-region>
+        <button
+          className="win-titlebar-back"
+          style={{ marginLeft: 0, marginRight: 2 }}
+          onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+          title={sidebarCollapsed ? '展开导航栏' : '折叠导航栏'}
+          aria-label={sidebarCollapsed ? '展开导航栏' : '折叠导航栏'}
+        >
+          <Navigation16Regular />
+        </button>
         <MeloLogo size={20} className="win-app-logo-img" />
         <span className="win-app-title">Melo</span>
         {canGoBack && (

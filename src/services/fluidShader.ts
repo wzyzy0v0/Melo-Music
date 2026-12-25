@@ -64,33 +64,95 @@ float fbm(vec2 p) {
   return v;
 }
 
+// Static Interleaved Gradient Noise (no time dependency -> zero flicker, invisible ±0.5/255 anti-banding)
+float ign(vec2 p) {
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+vec3 srgbToOklab(vec3 c) {
+  vec3 lin = pow(max(c, vec3(0.0)), vec3(2.2));
+  float l = 0.4122214708 * lin.r + 0.5363325363 * lin.g + 0.0514459929 * lin.b;
+  float m = 0.2119034982 * lin.r + 0.6806995451 * lin.g + 0.1073969566 * lin.b;
+  float s = 0.0883024619 * lin.r + 0.2817188376 * lin.g + 0.6299787005 * lin.b;
+  float l_ = pow(max(l, 0.0), 1.0 / 3.0);
+  float m_ = pow(max(m, 0.0), 1.0 / 3.0);
+  float s_ = pow(max(s, 0.0), 1.0 / 3.0);
+  return vec3(
+    0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
+    1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
+    0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_
+  );
+}
+
+vec3 oklabToSrgb(vec3 lab) {
+  float l_ = lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z;
+  float m_ = lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z;
+  float s_ = lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z;
+  float l = l_ * l_ * l_;
+  float m = m_ * m_ * m_;
+  float s = s_ * s_ * s_;
+  vec3 lin = vec3(
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+  );
+  return pow(clamp(lin, 0.0, 1.0), vec3(1.0 / 2.2));
+}
+
+vec3 normalizeCoverTone(vec3 texCol) {
+  float luma = dot(texCol, vec3(0.299, 0.587, 0.114));
+  vec3 vivid = mix(vec3(luma), texCol, 1.24);
+  // Softly compress overly bright covers so white lyrics stay effortlessly legible
+  float maxL = 0.58;
+  float scale = luma > maxL ? (maxL / max(luma, 0.001)) * 0.80 + 0.20 : 1.0;
+  return clamp(vivid * scale, 0.0, 1.0);
+}
+
 vec3 renderSoftFlow(vec2 uv, float t) {
-  // Crisp high-definition 4-orb dreamy palette fusion with organic swirl depth (no muddy blur)
+  // Perceptually uniform Oklab normalized mesh blending + optional soft cover swirl fusion
   vec2 aspect = vec2(u_res.x / max(1.0, u_res.y), 1.0);
   vec2 p = uv * aspect;
-  // Gentle subtle flow warp so light pools feel alive and layered rather than flat blurry blobs
   vec2 flow = vec2(
-    sin(p.y * 2.1 + t * 0.36) * 0.08,
-    cos(p.x * 1.9 - t * 0.32) * 0.08
+    sin(p.y * 1.9 + t * 0.32) * 0.09,
+    cos(p.x * 1.7 - t * 0.28) * 0.09
   );
   vec2 pf = p + flow;
 
-  vec2 o0 = vec2(0.26 + 0.25 * sin(t * 0.45 + 0.2), 0.32 + 0.24 * cos(t * 0.35 + 0.8)) * aspect;
-  vec2 o1 = vec2(0.74 + 0.23 * cos(t * 0.40 + 1.4), 0.66 + 0.24 * sin(t * 0.52 + 0.4)) * aspect;
-  vec2 o2 = vec2(0.68 + 0.22 * sin(t * 0.58 + 2.6), 0.26 + 0.22 * cos(t * 0.48 + 2.1)) * aspect;
-  vec2 o3 = vec2(0.30 + 0.22 * cos(t * 0.50 + 3.8), 0.74 + 0.20 * sin(t * 0.42 + 3.1)) * aspect;
+  vec2 o0 = vec2(0.24 + 0.24 * sin(t * 0.38 + 0.2), 0.30 + 0.22 * cos(t * 0.31 + 0.8)) * aspect;
+  vec2 o1 = vec2(0.76 + 0.22 * cos(t * 0.35 + 1.4), 0.68 + 0.22 * sin(t * 0.44 + 0.4)) * aspect;
+  vec2 o2 = vec2(0.70 + 0.21 * sin(t * 0.49 + 2.6), 0.24 + 0.21 * cos(t * 0.40 + 2.1)) * aspect;
+  vec2 o3 = vec2(0.28 + 0.20 * cos(t * 0.42 + 3.8), 0.76 + 0.19 * sin(t * 0.36 + 3.1)) * aspect;
 
-  float w0 = exp(-dot(pf - o0, pf - o0) * 2.45);
-  float w1 = exp(-dot(pf - o1, pf - o1) * 2.25);
-  float w2 = exp(-dot(pf - o2, pf - o2) * 2.75);
-  float w3 = exp(-dot(pf - o3, pf - o3) * 2.60);
+  float wb = 0.32;
+  float w0 = exp(-dot(pf - o0, pf - o0) * 2.2) * 1.30;
+  float w1 = exp(-dot(pf - o1, pf - o1) * 2.1) * 1.25;
+  float w2 = exp(-dot(pf - o2, pf - o2) * 2.4) * 1.15;
+  float w3 = exp(-dot(pf - o3, pf - o3) * 2.3) * 1.05;
 
-  vec3 col = u_base * 0.86;
-  col = 1.0 - (1.0 - col) * (1.0 - clamp(u_c0 * 1.24 * w0 * 0.90, 0.0, 0.92));
-  col = 1.0 - (1.0 - col) * (1.0 - clamp(u_c1 * 1.22 * w1 * 0.86, 0.0, 0.92));
-  col = 1.0 - (1.0 - col) * (1.0 - clamp(u_c2 * 1.22 * w2 * 0.82, 0.0, 0.92));
-  col = 1.0 - (1.0 - col) * (1.0 - clamp(u_c3 * 1.18 * w3 * 0.76, 0.0, 0.92));
-  return col;
+  vec3 labSum =
+    srgbToOklab(u_base) * wb +
+    srgbToOklab(u_c0) * w0 +
+    srgbToOklab(u_c1) * w1 +
+    srgbToOklab(u_c2) * w2 +
+    srgbToOklab(u_c3) * w3;
+  vec3 mixedLab = labSum / (wb + w0 + w1 + w2 + w3);
+
+  if (u_hasCover > 0.5) {
+    vec2 cp = uv - 0.5;
+    float a0 = t * 0.08 + length(cp) * 0.9;
+    float a1 = -t * 0.07 - length(cp) * 0.75;
+    vec2 r0 = mat2(cos(a0), -sin(a0), sin(a0), cos(a0)) * cp;
+    vec2 r1 = mat2(cos(a1), -sin(a1), sin(a1), cos(a1)) * cp;
+    vec2 uv0 = clamp(0.5 + r0 * 0.74, 0.06, 0.94);
+    vec2 uv1 = clamp(0.5 + r1 * 0.70 + vec2(0.06, -0.05), 0.06, 0.94);
+    vec3 cTex =
+      texture2D(u_cover, vec2(uv0.x, 1.0 - uv0.y)).rgb * 0.55 +
+      texture2D(u_cover, vec2(uv1.x, 1.0 - uv1.y)).rgb * 0.45;
+    vec3 covLab = srgbToOklab(normalizeCoverTone(cTex));
+    mixedLab = mix(mixedLab, covLab, 0.48);
+  }
+
+  return oklabToSrgb(mixedLab);
 }
 
 vec3 renderFluid(vec2 uv, float t) {
@@ -146,37 +208,36 @@ vec3 renderAurora(vec2 uv, float t) {
 
 vec3 renderCoverMesh(vec2 uv, float t) {
   if (u_hasCover < 0.5) {
-    return renderFluid(uv, t);
+    return renderSoftFlow(uv, t);
   }
   vec2 p = uv - 0.5;
-  float ang = t * 0.12 + length(p) * 1.1;
-  float ca = cos(ang);
-  float sa = sin(ang);
-  vec2 rotP = mat2(ca, -sa, sa, ca) * p;
+  float dist = length(p);
+  float ang0 = t * 0.10 + dist * 1.05;
+  float ang1 = -t * 0.08 + dist * 0.82;
+  vec2 rot0 = mat2(cos(ang0), -sin(ang0), sin(ang0), cos(ang0)) * p;
+  vec2 rot1 = mat2(cos(ang1), -sin(ang1), sin(ang1), cos(ang1)) * p;
 
   vec2 warp = vec2(
-    sin(rotP.y * 4.2 + t * 0.38) * 0.085 + cos(rotP.x * 3.1 - t * 0.26) * 0.055,
-    cos(rotP.x * 4.0 - t * 0.34) * 0.085 + sin(rotP.y * 3.3 + t * 0.29) * 0.055
+    sin(rot0.y * 3.6 + t * 0.30) * 0.075 + cos(rot0.x * 2.8 - t * 0.22) * 0.05,
+    cos(rot0.x * 3.4 - t * 0.28) * 0.075 + sin(rot0.y * 2.9 + t * 0.24) * 0.05
   );
 
-  // Multi-tap soft swirl sampling directly from GPU album art texture
-  vec2 s0 = clamp(0.5 + rotP * 0.68 + warp, 0.04, 0.96);
-  vec2 s1 = clamp(0.5 + rotP * 0.62 - warp * 0.8 + vec2(0.06, -0.05), 0.04, 0.96);
-  vec2 s2 = clamp(0.5 + rotP * 0.74 + warp * 0.5 + vec2(-0.06, 0.05), 0.04, 0.96);
-  vec2 s3 = clamp(0.5 + p * 0.72 + warp * 0.6, 0.04, 0.96);
+  // 4-layer soft swirl sampling directly from pre-blurred GPU album art texture
+  vec2 s0 = clamp(0.5 + rot0 * 0.66 + warp, 0.06, 0.94);
+  vec2 s1 = clamp(0.5 + rot1 * 0.64 - warp * 0.75 + vec2(0.06, -0.05), 0.06, 0.94);
+  vec2 s2 = clamp(0.5 + rot0 * 0.74 + warp * 0.45 + vec2(-0.06, 0.05), 0.06, 0.94);
+  vec2 s3 = clamp(0.5 + p * 0.72 + warp * 0.55, 0.06, 0.94);
 
   vec3 texCol = (
-    texture2D(u_cover, vec2(s0.x, 1.0 - s0.y)).rgb * 0.34 +
-    texture2D(u_cover, vec2(s1.x, 1.0 - s1.y)).rgb * 0.24 +
+    texture2D(u_cover, vec2(s0.x, 1.0 - s0.y)).rgb * 0.32 +
+    texture2D(u_cover, vec2(s1.x, 1.0 - s1.y)).rgb * 0.26 +
     texture2D(u_cover, vec2(s2.x, 1.0 - s2.y)).rgb * 0.22 +
     texture2D(u_cover, vec2(s3.x, 1.0 - s3.y)).rgb * 0.20
   );
 
-  // Boost vibrancy slightly and keep comfortable contrast behind white lyrics
-  float luma = dot(texCol, vec3(0.299, 0.587, 0.114));
-  texCol = mix(vec3(luma), texCol, 1.32);
-  texCol = mix(u_base * 0.72, texCol * 0.66, 0.82);
-  return texCol;
+  vec3 normLab = srgbToOklab(normalizeCoverTone(texCol));
+  vec3 baseLab = srgbToOklab(u_base);
+  return oklabToSrgb(mix(baseLab, normLab, 0.86));
 }
 
 vec3 renderParticles(vec2 uv, float t) {
@@ -245,13 +306,13 @@ void main() {
     col = renderSoftFlow(v_uv, u_time);
   }
 
-  // Gentle vignette for strong lyric readability
-  float vig = 1.0 - smoothstep(0.45, 1.35, length((v_uv - 0.5) * vec2(1.15, 1.05)));
-  col *= mix(0.74, 1.0, vig);
+  // Gentle vignette (lighter so it doesn't double-darken with CSS overlay vignette)
+  float vig = 1.0 - smoothstep(0.48, 1.38, length((v_uv - 0.5) * vec2(1.15, 1.05)));
+  col *= mix(0.86, 1.0, vig);
 
-  // Subtle film grain dithering eliminates 8-bit color banding completely
-  float grain = (hash21(gl_FragCoord.xy + fract(u_time) * 100.0) - 0.5) * 0.022;
-  col = clamp(col + grain, 0.0, 1.0);
+  // Invisible static ±0.5/255 IGN anti-banding dither (zero flicker, zero visible grain)
+  float dither = (ign(gl_FragCoord.xy) - 0.5) / 255.0;
+  col = clamp(col + dither, 0.0, 1.0);
 
   gl_FragColor = vec4(col, 1.0);
 }
@@ -368,10 +429,10 @@ export function createFluidShaderRenderer(canvas: HTMLCanvasElement): ShaderRend
   const FRAME_INTERVAL_MS = 27; // Cap ~36fps so 144/239Hz monitors don't burn GPU on soft backgrounds
 
   const syncSize = () => {
-    // Lean backing resolution (max 960x540) — hardware bilinear upscale keeps fluid soft & silky
-    const scale = Math.min(0.75, window.devicePixelRatio || 1);
-    const cw = Math.max(360, Math.min(960, Math.round((canvas.clientWidth || 1280) * scale)));
-    const ch = Math.max(220, Math.min(540, Math.round((canvas.clientHeight || 720) * scale)));
+    // Crisp backing resolution up to 1280x720 — smooth gradients without low-res stretching
+    const scale = Math.min(1.0, window.devicePixelRatio || 1);
+    const cw = Math.max(480, Math.min(1280, Math.round((canvas.clientWidth || 1280) * scale)));
+    const ch = Math.max(270, Math.min(720, Math.round((canvas.clientHeight || 720) * scale)));
     if (canvas.width !== cw || canvas.height !== ch) {
       canvas.width = cw;
       canvas.height = ch;
@@ -517,13 +578,16 @@ export function createFluidShaderRenderer(canvas: HTMLCanvasElement): ShaderRend
       img.onload = () => {
         if (destroyed) return;
         try {
-          // Downsample to 128x128 square texture and free offscreen canvas immediately
+          // Pre-blur downsampled 64x64 cover texture with bleed to avoid dark borders
           const off = document.createElement('canvas');
-          off.width = 128;
-          off.height = 128;
+          off.width = 64;
+          off.height = 64;
           const octx = off.getContext('2d');
           if (!octx) return;
-          octx.drawImage(img, 0, 0, 128, 128);
+          if ('filter' in octx) {
+            octx.filter = 'blur(7px)';
+          }
+          octx.drawImage(img, -8, -8, 80, 80);
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, coverTex);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, off);
