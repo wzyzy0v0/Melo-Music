@@ -314,6 +314,9 @@ export interface FlowPalette {
   orbs: [string, string, string, string];
   accent: string;
   glassTint: string;
+  uiAccentLight?: string;
+  uiAccentDark?: string;
+  isAchromatic?: boolean;
 }
 
 export async function getFlowPalette(): Promise<FlowPalette | null> {
@@ -730,9 +733,27 @@ export const neteaseApi = {
   recommendSongs: () => sidecarFetch<{ songs: Track[] }>('/api/netease/recommend/songs'),
   recommendPlaylists: async (): Promise<PlaylistSummary[]> => {
     const res = await sidecarFetch<{ playlists: Array<Omit<PlaylistSummary, 'source'>> }>(
-      '/api/netease/recommend/playlists?limit=12'
+      '/api/netease/recommend/playlists?limit=18'
     );
     return (res.playlists || []).map((p) => ({ ...p, source: 'netease' }));
+  },
+  homeFeed: async (seedId?: string) => {
+    const res = await sidecarFetch<{
+      dailySongs: Track[];
+      fmSongs: Track[];
+      simiSongs: Track[];
+      styleCard: { tagId: string; tagName: string; title: string; songs: Track[] } | null;
+      radarPlaylist: Omit<PlaylistSummary, 'source'> | null;
+      playlists: Array<Omit<PlaylistSummary, 'source'>>;
+    }>(`/api/netease/home/feed${seedId ? `?seedId=${encodeURIComponent(seedId)}` : ''}`);
+    return {
+      dailySongs: res.dailySongs || [],
+      fmSongs: res.fmSongs || [],
+      simiSongs: res.simiSongs || [],
+      styleCard: res.styleCard || null,
+      radarPlaylist: res.radarPlaylist ? { ...res.radarPlaylist, source: 'netease' as const } : null,
+      playlists: (res.playlists || []).map((p) => ({ ...p, source: 'netease' as const })),
+    };
   },
   userPlaylists: async (uid: number): Promise<PlaylistSummary[]> => {
     const res = await sidecarFetch<{ playlists: Array<Omit<PlaylistSummary, 'source'>> }>(

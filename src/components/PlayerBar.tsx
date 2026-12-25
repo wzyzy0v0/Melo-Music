@@ -40,18 +40,21 @@ const PlayerProgressBar: React.FC = React.memo(() => {
   return (
     <div className="win-progress-row">
       <span>{formatMs(currentTimeMs)}</span>
-      <input
-        type="range"
-        className="win-range"
-        min={0}
-        max={safeDur}
-        value={Math.min(currentTimeMs, safeDur)}
-        style={{
-          background: `linear-gradient(to right, var(--win-accent) 0%, var(--win-accent) ${pct}%, var(--win-stroke-strong) ${pct}%, var(--win-stroke-strong) 100%)`,
-        }}
-        onChange={(e) => audioEngine.seek(Number(e.target.value))}
-        disabled={!hasTrack}
-      />
+      <div className="win-capsule-slider">
+        <div className="win-capsule-rail">
+          <div className="win-capsule-fill" style={{ width: `${pct}%` }} />
+        </div>
+        <input
+          type="range"
+          className="win-capsule-input"
+          aria-label="播放进度"
+          min={0}
+          max={safeDur}
+          value={Math.min(currentTimeMs, safeDur)}
+          onChange={(e) => audioEngine.seek(Number(e.target.value))}
+          disabled={!hasTrack}
+        />
+      </div>
       <span>{formatMs(durationMs)}</span>
     </div>
   );
@@ -107,7 +110,8 @@ export const PlayerBar: React.FC = () => {
     : [];
 
   return (
-    <footer className="win-playerbar">
+    <div className="win-playerbar-wrap">
+      <footer className="win-playerbar">
       {/* Left: Cover + Track info + SQ/HQ/Hi-Res badge */}
       <div className="win-playerbar-track">
         <div
@@ -294,23 +298,21 @@ export const PlayerBar: React.FC = () => {
           icon={muted || volume === 0 ? <SpeakerMute20Regular /> : <Speaker220Regular />}
           onClick={() => audioEngine.toggleMute()}
         />
-        <input
-          type="range"
-          className="win-range"
-          style={{
-            maxWidth: 92,
-            background: `linear-gradient(to right, var(--win-accent) 0%, var(--win-accent) ${
-              (muted ? 0 : volume) * 100
-            }%, var(--win-stroke-strong) ${
-              (muted ? 0 : volume) * 100
-            }%, var(--win-stroke-strong) 100%)`,
-          }}
-          min={0}
-          max={1}
-          step={0.01}
-          value={muted ? 0 : volume}
-          onChange={(e) => audioEngine.setVolume(Number(e.target.value))}
-        />
+        <div className="win-capsule-slider" style={{ maxWidth: 88, flex: '0 0 84px' }}>
+          <div className="win-capsule-rail">
+            <div className="win-capsule-fill" style={{ width: `${(muted ? 0 : volume) * 100}%` }} />
+          </div>
+          <input
+            type="range"
+            className="win-capsule-input"
+            aria-label="音量"
+            min={0}
+            max={1}
+            step={0.01}
+            value={muted ? 0 : volume}
+            onChange={(e) => audioEngine.setVolume(Number(e.target.value))}
+          />
+        </div>
         <Tooltip
           content={
             desktopLyrics.enabled
@@ -333,16 +335,8 @@ export const PlayerBar: React.FC = () => {
           }
           relationship="label"
         >
-          <Button
-            appearance={desktopLyrics.enabled ? 'secondary' : 'subtle'}
-            size="small"
-            style={{
-              minWidth: 28,
-              padding: '0 6px',
-              fontWeight: 700,
-              fontSize: 12,
-              color: desktopLyrics.enabled ? 'var(--win-accent)' : undefined,
-            }}
+          <button
+            className={`win-lyric-pill-btn ${desktopLyrics.enabled ? 'active' : ''}`}
             onClick={() => {
               const nextEnabled = !desktopLyrics.enabled;
               setDesktopLyrics({ enabled: nextEnabled });
@@ -385,7 +379,7 @@ export const PlayerBar: React.FC = () => {
             }}
           >
             词
-          </Button>
+          </button>
         </Tooltip>
         <Tooltip content="播放队列" relationship="label">
           <Button
@@ -396,6 +390,7 @@ export const PlayerBar: React.FC = () => {
           />
         </Tooltip>
       </div>
-    </footer>
+      </footer>
+    </div>
   );
 };

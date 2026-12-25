@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Input } from '@fluentui/react-components';
 import {
+  ChevronLeft16Regular,
   Dismiss16Regular,
   Maximize16Regular,
   PictureInPictureEnter16Regular,
-  Search20Regular,
+  Search16Regular,
   SquareMultiple16Regular,
   Subtract16Regular,
+  WeatherMoon16Regular,
+  WeatherSunny16Regular,
 } from '@fluentui/react-icons';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { isTauri, setMiniModeWindow } from '../services/api';
@@ -16,11 +18,18 @@ import { MeloLogo } from './MeloLogo';
 export const TitleBar: React.FC = () => {
   const searchQuery = usePlayerStore((s) => s.searchQuery);
   const setSearchQuery = usePlayerStore((s) => s.setSearchQuery);
+  const activeTab = usePlayerStore((s) => s.activeTab);
+  const prevTab = usePlayerStore((s) => s.prevTab);
   const setActiveTab = usePlayerStore((s) => s.setActiveTab);
+  const closeDetail = usePlayerStore((s) => s.closeDetail);
+  const darkMode = usePlayerStore((s) => s.darkMode);
+  const setDarkMode = usePlayerStore((s) => s.setDarkMode);
   const closeToTray = usePlayerStore((s) => s.closeToTray);
   const setMiniMode = usePlayerStore((s) => s.setMiniMode);
   const [maximized, setMaximized] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const canGoBack = activeTab === 'detail' || (activeTab !== 'home' && prevTab !== activeTab);
 
   useEffect(() => {
     const onFocusSearch = () => {
@@ -42,6 +51,11 @@ export const TitleBar: React.FC = () => {
       unlisten.then((fn) => fn()).catch(() => {});
     };
   }, []);
+
+  const handleBack = () => {
+    if (activeTab === 'detail') closeDetail();
+    else setActiveTab(prevTab || 'home');
+  };
 
   const handleMinimize = () => {
     if (isTauri()) getCurrentWindow().minimize().catch(() => {});
@@ -69,23 +83,41 @@ export const TitleBar: React.FC = () => {
       <div className="win-titlebar-left" data-tauri-drag-region>
         <MeloLogo size={20} className="win-app-logo-img" />
         <span className="win-app-title">Melo</span>
+        {canGoBack && (
+          <button
+            className="win-titlebar-back"
+            onClick={handleBack}
+            title="返回上一页"
+            aria-label="返回上一页"
+          >
+            <ChevronLeft16Regular />
+          </button>
+        )}
       </div>
 
       <div className="win-titlebar-search">
-        <Input
-          ref={searchInputRef}
-          style={{ width: '100%' }}
-          size="small"
-          appearance="filled-darker"
-          contentBefore={<Search20Regular />}
-          placeholder="搜索本地、网易云、QQ 或 LX 音源… (Ctrl+K 快捷面板)"
-          value={searchQuery}
-          onChange={(_, data) => setSearchQuery(data.value)}
-          onKeyDown={handleSearchKeyDown}
-        />
+        <div className="win-search-capsule">
+          <Search16Regular style={{ flexShrink: 0, opacity: 0.72 }} />
+          <input
+            ref={searchInputRef}
+            placeholder="搜索歌曲、歌手、专辑或跨源歌单…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={handleSearchKeyDown}
+          />
+          <kbd className="win-search-kbd">Ctrl K</kbd>
+        </div>
       </div>
 
       <div className="win-titlebar-controls">
+        <button
+          className="win-caption-btn"
+          title={darkMode ? '切换浅色外观' : '切换深色外观'}
+          onClick={() => setDarkMode(!darkMode)}
+          aria-label="切换明暗外观"
+        >
+          {darkMode ? <WeatherSunny16Regular /> : <WeatherMoon16Regular />}
+        </button>
         <button
           className="win-caption-btn"
           title="迷你悬浮小窗模式"

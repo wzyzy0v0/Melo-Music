@@ -22,6 +22,7 @@ import type { NavTab } from '../types/music';
 interface NavEntry {
   id: NavTab;
   label: string;
+  count?: number;
   icon: React.ReactNode;
   status?: 'online' | 'offline';
 }
@@ -52,22 +53,25 @@ export const Sidebar: React.FC = () => {
   const activeLxReady = lxSources.some((s) => s.id === activeLxSourceId && s.status === 'ready');
 
   const mainNav: NavEntry[] = [
-    { id: 'home', label: '主页发现', icon: <Home20Regular /> },
+    { id: 'home', label: '主页', icon: <Home20Regular /> },
     { id: 'search', label: '跨源搜索', icon: <Search20Regular /> },
     {
       id: 'local',
-      label: localTracks.length > 0 ? `本地音乐 (${localTracks.length})` : '本地音乐',
+      label: '本地音乐',
+      count: localTracks.length > 0 ? localTracks.length : undefined,
       icon: <Folder20Regular />,
     },
     {
-      id: 'downloads',
-      label: activeDownloadsCount > 0 ? `下载管理 (${activeDownloadsCount})` : '下载管理',
-      icon: <ArrowDownload20Regular />,
+      id: 'playlists',
+      label: '跨源歌单',
+      count: localPlaylists.length > 0 ? localPlaylists.length : undefined,
+      icon: <Library20Regular />,
     },
     {
-      id: 'playlists',
-      label: localPlaylists.length > 0 ? `跨源歌单 (${localPlaylists.length})` : '跨源歌单',
-      icon: <Library20Regular />,
+      id: 'downloads',
+      label: '下载管理',
+      count: activeDownloadsCount > 0 ? activeDownloadsCount : undefined,
+      icon: <ArrowDownload20Regular />,
     },
     { id: 'stats', label: '听歌统计', icon: <DataBarVertical20Regular /> },
   ];
@@ -119,8 +123,11 @@ export const Sidebar: React.FC = () => {
       onClick={() => setActiveTab(item.id)}
       title={collapsed ? item.label : undefined}
     >
-      <span style={{ display: 'inline-flex', flexShrink: 0 }}>{item.icon}</span>
+      <span style={{ display: 'inline-flex', flexShrink: 0, opacity: 0.88 }}>{item.icon}</span>
       {!collapsed && <span className="win-ellipsis">{item.label}</span>}
+      {!collapsed && item.count !== undefined && (
+        <span className="win-nav-count">{item.count}</span>
+      )}
       {!collapsed && item.status && <span className={`win-nav-dot ${item.status}`} />}
     </button>
   );
@@ -129,14 +136,23 @@ export const Sidebar: React.FC = () => {
     <aside className={`win-sidebar ${collapsed ? 'collapsed' : ''}`}>
       <div className="win-nav-scroll">
         <div className="win-nav-group">
-          <button
-            className="win-nav-item"
-            onClick={() => setCollapsed((v) => !v)}
-            title={collapsed ? '展开导航栏' : '折叠导航栏'}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: collapsed ? 'center' : 'flex-end',
+              padding: '0 4px 2px',
+            }}
           >
-            <Navigation20Regular />
-            {!collapsed && <span style={{ fontSize: 12.5, opacity: 0.72 }}>导航</span>}
-          </button>
+            <button
+              className="win-row-icon-btn"
+              onClick={() => setCollapsed((v) => !v)}
+              title={collapsed ? '展开导航栏' : '折叠导航栏'}
+              aria-label={collapsed ? '展开导航栏' : '折叠导航栏'}
+            >
+              <Navigation20Regular style={{ opacity: 0.72 }} />
+            </button>
+          </div>
 
           {mainNav.map(renderItem)}
 
@@ -148,7 +164,7 @@ export const Sidebar: React.FC = () => {
                   onClick={() => setSidebarOnlineCollapsed(!sidebarOnlineCollapsed)}
                   title={sidebarOnlineCollapsed ? '展开在线音乐与音源' : '隐藏在线音乐与音源'}
                 >
-                  <span>在线音乐与音源</span>
+                  <span>音源与平台</span>
                   {sidebarOnlineCollapsed ? <ChevronRight12Regular /> : <ChevronDown12Regular />}
                 </button>
               )}

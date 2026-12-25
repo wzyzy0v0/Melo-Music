@@ -4,23 +4,25 @@ import {
   type BrandVariants,
   type Theme,
 } from '@fluentui/react-components';
-import type { SystemThemeColors } from '../services/api';
+import type { FlowPalette, SystemThemeColors } from '../services/api';
 
 function clampByte(n: number) {
   return Math.max(0, Math.min(255, Math.round(n)));
 }
 
+function parseHex(hex: string): [number, number, number] {
+  const clean = (hex || '#3A587A').replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  return [
+    parseInt(full.slice(0, 2), 16) || 58,
+    parseInt(full.slice(2, 4), 16) || 88,
+    parseInt(full.slice(4, 6), 16) || 122,
+  ];
+}
+
 function mixHex(hexA: string, hexB: string, ratio: number): string {
-  const parse = (h: string) => {
-    const clean = h.replace('#', '');
-    return [
-      parseInt(clean.slice(0, 2), 16) || 0,
-      parseInt(clean.slice(2, 4), 16) || 0,
-      parseInt(clean.slice(4, 6), 16) || 0,
-    ];
-  };
-  const [r1, g1, b1] = parse(hexA);
-  const [r2, g2, b2] = parse(hexB);
+  const [r1, g1, b1] = parseHex(hexA);
+  const [r2, g2, b2] = parseHex(hexB);
   const r = clampByte(r1 + (r2 - r1) * ratio);
   const g = clampByte(g1 + (g2 - g1) * ratio);
   const b = clampByte(b1 + (b2 - b1) * ratio);
@@ -29,44 +31,82 @@ function mixHex(hexA: string, hexB: string, ratio: number): string {
     .padStart(2, '0')}`;
 }
 
+export function buildFluentThemeFromHex(baseHex: string, darkMode: boolean): Theme {
+  const brand: BrandVariants = {
+    10: mixHex(baseHex, '#000000', 0.68),
+    20: mixHex(baseHex, '#000000', 0.56),
+    30: mixHex(baseHex, '#000000', 0.44),
+    40: mixHex(baseHex, '#000000', 0.34),
+    50: mixHex(baseHex, '#000000', 0.24),
+    60: mixHex(baseHex, '#000000', 0.14),
+    70: mixHex(baseHex, '#000000', 0.06),
+    80: baseHex,
+    90: mixHex(baseHex, '#FFFFFF', 0.14),
+    100: mixHex(baseHex, '#FFFFFF', 0.26),
+    110: mixHex(baseHex, '#FFFFFF', 0.38),
+    120: mixHex(baseHex, '#FFFFFF', 0.5),
+    130: mixHex(baseHex, '#FFFFFF', 0.62),
+    140: mixHex(baseHex, '#FFFFFF', 0.72),
+    150: mixHex(baseHex, '#FFFFFF', 0.82),
+    160: mixHex(baseHex, '#FFFFFF', 0.9),
+  };
+  return darkMode ? createDarkTheme(brand) : createLightTheme(brand);
+}
+
+export function resolveSoftAccent(
+  palette: FlowPalette | null,
+  darkMode: boolean,
+  fallbackSystem: SystemThemeColors | null
+): string {
+  if (palette) {
+    if (darkMode && palette.uiAccentDark) return palette.uiAccentDark;
+    if (!darkMode && palette.uiAccentLight) return palette.uiAccentLight;
+    if (palette.accent) {
+      return darkMode
+        ? mixHex(palette.accent, '#FFFFFF', 0.12)
+        : mixHex(palette.accent, '#18181B', 0.38);
+    }
+  }
+  if (fallbackSystem) {
+    // Softly desaturate Windows accent so idle UI stays calm & refined
+    return darkMode
+      ? mixHex(fallbackSystem.accentLight2, '#D4D4DC', 0.42)
+      : mixHex(fallbackSystem.accentDark1, '#2B303A', 0.42);
+  }
+  return darkMode ? '#9BB8D8' : '#3A587A';
+}
+
 export function buildFluentThemeFromSystem(
   colors: SystemThemeColors,
   darkMode: boolean
 ): Theme {
-  const brand: BrandVariants = {
-    10: mixHex(colors.accentDark3, '#000000', 0.65),
-    20: mixHex(colors.accentDark3, '#000000', 0.45),
-    30: mixHex(colors.accentDark3, '#000000', 0.2),
-    40: colors.accentDark3,
-    50: colors.accentDark2,
-    60: colors.accentDark1,
-    70: mixHex(colors.accentDark1, colors.accent, 0.5),
-    80: colors.accent,
-    90: mixHex(colors.accent, colors.accentLight1, 0.5),
-    100: colors.accentLight1,
-    110: mixHex(colors.accentLight1, colors.accentLight2, 0.45),
-    120: colors.accentLight2,
-    130: mixHex(colors.accentLight2, colors.accentLight3, 0.5),
-    140: colors.accentLight3,
-    150: mixHex(colors.accentLight3, '#FFFFFF', 0.42),
-    160: mixHex(colors.accentLight3, '#FFFFFF', 0.72),
-  };
-
-  return darkMode ? createDarkTheme(brand) : createLightTheme(brand);
+  return buildFluentThemeFromHex(resolveSoftAccent(null, darkMode, colors), darkMode);
 }
 
 export function applySystemAccentCss(colors: SystemThemeColors, darkMode: boolean) {
+  applyCoverAccentCss(null, darkMode, colors);
+}
+
+export function applyCoverAccentCss(
+  palette: FlowPalette | null,
+  darkMode: boolean,
+  fallbackSystem: SystemThemeColors | null
+) {
   const root = document.documentElement;
-  const activeAccent = darkMode ? colors.accentLight2 : colors.accent;
-  if (darkMode) {
-    root.style.setProperty('--win-accent', colors.accentLight2);
-    root.style.setProperty('--win-accent-light', colors.accentLight3);
-    root.style.setProperty('--win-logo-color', colors.accentLight2);
-  } else {
-    root.style.setProperty('--win-accent', colors.accentDark1);
-    root.style.setProperty('--win-accent-light', colors.accentLight1);
-    root.style.setProperty('--win-logo-color', colors.accent);
-  }
+  const activeAccent = resolveSoftAccent(palette, darkMode, fallbackSystem);
+  const accentLight = mixHex(activeAccent, '#FFFFFF', darkMode ? 0.18 : 0.25);
+
+  root.style.setProperty('--win-accent', activeAccent);
+  root.style.setProperty('--win-accent-light', accentLight);
+  root.style.setProperty('--win-logo-color', activeAccent);
+  root.style.setProperty(
+    '--win-accent-soft',
+    `color-mix(in oklab, ${activeAccent} ${darkMode ? '16%' : '11%'}, transparent)`
+  );
+  root.style.setProperty(
+    '--win-accent-glow',
+    `color-mix(in oklab, ${activeAccent} ${darkMode ? '22%' : '14%'}, transparent)`
+  );
   try {
     localStorage.setItem('melo_accent_cache', activeAccent);
   } catch {}

@@ -1,37 +1,55 @@
 :root {
-  --win-bg-shell: rgba(243, 243, 243, 0.72);
-  --win-layer-bg: rgba(255, 255, 255, 0.68);
-  --win-card-bg: rgba(255, 255, 255, 0.76);
-  --win-card-hover: rgba(255, 255, 255, 0.92);
-  --win-stroke: rgba(0, 0, 0, 0.065);
-  --win-stroke-strong: rgba(0, 0, 0, 0.12);
-  --win-text-primary: #1a1a1a;
-  --win-text-secondary: #5c5c5c;
-  --win-text-tertiary: #848484;
-  --win-accent: #0067c0;
-  --win-accent-light: #4cc2ff;
-  --win-nav-hover: rgba(0, 0, 0, 0.04);
+  color-scheme: light;
+  --win-bg-shell: rgba(246, 246, 247, 0.78);
+  --win-layer-bg: rgba(255, 255, 255, 0.84);
+  --win-card-bg: rgba(248, 248, 250, 0.88);
+  --win-card-hover: rgba(255, 255, 255, 0.98);
+  --win-stroke: rgba(0, 0, 0, 0.055);
+  --win-stroke-strong: rgba(0, 0, 0, 0.105);
+  --win-text-primary: #18181b;
+  --win-text-secondary: #64646c;
+  --win-text-tertiary: #96969f;
+  --win-accent: #3a587a;
+  --win-accent-light: #5c7fa6;
+  --win-accent-soft: color-mix(in oklab, var(--win-accent) 11%, transparent);
+  --win-accent-glow: color-mix(in oklab, var(--win-accent) 14%, transparent);
+  --win-play-bg: #18181b;
+  --win-play-fg: #ffffff;
+  --win-nav-hover: rgba(0, 0, 0, 0.038);
   --win-nav-active: rgba(0, 0, 0, 0.055);
-  --win-playerbar-bg: rgba(248, 248, 250, 0.84);
-  --win-shadow-card: 0 2px 8px rgba(0, 0, 0, 0.05);
+  --win-playerbar-bg: rgba(252, 252, 254, 0.82);
+  --win-dock-bg: rgba(252, 252, 254, 0.82);
+  --win-dock-highlight: rgba(255, 255, 255, 0.85);
+  --win-shadow-card: 0 2px 10px rgba(0, 0, 0, 0.045);
+  --win-shadow-dock: 0 10px 30px rgba(0, 0, 0, 0.095), inset 0 1px 0 var(--win-dock-highlight);
+  --win-scrollbar-thumb: rgba(24, 24, 27, 0.22);
 }
 
 [data-theme='dark'] {
-  --win-bg-shell: rgba(24, 24, 28, 0.45);
-  --win-layer-bg: rgba(34, 34, 38, 0.56);
-  --win-card-bg: rgba(44, 44, 50, 0.58);
-  --win-card-hover: rgba(58, 58, 66, 0.72);
+  color-scheme: dark;
+  --win-bg-shell: rgba(20, 20, 23, 0.56);
+  --win-layer-bg: rgba(28, 28, 32, 0.68);
+  --win-card-bg: rgba(255, 255, 255, 0.042);
+  --win-card-hover: rgba(255, 255, 255, 0.078);
   --win-stroke: rgba(255, 255, 255, 0.075);
-  --win-stroke-strong: rgba(255, 255, 255, 0.14);
-  --win-text-primary: #f5f5f7;
-  --win-text-secondary: #b4b4bc;
-  --win-text-tertiary: #7f7f89;
-  --win-accent: #60cdff;
-  --win-accent-light: #60cdff;
+  --win-stroke-strong: rgba(255, 255, 255, 0.135);
+  --win-text-primary: #f4f4f6;
+  --win-text-secondary: #a4a4ae;
+  --win-text-tertiary: #74747e;
+  --win-accent: #9bb8d8;
+  --win-accent-light: #bfd4eb;
+  --win-accent-soft: color-mix(in oklab, var(--win-accent) 16%, transparent);
+  --win-accent-glow: color-mix(in oklab, var(--win-accent) 22%, transparent);
+  --win-play-bg: #f4f4f6;
+  --win-play-fg: #141418;
   --win-nav-hover: rgba(255, 255, 255, 0.055);
-  --win-nav-active: rgba(255, 255, 255, 0.08);
-  --win-playerbar-bg: rgba(30, 30, 36, 0.78);
-  --win-shadow-card: 0 4px 16px rgba(0, 0, 0, 0.25);
+  --win-nav-active: rgba(255, 255, 255, 0.085);
+  --win-playerbar-bg: rgba(28, 29, 34, 0.80);
+  --win-dock-bg: rgba(28, 29, 34, 0.78);
+  --win-dock-highlight: rgba(255, 255, 255, 0.09);
+  --win-shadow-card: 0 4px 16px rgba(0, 0, 0, 0.24);
+  --win-shadow-dock: 0 14px 36px rgba(0, 0, 0, 0.42), inset 0 1px 0 var(--win-dock-highlight);
+  --win-scrollbar-thumb: rgba(244, 244, 246, 0.24);
 }
 
 * {
@@ -77,21 +95,106 @@ body,
 }
 
 .aura-shell.no-native-mica[data-theme='light'] {
-  background: radial-gradient(circle at 15% 12%, rgba(168, 212, 255, 0.45), transparent 50%),
-    radial-gradient(circle at 85% 85%, rgba(255, 200, 218, 0.35), transparent 50%),
-    #f3f3f6;
+  background: radial-gradient(circle at 15% 12%, rgba(200, 212, 228, 0.35), transparent 52%),
+    radial-gradient(circle at 85% 85%, rgba(228, 214, 222, 0.25), transparent 52%),
+    #f6f6f7;
+}
+
+/* Subtle cover-tinted ambient wash across the top edge (ultra restrained in light mode) */
+.win-ambient-bleed {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(640px 280px at 26% -6%, var(--win-accent-glow), transparent 72%),
+    radial-gradient(520px 240px at 84% 2%, var(--win-accent-soft), transparent 74%);
+  opacity: 0.48;
+  transition: background 0.55s ease, opacity 0.35s ease;
+}
+
+[data-theme='dark'] .win-ambient-bleed {
+  opacity: 0.92;
 }
 
 /* Custom WinUI 3 TitleBar */
 .win-titlebar {
+  position: relative;
   height: 48px;
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(240px, 440px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 400px) minmax(0, 1fr);
   align-items: center;
   padding-left: 14px;
   gap: 12px;
   z-index: 30;
+}
+
+.win-titlebar-back {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--win-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  margin-left: 4px;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.win-titlebar-back:hover {
+  background: var(--win-nav-hover);
+  color: var(--win-text-primary);
+}
+
+.win-search-capsule {
+  width: 100%;
+  max-width: 400px;
+  height: 32px;
+  border-radius: 999px;
+  background: var(--win-nav-hover);
+  border: 1px solid var(--win-stroke);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 13px;
+  color: var(--win-text-secondary);
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.win-search-capsule:focus-within {
+  background: var(--win-card-hover);
+  border-color: var(--win-stroke-strong);
+  color: var(--win-text-primary);
+}
+
+.win-search-capsule input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--win-text-primary);
+  font-size: 12.5px;
+  font-family: inherit;
+}
+
+.win-search-capsule input::placeholder {
+  color: var(--win-text-tertiary);
+}
+
+.win-search-kbd {
+  font-size: 10.5px;
+  font-family: inherit;
+  color: var(--win-text-tertiary);
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--win-stroke);
+  background: var(--win-card-bg);
+  flex-shrink: 0;
 }
 
 .win-titlebar-left {
@@ -156,6 +259,8 @@ body,
 
 /* Main Body: NavigationView + Layer Content */
 .win-body {
+  position: relative;
+  z-index: 1;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -163,12 +268,12 @@ body,
 }
 
 .win-sidebar {
-  width: 236px;
+  width: 224px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 6px 8px 12px;
+  padding: 4px 10px 96px;
   transition: width 0.2s cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -183,6 +288,16 @@ body,
   display: flex;
   flex-direction: column;
   padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--win-scrollbar-thumb) transparent;
+}
+
+.win-nav-count {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--win-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 .win-nav-group {
@@ -361,28 +476,32 @@ body,
 }
 
 .win-nav-dot.online {
-  background: #30d158;
-  box-shadow: 0 0 6px rgba(48, 209, 88, 0.55);
+  background: #22c55e;
+  opacity: 0.82;
 }
 
 .win-nav-dot.offline {
   background: var(--win-text-tertiary);
-  opacity: 0.4;
+  opacity: 0.35;
 }
 
-/* WinUI 3 Content Layer Surface */
+/* WinUI 3 Content Layer Surface (generous bottom clearance for floating dock) */
 .win-content-layer {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  margin: 0 10px 10px 0;
-  border-radius: 10px;
+  margin: 0 10px 0 0;
+  border-top-left-radius: 12px;
+  border-top-right-radius: 12px;
   background: var(--win-layer-bg);
   border: 1px solid var(--win-stroke);
+  border-bottom: none;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 24px 28px 36px;
-  backdrop-filter: blur(20px);
+  padding: 20px 30px 108px;
+  backdrop-filter: blur(22px);
+  scrollbar-width: thin;
+  scrollbar-color: var(--win-scrollbar-thumb) transparent;
 }
 
 .win-page-header {
@@ -502,12 +621,12 @@ body,
   align-items: center;
   justify-content: flex-end;
   gap: 2px;
-  opacity: 0.45;
+  opacity: 0;
   transition: opacity 0.14s ease;
 }
 
 .win-track-row:hover .win-track-actions,
-.win-track-row.playing .win-track-actions {
+.win-track-row:focus-within .win-track-actions {
   opacity: 1;
 }
 
@@ -652,7 +771,7 @@ body,
 }
 
 .win-track-row.playing {
-  background: rgba(96, 205, 255, 0.12);
+  background: var(--win-accent-soft);
 }
 
 .win-track-cover {
@@ -686,50 +805,87 @@ body,
   align-items: center;
   justify-content: center;
   height: 18px;
-  min-width: 44px;
+  min-width: 40px;
   padding: 0 6px;
-  border-radius: 4px;
-  font-size: 10.5px;
+  border-radius: 5px;
+  font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.2px;
   line-height: 1;
-  background: var(--win-nav-active);
+  background: var(--win-nav-hover);
   color: var(--win-text-secondary);
+  border: 1px solid var(--win-stroke);
 }
 
 .win-source-tag.netease {
-  background: rgba(236, 65, 65, 0.15);
-  color: #ff6b6b;
+  background: rgba(190, 62, 62, 0.08);
+  color: #b54545;
+  border-color: rgba(190, 62, 62, 0.14);
+}
+
+.win-source-tag.qq {
+  background: rgba(24, 134, 96, 0.08);
+  color: #1f7a5a;
+  border-color: rgba(24, 134, 96, 0.14);
 }
 
 .win-source-tag.apple {
-  background: rgba(250, 45, 72, 0.16);
-  color: #ff4d67;
+  background: rgba(185, 58, 82, 0.08);
+  color: #b03a52;
+  border-color: rgba(185, 58, 82, 0.14);
 }
 
 .win-source-tag.local {
-  background: rgba(96, 205, 255, 0.16);
+  background: var(--win-accent-soft);
   color: var(--win-accent);
+  border-color: transparent;
 }
 
 .win-source-tag.lx {
-  background: rgba(52, 211, 153, 0.16);
-  color: #34d399;
+  background: rgba(45, 135, 110, 0.08);
+  color: #2c7a64;
+  border-color: rgba(45, 135, 110, 0.14);
 }
 
-/* Bottom Fluent Player Bar */
+[data-theme='dark'] .win-source-tag.netease { color: #e28d8d; background: rgba(226, 141, 141, 0.11); }
+[data-theme='dark'] .win-source-tag.qq { color: #7ac9a6; background: rgba(122, 201, 166, 0.11); }
+[data-theme='dark'] .win-source-tag.apple { color: #e593a3; background: rgba(229, 147, 163, 0.11); }
+[data-theme='dark'] .win-source-tag.lx { color: #78c8b1; background: rgba(120, 200, 177, 0.11); }
+
+/* Floating WinUI 3 Acrylic Capsule Player Dock */
+.win-playerbar-wrap {
+  position: fixed;
+  left: 234px;
+  right: 16px;
+  bottom: 12px;
+  z-index: 40;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  transition: left 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.aura-shell:has(.win-sidebar.collapsed) .win-playerbar-wrap {
+  left: 70px;
+}
+
 .win-playerbar {
-  height: 82px;
-  flex-shrink: 0;
-  background: var(--win-playerbar-bg);
-  border-top: 1px solid var(--win-stroke);
-  backdrop-filter: blur(28px) saturate(140%);
+  pointer-events: auto;
+  width: 100%;
+  max-width: 1120px;
+  height: 68px;
+  border-radius: 14px;
+  background: var(--win-dock-bg);
+  border: 1px solid var(--win-stroke-strong);
+  box-shadow: var(--win-shadow-dock);
+  backdrop-filter: blur(32px) saturate(165%);
+  -webkit-backdrop-filter: blur(32px) saturate(165%);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 520px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.05fr) minmax(300px, 500px) minmax(0, 0.95fr);
   align-items: center;
-  padding: 0 20px;
+  padding: 0 18px;
   gap: 16px;
-  z-index: 25;
+  transition: background 0.3s ease, border-color 0.3s ease;
 }
 
 .win-playerbar-track {
@@ -743,13 +899,13 @@ body,
 
 .win-playerbar-cover-wrap {
   position: relative;
-  width: 52px;
-  height: 52px;
-  border-radius: 7px;
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
   overflow: hidden;
   flex-shrink: 0;
-  background: rgba(128, 128, 140, 0.22);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  background: var(--win-nav-active);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
 }
 
 .win-playerbar-cover-wrap img {
@@ -761,7 +917,7 @@ body,
 .win-playerbar-cover-overlay {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(0, 0, 0, 0.42);
   color: #fff;
   display: flex;
   align-items: center;
@@ -781,56 +937,104 @@ body,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .win-playerbar-buttons {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .win-play-circle {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   border: none;
-  background: var(--win-accent);
-  color: #0b0b0e;
+  background: var(--win-play-bg);
+  color: var(--win-play-fg);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: transform 0.12s ease, opacity 0.12s ease;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+  transition: transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.14s ease;
 }
 
-[data-theme='light'] .win-play-circle {
-  color: #ffffff;
-}
-
-.win-play-circle:hover {
+.win-play-circle:hover:not(:disabled) {
   transform: scale(1.06);
+}
+
+.win-play-circle:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .win-progress-row {
   width: 100%;
-  max-width: 520px;
+  max-width: 500px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 11.5px;
-  color: var(--win-text-secondary);
+  gap: 9px;
+  font-size: 11px;
+  color: var(--win-text-tertiary);
   font-variant-numeric: tabular-nums;
 }
 
 .win-progress-row > span:first-child {
-  min-width: 34px;
+  min-width: 32px;
   text-align: right;
 }
 
 .win-progress-row > span:last-child {
-  min-width: 34px;
+  min-width: 32px;
   text-align: left;
+}
+
+/* Thumb-less hover-expanding capsule slider (Apple Music / WinUI 3 refined style) */
+.win-capsule-slider {
+  position: relative;
+  flex: 1;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.win-capsule-rail {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--win-stroke-strong);
+  overflow: hidden;
+  transition: height 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.win-capsule-slider:hover .win-capsule-rail,
+.win-capsule-slider:focus-within .win-capsule-rail,
+.win-capsule-slider:active .win-capsule-rail {
+  height: 7px;
+}
+
+.win-capsule-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--win-accent);
+  transition: background 0.35s ease;
+}
+
+.win-capsule-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.win-capsule-input:disabled {
+  cursor: default;
 }
 
 .win-range {
@@ -846,11 +1050,10 @@ body,
 
 .win-range::-webkit-slider-thumb {
   appearance: none;
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
   background: var(--win-accent);
-  box-shadow: 0 0 0 3px rgba(96, 205, 255, 0.22);
   cursor: pointer;
 }
 
@@ -859,6 +1062,34 @@ body,
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.win-lyric-pill-btn {
+  height: 26px;
+  min-width: 28px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--win-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.win-lyric-pill-btn:hover {
+  background: var(--win-nav-hover);
+  color: var(--win-text-primary);
+}
+
+.win-lyric-pill-btn.active {
+  background: var(--win-accent-soft);
+  color: var(--win-accent);
+  border-color: color-mix(in oklab, var(--win-accent) 26%, transparent);
 }
 
 /* Toast notification */
@@ -878,21 +1109,22 @@ body,
   backdrop-filter: blur(18px);
 }
 
-/* Queue Drawer */
+/* Queue Drawer (floats cleanly above Acrylic dock) */
 .win-queue-drawer {
   position: fixed;
-  top: 48px;
-  right: 0;
-  bottom: 82px;
-  width: 360px;
+  top: 56px;
+  right: 16px;
+  bottom: 94px;
+  width: 356px;
   z-index: 1100;
+  border-radius: 12px;
   background: var(--win-playerbar-bg);
-  border-left: 1px solid var(--win-stroke-strong);
-  backdrop-filter: blur(32px);
+  border: 1px solid var(--win-stroke-strong);
+  backdrop-filter: blur(32px) saturate(160%);
   display: flex;
   flex-direction: column;
   padding: 16px;
-  box-shadow: -8px 0 32px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 12px 38px rgba(0, 0, 0, 0.24);
 }
 
 /* Thin Fluent Scrollbar */
@@ -931,148 +1163,386 @@ body,
 
 .q-badge.master,
 .q-badge.hires {
-  background: linear-gradient(135deg, #1a1711 0%, #2a2214 100%);
-  color: #f5d07a;
-  border: 1px solid rgba(217, 170, 74, 0.65);
+  background: rgba(168, 128, 48, 0.12);
+  color: #8f6718;
+  border: 1px solid rgba(168, 128, 48, 0.28);
 }
 
 .q-badge.sq {
-  background: rgba(245, 158, 11, 0.16);
-  color: #b45309;
-  border: 1px solid rgba(245, 158, 11, 0.44);
+  background: rgba(145, 118, 62, 0.10);
+  color: #7c622e;
+  border: 1px solid rgba(145, 118, 62, 0.22);
 }
 
 .q-badge.hq {
-  background: rgba(16, 185, 129, 0.14);
-  color: #059669;
-  border: 1px solid rgba(16, 185, 129, 0.36);
+  background: var(--win-accent-soft);
+  color: var(--win-accent);
+  border: 1px solid color-mix(in oklab, var(--win-accent) 22%, transparent);
 }
 
 .q-badge.std {
-  background: rgba(59, 130, 246, 0.14);
-  color: #2563eb;
-  border: 1px solid rgba(59, 130, 246, 0.34);
+  background: var(--win-nav-hover);
+  color: var(--win-text-secondary);
+  border: 1px solid var(--win-stroke);
 }
 
 [data-theme='dark'] .q-badge.master,
 [data-theme='dark'] .q-badge.hires {
-  background: linear-gradient(135deg, #14110c 0%, #292112 100%);
-  color: #fcd378;
-  border-color: rgba(234, 186, 86, 0.68);
+  background: rgba(232, 194, 108, 0.13);
+  color: #ecc97b;
+  border-color: rgba(232, 194, 108, 0.30);
 }
 
 [data-theme='dark'] .q-badge.sq {
-  color: #fbbf24;
+  background: rgba(214, 184, 120, 0.11);
+  color: #d8be84;
+  border-color: rgba(214, 184, 120, 0.24);
 }
 
 [data-theme='dark'] .q-badge.hq {
-  color: #34d399;
+  background: var(--win-accent-soft);
+  color: var(--win-accent);
+  border-color: color-mix(in oklab, var(--win-accent) 28%, transparent);
 }
 
 [data-theme='dark'] .q-badge.std {
-  color: #60a5fa;
+  background: var(--win-nav-hover);
+  color: var(--win-text-secondary);
+  border-color: var(--win-stroke);
 }
 
-/* Home Bento Layout */
-.home-bento-grid {
-  display: grid;
-  grid-template-columns: minmax(290px, 1.35fr) minmax(260px, 1fr);
-  gap: 14px;
-  margin-bottom: 26px;
-}
-
-.home-daily-hero {
-  position: relative;
-  border-radius: 12px;
-  overflow: hidden;
-  min-height: 162px;
-  cursor: pointer;
-  background: linear-gradient(135deg, #d93654, #6346d6);
-  color: #ffffff;
-  border: 1px solid var(--win-stroke);
-  box-shadow: var(--win-shadow-card);
-  transition: transform 0.18s ease;
-}
-
-.home-daily-hero:hover {
-  transform: translateY(-2px);
-}
-
-.home-daily-bg {
-  position: absolute;
-  inset: 0;
-  opacity: 0.35;
-  filter: blur(22px) saturate(150%);
-  transform: scale(1.15);
-}
-
-.home-daily-bg img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.home-daily-content {
-  position: relative;
-  z-index: 2;
-  height: 100%;
-  padding: 18px 20px;
+/* ==================== NEW HOME GALLERY LAYOUT (YesPlayMusic × WinUI 3) ==================== */
+.home-gallery {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  background: linear-gradient(135deg, rgba(16, 16, 24, 0.42), rgba(16, 16, 24, 0.18));
-}
-
-.home-date-badge {
-  width: 54px;
-  height: 54px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.18);
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  backdrop-filter: blur(12px);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.home-source-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 10px;
+  gap: 28px;
 }
 
 .home-sec-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
-.home-sec-head h2 {
-  font-size: 17px;
+.home-sec-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--win-text-primary);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.2px;
+  cursor: pointer;
+}
+
+.home-sec-title-btn:hover {
+  opacity: 0.8;
+}
+
+.home-carousel-wrap {
+  position: relative;
+}
+
+.home-carousel-nav {
+  position: absolute;
+  top: 42%;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--win-stroke-strong);
+  background: var(--win-dock-bg);
+  backdrop-filter: blur(18px);
+  color: var(--win-text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 6;
+  opacity: 0;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.home-carousel-wrap:hover .home-carousel-nav {
+  opacity: 1;
+}
+
+.home-carousel-nav:hover {
+  transform: translateY(-50%) scale(1.06);
+}
+
+.home-carousel-nav.left { left: -12px; }
+.home-carousel-nav.right { right: -12px; }
+
+/* Row 1: 6 Tall Cover Hero Cards */
+.home-hero-strip {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+  padding: 2px 2px 6px;
+}
+
+.home-hero-strip::-webkit-scrollbar {
+  display: none;
+}
+
+  .home-hero-card {
+  position: relative;
+  flex: 0 0 clamp(168px, calc((100% - 70px) / 5.35), 210px);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+  background: #23242a;
+  border: 1px solid var(--win-stroke);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.10);
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.2s ease;
+}
+
+.home-hero-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.18);
+}
+
+.home-hero-art {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  background: #2c2d35;
+}
+
+.home-hero-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.home-hero-card:hover .home-hero-art img {
+  transform: scale(1.045);
+}
+
+.home-hero-art-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(10, 10, 14, 0.56) 0%, rgba(10, 10, 14, 0.08) 48%, rgba(10, 10, 14, 0.22) 100%);
+  pointer-events: none;
+}
+
+.home-hero-badge {
+  position: absolute;
+  top: 10px;
+  left: 11px;
+  right: 11px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.2px;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.42);
+  z-index: 2;
+}
+
+.home-hero-play-btn {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.92);
+  color: #18181b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transform: translateY(4px) scale(0.92);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  z-index: 3;
+}
+
+.home-hero-card:hover .home-hero-play-btn {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.home-hero-caption {
+  position: relative;
+  height: 58px;
+  padding: 9px 12px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 12px;
+  line-height: 1.42;
+}
+
+.home-hero-caption-bg {
+  position: absolute;
+  inset: -14px;
+  background-size: cover;
+  background-position: center bottom;
+  filter: blur(22px) saturate(145%) brightness(0.72);
+  transform: scale(1.25);
+  z-index: 0;
+}
+
+.home-hero-caption::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(16, 16, 20, 0.28), rgba(16, 16, 20, 0.56));
+  z-index: 1;
+}
+
+.home-hero-caption-text {
+  position: relative;
+  z-index: 2;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Row 2: Horizontal Recommended Playlist Cards with Play-Count Pill */
+.home-playlist-strip {
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+  padding: 2px 2px 8px;
+}
+
+.home-playlist-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.home-pl-card {
+  flex: 0 0 clamp(152px, calc((100% - 80px) / 6), 196px);
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+}
+
+.home-pl-cover-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--win-nav-active);
+  border: 1px solid var(--win-stroke);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.2s ease;
+}
+
+.home-pl-card:hover .home-pl-cover-wrap {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.14);
+}
+
+.home-pl-cover-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.home-pl-playcount {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(12, 12, 16, 0.44);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  font-size: 11px;
   font-weight: 600;
-  margin: 0;
+  font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 860px) {
-  .home-bento-grid {
-    grid-template-columns: 1fr;
+.home-pl-play-btn {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) scale(0.86);
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.90);
+  backdrop-filter: blur(10px);
+  color: #18181b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.home-pl-card:hover .home-pl-play-btn {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.home-pl-name {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--win-text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+@supports not (scrollbar-color: auto) {
+  .win-content-layer,
+  .win-nav-scroll {
+    scrollbar-width: auto;
+  }
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--win-scrollbar-thumb);
+    border-radius: 99px;
   }
 }
 
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(128, 128, 140, 0.35);
-  border-radius: 99px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 128, 140, 0.58);
+@media (forced-colors: active) {
+  .win-playerbar,
+  .win-content-layer,
+  .home-hero-card,
+  .win-search-capsule {
+    border: 1px solid CanvasText;
+  }
 }
 
 /* ===== WinUI 3 Native SettingsCard & SettingsExpander ===== */

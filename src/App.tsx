@@ -8,6 +8,7 @@ import { listen } from '@tauri-apps/api/event';
 import {
   checkSidecarHealth,
   cloudLibraryApi,
+  getFlowPalette,
   getSidecarStatus,
   getSmtcStatus,
   getSystemTheme,
@@ -21,9 +22,14 @@ import {
   setCloseToTray,
   setWindowBackdrop,
   updateTaskbarThumbnailState,
+  type FlowPalette,
   type SystemThemeColors,
 } from './services/api';
-import { applySystemAccentCss, buildFluentThemeFromSystem } from './utils/systemTheme';
+import {
+  applyCoverAccentCss,
+  buildFluentThemeFromHex,
+  resolveSoftAccent,
+} from './utils/systemTheme';
 import { audioEngine } from './services/audioEngine';
 import { usePlayerStore } from './store/playerStore';
 import { TitleBar } from './components/TitleBar';
@@ -166,17 +172,37 @@ export const App: React.FC = () => {
   const setLocalTracks = usePlayerStore((s) => s.setLocalTracks);
   const setSmtcStatus = usePlayerStore((s) => s.setSmtcStatus);
   const [sysColors, setSysColors] = useState<SystemThemeColors | null>(null);
+  const [flowPalette, setFlowPalette] = useState<FlowPalette | null>(null);
+
+  const activePalette = currentTrack ? flowPalette : null;
 
   const fluentTheme = useMemo(() => {
-    if (sysColors) return buildFluentThemeFromSystem(sysColors, darkMode);
+    const softAccent = resolveSoftAccent(activePalette, darkMode, sysColors);
+    if (activePalette || sysColors) return buildFluentThemeFromHex(softAccent, darkMode);
     return darkMode ? webDarkTheme : webLightTheme;
-  }, [sysColors, darkMode]);
+  }, [activePalette, sysColors, darkMode]);
 
   useEffect(() => {
-    if (sysColors) {
-      applySystemAccentCss(sysColors, darkMode);
-    }
-  }, [sysColors, darkMode]);
+    applyCoverAccentCss(activePalette, darkMode, sysColors);
+  }, [activePalette, sysColors, darkMode]);
+
+  useEffect(() => {
+    getFlowPalette().then((p) => {
+      if (p) setFlowPalette(p);
+    });
+    if (!isTauri()) return;
+    let unlisten: (() => void) | null = null;
+    listen<FlowPalette>('melo-flow-palette', (ev) => {
+      if (ev.payload?.base) setFlowPalette(ev.payload);
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   useEffect(() => {
     const isLiked = currentTrack ? likedTrackIds.includes(currentTrack.id) : false;
@@ -380,6 +406,7 @@ export const App: React.FC = () => {
         className={`aura-shell ${!isTauri() || backdrop === 'none' ? 'no-native-mica' : ''}`}
         data-theme={darkMode ? 'dark' : 'light'}
       >
+        <div className="win-ambient-bleed" aria-hidden="true" />
         {miniMode ? (
           <Suspense fallback={null}>
             <MiniPlayerView />

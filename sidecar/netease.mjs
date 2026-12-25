@@ -164,19 +164,132 @@ export function registerNeteaseRoutes(app) {
 
   app.get('/api/netease/recommend/playlists', async (req, res) => {
     try {
-      const limit = Number(req.query.limit) || 12;
-      const data = await callApi('personalized', { limit });
-      const playlists = (data?.result || []).map((p) => ({
-        id: String(p.id),
-        name: p.name,
-        coverUrl: upgradeCoverUrl(p.picUrl),
-        playCount: p.playCount || 0,
-        trackCount: p.trackCount || 0,
-        description: p.copywriter || '',
-      }));
+      const limit = Number(req.query.limit) || 18;
+      const [resData, persData] = await Promise.all([
+        callApi('recommend_resource').catch(() => null),
+        callApi('personalized', { limit }).catch(() => null),
+      ]);
+      const seen = new Set();
+      const playlists = [];
+      for (const p of resData?.recommend || []) {
+        const id = String(p.id || '');
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        playlists.push({
+          id,
+          name: p.name,
+          coverUrl: upgradeCoverUrl(p.picUrl || p.coverImgUrl),
+          playCount: p.playcount || p.playCount || 0,
+          trackCount: p.trackCount || 0,
+          description: p.copywriter || '',
+        });
+      }
+      for (const p of persData?.result || []) {
+        const id = String(p.id || '');
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        playlists.push({
+          id,
+          name: p.name,
+          coverUrl: upgradeCoverUrl(p.picUrl || p.coverImgUrl),
+          playCount: p.playCount || p.playcount || 0,
+          trackCount: p.trackCount || 0,
+          description: p.copywriter || '',
+        });
+      }
       res.json({ playlists });
     } catch (err) {
       res.status(500).json({ error: err.message, playlists: [] });
+    }
+  });
+
+  app.get('/api/netease/home/feed', async (req, res) => {
+    const seedIdParam = String(req.query.seedId || '').trim();
+    const mapPlaylist = (p) => ({
+      id: String(p.id),
+      name: p.name || '',
+      coverUrl: upgradeCoverUrl(p.picUrl || p.coverImgUrl),
+      playCount: p.playcount || p.playCount || 0,
+      trackCount: p.trackCount || 0,
+      description: p.copywriter || '',
+    });
+
+    try {
+      const [dailyData, fmData, resourceData, persData, stylePrefData] = await Promise.all([
+        callApi('recommend_songs').catch(() => null),
+        callApi('personal_fm').catch(() => null),
+        callApi('recommend_resource').catch(() => null),
+        callApi('personalized', { limit: 18 }).catch(() => null),
+        callApi('style_preference').catch(() => null),
+      ]);
+
+      const dailySongs = (dailyData?.data?.dailySongs || []).map(normalizeSong);
+      const fmSongs = (fmData?.data || []).map(normalizeSong);
+
+      const seen = new Set();
+      const playlists = [];
+      const personalizedRecs = (resourceData?.recommend || []).map(mapPlaylist);
+      for (const pl of personalizedRecs) {
+        if (!seen.has(pl.id)) {
+          seen.add(pl.id);
+          playlists.push(pl);
+        }
+      }
+      for (const p of persData?.result || []) {
+        const pl = mapPlaylist(p);
+        if (!seen.has(pl.id)) {
+          seen.add(pl.id);
+          playlists.push(pl);
+        }
+      }
+
+      const radarPlaylist =
+        playlists.find((p) => /私人雷达|雷达/.test(p.name)) ||
+        personalizedRecs[0] ||
+        playlists[0] ||
+        null;
+
+      const simiSeedId = seedIdParam || dailySongs[0]?.rawId || fmSongs[0]?.rawId || '';
+      const rawTags = stylePrefData?.data?.tagPreferenceVos || [];
+      const topStyle = rawTags.find((t) => t?.tagId && t?.tagName) || null;
+
+      const [simiData, styleSongsData] = await Promise.all([
+        simiSeedId ? callApi('simi_song', { id: simiSeedId }).catch(() => null) : Promise.resolve(null),
+        topStyle
+          ? callApi('style_song', { tagId: topStyle.tagId, size: 20, cursor: 0 }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      const simiSongs = (simiData?.songs || []).map(normalizeSong);
+      const styleSongsRaw = styleSongsData?.data?.songs || [];
+      const styleCard =
+        topStyle && styleSongsRaw.length > 0
+          ? {
+              tagId: String(topStyle.tagId),
+              tagName: String(topStyle.tagName),
+              title: `${topStyle.tagName}日推`,
+              songs: styleSongsRaw.map(normalizeSong),
+            }
+          : null;
+
+      res.json({
+        dailySongs,
+        fmSongs,
+        simiSongs,
+        styleCard,
+        radarPlaylist,
+        playlists,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err.message,
+        dailySongs: [],
+        fmSongs: [],
+        simiSongs: [],
+        styleCard: null,
+        radarPlaylist: null,
+        playlists: [],
+      });
     }
   });
 
