@@ -96,7 +96,7 @@ impl SidecarManager {
         // MELO_SIDECAR_TOKEN AND the listener proves ownership of that token. Never blindly adopt!
         if TcpStream::connect_timeout(
             &std::net::SocketAddr::from(([127, 0, 0, 1], SIDECAR_PORT)),
-            Duration::from_millis(120),
+            Duration::from_millis(35),
         )
         .is_ok()
         {

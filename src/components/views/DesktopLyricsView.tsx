@@ -36,6 +36,7 @@ const MODE_PRESETS: Array<{ id: DesktopLyricsMode; label: string }> = [
 ];
 
 const PROVIDER_LABELS: Record<LyricProviderId, string> = {
+  ttml: '精校逐字 (TTML)',
   local: '本地歌词',
   netease: '网易云',
   qq: 'QQ 音乐',

@@ -6,6 +6,7 @@ import {
   ChevronRight20Regular,
   Headphones16Regular,
   HeartPulse20Filled,
+  MoreHorizontal20Regular,
   MusicNote220Filled,
   Play16Filled,
   Play20Filled,
@@ -37,9 +38,149 @@ function formatPlayCount(count?: number): string {
   return String(n);
 }
 
+const HOME_FEED_CACHE_KEY = 'melo_home_feed_cache_v1';
+
+const RADAR_PLAYLISTS: Array<{
+  id: string;
+  name: string;
+  enTag: string;
+  subtitle: string;
+  gradient: string;
+  orb: string;
+  motif: React.ReactNode;
+}> = [
+  {
+    id: '3136952023',
+    name: '私人雷达',
+    enTag: 'PERSONAL',
+    subtitle: '每天更新你的专属口味',
+    gradient: 'linear-gradient(145deg, #2B4F78 0%, #3F76A8 52%, #76A9C9 100%)',
+    orb: 'radial-gradient(circle at 18% 82%, rgba(164, 219, 255, 0.45), transparent 58%), radial-gradient(circle at 86% 18%, rgba(255, 255, 255, 0.22), transparent 52%)',
+    motif: (
+      <svg className="home-radar-motif" viewBox="0 0 120 120" fill="none" stroke="currentColor" strokeWidth="2.5">
+        <path d="M22 98 C22 52 52 22 98 22" />
+        <path d="M44 98 C44 64 64 44 98 44" />
+        <path d="M66 98 C66 76 76 66 98 66" />
+      </svg>
+    ),
+  },
+  {
+    id: '5320167908',
+    name: '时光雷达',
+    enTag: 'MEMORY',
+    subtitle: '重温记忆里的经典老歌',
+    gradient: 'linear-gradient(145deg, #8F5A3E 0%, #C68358 54%, #E6B58B 100%)',
+    orb: 'radial-gradient(circle at 20% 80%, rgba(255, 224, 186, 0.46), transparent 56%), radial-gradient(circle at 82% 20%, rgba(255, 240, 220, 0.25), transparent 50%)',
+    motif: (
+      <svg className="home-radar-motif" viewBox="0 0 120 120" fill="none" stroke="currentColor" strokeWidth="2.5">
+        <circle cx="72" cy="48" r="34" />
+        <circle cx="72" cy="48" r="22" opacity="0.65" />
+        <line x1="72" y1="48" x2="72" y2="28" strokeLinecap="round" />
+        <line x1="72" y1="48" x2="88" y2="54" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
+    id: '5362359247',
+    name: '宝藏雷达',
+    enTag: 'TREASURE',
+    subtitle: '发掘你没听过的宝藏旋律',
+    gradient: 'linear-gradient(145deg, #285C5E 0%, #3E8E8C 55%, #7FC5BC 100%)',
+    orb: 'radial-gradient(circle at 22% 82%, rgba(182, 245, 232, 0.44), transparent 58%), radial-gradient(circle at 85% 22%, rgba(255, 255, 255, 0.22), transparent 50%)',
+    motif: (
+      <svg className="home-radar-motif" viewBox="0 0 120 120" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round">
+        <polygon points="74,16 104,46 74,76 44,46" />
+        <polygon points="74,28 92,46 74,64 56,46" opacity="0.65" />
+      </svg>
+    ),
+  },
+  {
+    id: '5300458264',
+    name: '新歌雷达',
+    enTag: 'NEW WAVE',
+    subtitle: '紧跟近期新歌与风格新品',
+    gradient: 'linear-gradient(145deg, #43497A 0%, #6A73B4 55%, #A3ABDC 100%)',
+    orb: 'radial-gradient(circle at 24% 80%, rgba(210, 216, 255, 0.46), transparent 58%), radial-gradient(circle at 80% 18%, rgba(255, 255, 255, 0.24), transparent 50%)',
+    motif: (
+      <svg className="home-radar-motif" viewBox="0 0 120 120" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+        <path d="M18 64 Q44 26 70 64 T112 64" />
+        <path d="M18 48 Q44 10 70 48 T112 48" opacity="0.6" />
+      </svg>
+    ),
+  },
+  {
+    id: '5327906368',
+    name: '乐迷雷达',
+    enTag: 'ARTIST',
+    subtitle: '聚焦你常听歌手的精选作品',
+    gradient: 'linear-gradient(145deg, #624678 0%, #8F69A8 54%, #C7A8DB 100%)',
+    orb: 'radial-gradient(circle at 20% 84%, rgba(235, 210, 255, 0.44), transparent 56%), radial-gradient(circle at 84% 20%, rgba(255, 255, 255, 0.22), transparent 50%)',
+    motif: (
+      <svg className="home-radar-motif" viewBox="0 0 120 120" fill="none" stroke="currentColor" strokeWidth="2.4">
+        <rect x="34" y="18" width="66" height="66" rx="18" />
+        <rect x="48" y="32" width="38" height="38" rx="10" opacity="0.65" />
+      </svg>
+    ),
+  },
+  {
+    id: '8402996200',
+    name: '会员雷达',
+    enTag: 'TRENDING',
+    subtitle: '高人气热歌与精选歌单',
+    gradient: 'linear-gradient(145deg, #7C4456 0%, #B4687E 54%, #E2A3B4 100%)',
+    orb: 'radial-gradient(circle at 22% 82%, rgba(255, 210, 224, 0.46), transparent 56%), radial-gradient(circle at 84% 20%, rgba(255, 255, 255, 0.24), transparent 50%)',
+    motif: (
+      <svg className="home-radar-motif" viewBox="0 0 120 120" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+        <line x1="42" y1="68" x2="42" y2="44" />
+        <line x1="58" y1="74" x2="58" y2="28" />
+        <line x1="74" y1="66" x2="74" y2="36" />
+        <line x1="90" y1="62" x2="90" y2="22" />
+      </svg>
+    ),
+  },
+];
+const HOME_FEED_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+interface HomeFeedCacheData {
+  ts: number;
+  dailySongs: Track[];
+  playlists: PlaylistSummary[];
+  fmSongs: Track[];
+  simiSongs: Track[];
+  styleCard: {
+    tagId: string;
+    tagName: string;
+    title: string;
+    songs: Track[];
+  } | null;
+  radarPlaylist: PlaylistSummary | null;
+}
+
+function readHomeFeedCache(): HomeFeedCacheData | null {
+  try {
+    const raw = localStorage.getItem(HOME_FEED_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as HomeFeedCacheData;
+    if (!parsed || typeof parsed.ts !== 'number' || Date.now() - parsed.ts > HOME_FEED_CACHE_TTL_MS) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeHomeFeedCache(data: Omit<HomeFeedCacheData, 'ts'>) {
+  try {
+    localStorage.setItem(HOME_FEED_CACHE_KEY, JSON.stringify({ ...data, ts: Date.now() }));
+  } catch {}
+}
+
 export const HomeView: React.FC = () => {
+  const initialCache = useMemo(() => readHomeFeedCache(), []);
   const setActiveTab = usePlayerStore((s) => s.setActiveTab);
   const openDetail = usePlayerStore((s) => s.openDetail);
+  const openContextMenu = usePlayerStore((s) => s.openContextMenu);
   const primarySource = usePlayerStore((s) => s.primarySource);
   const localTracks = usePlayerStore((s) => s.localTracks);
   const recentTracks = usePlayerStore((s) => s.recentTracks);
@@ -55,19 +196,33 @@ export const HomeView: React.FC = () => {
   const sidecarOnline = usePlayerStore((s) => s.sidecarOnline);
   const showToast = usePlayerStore((s) => s.showToast);
 
-  const [fmSongs, setFmSongs] = useState<Track[]>([]);
-  const [simiSongs, setSimiSongs] = useState<Track[]>([]);
+  const [fmSongs, setFmSongs] = useState<Track[]>(() => initialCache?.fmSongs || []);
+  const [simiSongs, setSimiSongs] = useState<Track[]>(() => initialCache?.simiSongs || []);
   const [styleCard, setStyleCard] = useState<{
     tagId: string;
     tagName: string;
     title: string;
     songs: Track[];
-  } | null>(null);
-  const [radarPlaylist, setRadarPlaylist] = useState<PlaylistSummary | null>(null);
+  } | null>(() => initialCache?.styleCard || null);
+  const [radarPlaylist, setRadarPlaylist] = useState<PlaylistSummary | null>(
+    () => initialCache?.radarPlaylist || null
+  );
   const [showAllDaily, setShowAllDaily] = useState(false);
 
   const heroStripRef = useRef<HTMLDivElement | null>(null);
   const plStripRef = useRef<HTMLDivElement | null>(null);
+  const forYouStripRef = useRef<HTMLDivElement | null>(null);
+  const radarStripRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!initialCache) return;
+    if (neteaseDailySongs.length === 0 && initialCache.dailySongs?.length) {
+      setNeteaseDailySongs(initialCache.dailySongs);
+    }
+    if (neteaseRecommendPlaylists.length === 0 && initialCache.playlists?.length) {
+      setNeteaseRecommendPlaylists(initialCache.playlists);
+    }
+  }, [initialCache]);
 
   const scrollStrip = (ref: React.RefObject<HTMLDivElement | null>, dir: -1 | 1) => {
     const el = ref.current;
@@ -90,6 +245,16 @@ export const HomeView: React.FC = () => {
         setSimiSongs(feed.simiSongs);
         setStyleCard(feed.styleCard);
         setRadarPlaylist(feed.radarPlaylist);
+        if (feed.dailySongs.length > 0 || feed.playlists.length > 0) {
+          writeHomeFeedCache({
+            dailySongs: feed.dailySongs,
+            playlists: feed.playlists,
+            fmSongs: feed.fmSongs,
+            simiSongs: feed.simiSongs,
+            styleCard: feed.styleCard,
+            radarPlaylist: feed.radarPlaylist,
+          });
+        }
       })
       .catch(() => {
         if (cancelled) return;
@@ -357,6 +522,24 @@ export const HomeView: React.FC = () => {
 
   const todayList = showAllDaily ? neteaseDailySongs : neteaseDailySongs.slice(0, 8);
 
+  const forYouTracks = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Track[] = [];
+    for (const t of [
+      ...simiSongs,
+      ...fmSongs,
+      ...neteaseDailySongs.slice(2),
+      ...likedPool,
+      ...localTracks,
+    ]) {
+      if (!t?.id || seen.has(t.id)) continue;
+      seen.add(t.id);
+      out.push(t);
+      if (out.length >= 12) break;
+    }
+    return out;
+  }, [simiSongs, fmSongs, neteaseDailySongs, likedPool, localTracks]);
+
   return (
     <div className="home-gallery">
       {/* Section 1: 6 Tall Cover Personalized Hero Cards */}
@@ -492,6 +675,138 @@ export const HomeView: React.FC = () => {
             {sidecarOnline ? '暂无推荐歌单' : '正在连接本地服务…'}
           </div>
         )}
+      </section>
+
+      {/* Section 2.5: 3-Row Horizontal Personalized Song Picks */}
+      {forYouTracks.length > 0 && (
+        <section>
+          <div className="home-sec-head">
+            <h2 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>根据你喜爱的歌曲推荐</h2>
+            <button
+              type="button"
+              className="win-lyric-pill-btn"
+              style={{ fontWeight: 500, fontSize: 12 }}
+              onClick={() => audioEngine.playTrack(forYouTracks[0], forYouTracks)}
+            >
+              播放全部
+            </button>
+          </div>
+          <div className="home-carousel-wrap">
+            <button
+              type="button"
+              className="home-carousel-nav left"
+              aria-label="向左滚动推荐歌曲"
+              onClick={() => scrollStrip(forYouStripRef, -1)}
+            >
+              <ChevronLeft16Regular />
+            </button>
+            <div ref={forYouStripRef} className="home-mini-tracks-grid">
+              {forYouTracks.map((track) => (
+                <div
+                  key={track.id}
+                  className="home-mini-track-row"
+                  onClick={() => audioEngine.playTrack(track, forYouTracks)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    openContextMenu(e.clientX, e.clientY, track);
+                  }}
+                >
+                  <div className="home-mini-track-cover">
+                    {track.coverUrl && (
+                      <img src={track.coverUrl} alt={track.title} loading="lazy" decoding="async" />
+                    )}
+                    <span className="home-mini-track-play" aria-hidden="true">
+                      <Play16Filled />
+                    </span>
+                  </div>
+                  <div className="home-mini-track-info">
+                    <div className="home-mini-track-title">{track.title}</div>
+                    <div className="home-mini-track-artist">{track.artist}</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="home-mini-track-more"
+                    aria-label={`更多操作：${track.title}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openContextMenu(e.clientX, e.clientY, track);
+                    }}
+                  >
+                    <MoreHorizontal20Regular />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="home-carousel-nav right"
+              aria-label="向右滚动推荐歌曲"
+              onClick={() => scrollStrip(forYouStripRef, 1)}
+            >
+              <ChevronRight16Regular />
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Section 2.8: Official Radar Playlists Strip */}
+      <section>
+        <div className="home-sec-head">
+          <h2 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>雷达歌单 | 丰富你的每日推荐</h2>
+        </div>
+        <div className="home-carousel-wrap">
+          <button
+            type="button"
+            className="home-carousel-nav left"
+            aria-label="向左滚动雷达歌单"
+            onClick={() => scrollStrip(radarStripRef, -1)}
+          >
+            <ChevronLeft16Regular />
+          </button>
+          <div ref={radarStripRef} className="home-radar-strip">
+            {RADAR_PLAYLISTS.map((r) => (
+              <div
+                key={r.id}
+                className="home-radar-card"
+                onClick={() =>
+                  openDetail({
+                    type: 'playlist',
+                    id: r.id,
+                    name: r.name,
+                    source: 'netease',
+                  })
+                }
+              >
+                <div className="home-radar-art" style={{ background: r.gradient }}>
+                  <div className="home-radar-orb" style={{ background: r.orb }} />
+                  <span className="home-radar-tag">{r.enTag}</span>
+                  {r.motif}
+                  <span className="home-radar-art-title">{r.name}</span>
+                  <button
+                    type="button"
+                    className="home-radar-play-btn"
+                    aria-label={`播放 ${r.name}`}
+                    onClick={(e) =>
+                      playPlaylistDirect(e, { id: r.id, name: r.name, source: 'netease' })
+                    }
+                  >
+                    <Play16Filled style={{ marginLeft: 1 }} />
+                  </button>
+                </div>
+                <div className="home-radar-title">{r.name}</div>
+                <div className="home-radar-sub">{r.subtitle}</div>
+              </div>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="home-carousel-nav right"
+            aria-label="向右滚动雷达歌单"
+            onClick={() => scrollStrip(radarStripRef, 1)}
+          >
+            <ChevronRight16Regular />
+          </button>
+        </div>
       </section>
 
       {/* Section 3: Recent Listening (Clean Hover-Action Track List) */}

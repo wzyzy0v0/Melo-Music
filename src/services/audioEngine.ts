@@ -54,7 +54,13 @@ import {
 } from './audio/lyricService';
 import { readPersistedRaw, writePersistedRaw } from '../constants/storage';
 import { usePlayerStore } from '../store/playerStore';
-import { resolveQualityBadge, isSkyLevel, isDecodeFailure, NETEASE_SKY_DOWNGRADE_LEVELS } from '../utils/quality';
+import {
+  resolveQualityBadge,
+  inferLevelFromTier,
+  isSkyLevel,
+  isDecodeFailure,
+  NETEASE_SKY_DOWNGRADE_LEVELS,
+} from '../utils/quality';
 import { buildSmartShuffleOrder } from '../utils/smartShuffle';
 import {
   analyzeTrackForFlowMix,
@@ -127,6 +133,9 @@ class MeloAudioEngine {
   private scrobbledKey = '';
   private lastExternalKey = '';
   private fmReplenishing = false;
+  private autoplayLoading = false;
+  private prefetchedTrackKey = '';
+  private prefetchTimerId: number | null = null;
 
   constructor() {
     this.audio = this.createDeck();
@@ -491,33 +500,48 @@ class MeloAudioEngine {
     } catch {}
   }
 
-  private maybeAppendGuestDjTracks() {
+  private async maybeAppendAutoplayTracks() {
+    if (this.autoplayLoading) return;
     const st = usePlayerStore.getState();
     if (st.guestDjMode === 'off') return;
-    const pool = [...st.localTracks, ...st.recentTracks];
-    const inQueue = new Set(st.queue.map((t) => t.id));
-    const cur = st.currentTrack;
-    let candidates = pool.filter((t) => !inQueue.has(t.id));
-    if (candidates.length === 0) return;
+    this.autoplayLoading = true;
+    try {
+      const cur = st.currentTrack;
+      const inQueue = new Set(st.queue.map((t) => t.id));
+      let picked: Track[] = [];
 
-    if (st.guestDjMode === 'similar-artist' && cur) {
-      const sameArtist = candidates.filter((t) =>
-        t.artist.toLowerCase().includes(cur.artist.split('/')[0].trim().toLowerCase())
-      );
-      if (sameArtist.length > 0) candidates = sameArtist;
-    } else if (st.guestDjMode === 'forgotten') {
-      const stats = st.listeningStats.tracks || {};
-      candidates.sort(
-        (a, b) => (stats[a.id]?.lastPlayedAt || 0) - (stats[b.id]?.lastPlayedAt || 0)
-      );
-    } else {
-      candidates.sort(() => Math.random() - 0.5);
-    }
+      // Primary: fetch recommendations from NetEase Heartbeat Mode
+      if (st.sidecarOnline) {
+        try {
+          const likedPl =
+            st.neteasePlaylists.find((p) => p.name.includes('喜欢的音乐')) ||
+            st.neteasePlaylists[0];
+          const res = await neteaseApi.heartbeat({
+            id: cur?.source === 'netease' ? cur.rawId : undefined,
+            pid: likedPl?.id,
+            keyword: cur ? `${cur.artist.split('/')[0].trim()} ${cur.title}` : undefined,
+          });
+          picked = (res.tracks || []).filter((t) => t?.id && !inQueue.has(t.id)).slice(0, 8);
+        } catch {
+          // fallback below
+        }
+      }
 
-    const picked = candidates.slice(0, 5);
-    if (picked.length > 0) {
-      usePlayerStore.setState({ queue: [...st.queue, ...picked] });
-      st.showToast(`Guest DJ 已自动续播 ${picked.length} 首`);
+      // Fallback: local + recent pool when offline or heartbeat returned empty
+      if (picked.length === 0) {
+        const pool = [...st.localTracks, ...st.recentTracks].filter((t) => !inQueue.has(t.id));
+        if (pool.length > 0) {
+          pool.sort(() => Math.random() - 0.5);
+          picked = pool.slice(0, 5);
+        }
+      }
+
+      if (picked.length > 0) {
+        usePlayerStore.getState().appendTracksToQueue(picked);
+        usePlayerStore.getState().showToast(`已自动续播 ${picked.length} 首`);
+      }
+    } finally {
+      this.autoplayLoading = false;
     }
   }
 
@@ -767,6 +791,39 @@ class MeloAudioEngine {
     window.addEventListener('beforeunload', () => {
       usePlayerStore.getState().persistPlaybackSnapshot();
     });
+
+    // Seamless recovery when Bluetooth headphones / USB DAC are plugged or unplugged
+    if (navigator.mediaDevices?.addEventListener) {
+      let devTimer: number | null = null;
+      navigator.mediaDevices.addEventListener('devicechange', () => {
+        if (devTimer) window.clearTimeout(devTimer);
+        devTimer = window.setTimeout(async () => {
+          devTimer = null;
+          const st = usePlayerStore.getState();
+          const curId = st.audioOutputDeviceId || 'default';
+          if (curId !== 'default') {
+            try {
+              const all = await navigator.mediaDevices.enumerateDevices();
+              const stillPresent = all.some(
+                (d) => d.kind === 'audiooutput' && d.deviceId === curId
+              );
+              if (!stillPresent) {
+                await this.setOutputDevice('default');
+                st.showToast('输出设备已断开，已自动切换至系统默认');
+              }
+            } catch {}
+          }
+          if (st.isPlaying && st.currentTrack?.source !== 'apple') {
+            if (this.audioCtx?.state === 'suspended') {
+              this.audioCtx.resume().catch(() => {});
+            }
+            if (this.audio.src && this.audio.paused) {
+              this.audio.play().catch(() => {});
+            }
+          }
+        }, 450);
+      });
+    }
 
     if (isTauri()) {
       syncDesktopLyricsConfig(store.desktopLyrics);
@@ -1359,6 +1416,15 @@ class MeloAudioEngine {
     return loadLyricsForTrackService(track, () => this.pushDesktopLyricsTimeline());
   }
 
+  reloadCurrentTrackLyrics() {
+    const store = usePlayerStore.getState();
+    const track = store.currentTrack;
+    if (!track || !store.sidecarOnline) return;
+    if (store.lyrics.length === 0 && !store.lyricsLoading) {
+      this.loadLyricsForTrack(track).catch(() => {});
+    }
+  }
+
   async fetchLyricCandidates(track?: Track): Promise<LyricCandidate[]> {
     return fetchLyricCandidatesService(track);
   }
@@ -1398,11 +1464,19 @@ class MeloAudioEngine {
       try {
         const res = await neteaseApi.songUrl(track.rawId, level);
         if (!res.url || res.isTrial || isSkyLevel(res.level)) continue;
-        const badge = resolveQualityBadge({ level: res.level || level, format: res.type, bitrateKbps: res.bitrate });
+        const badge = resolveQualityBadge({
+          level: res.level,
+          format: res.type,
+          bitrateKbps: res.bitrate,
+          url: res.url,
+        });
+        const detail = [res.type ? res.type.toUpperCase() : '', res.bitrate ? `${res.bitrate} kbps` : '']
+          .filter(Boolean)
+          .join(' · ');
         await this.startStreamAt(res.url, {
           sourceName: '网易云', badgeLabel: badge.label, badgeTier: badge.tier,
-          detailText: res.bitrate ? `${res.bitrate}kbps` : (res.type || '').toUpperCase(),
-          level: res.level || level, activeEngine: 'netease',
+          detailText: detail,
+          level: res.level || inferLevelFromTier(badge.tier), activeEngine: 'netease',
         }, seq, resumeSec, fadeMs);
         store.showToast(`沉浸环绕声无法解码，已自动切换至 ${badge.label}`);
         return true;
@@ -1414,7 +1488,7 @@ class MeloAudioEngine {
           platform: 'wy', quality: store.lxQuality,
           musicInfo: { songmid: track.rawId, id: track.rawId, name: track.title, singer: track.artist, albumName: track.album, interval: track.durationMs },
         });
-        const badge = resolveQualityBadge({ level: lxRes.quality });
+        const badge = resolveQualityBadge({ level: lxRes.quality, url: lxRes.url });
         await this.startStreamAt(lxRes.url, {
           sourceName: `LX·${lxRes.sourceName}`, badgeLabel: badge.label, badgeTier: badge.tier,
           detailText: lxRes.quality.toUpperCase(), level: lxRes.quality, activeEngine: 'lx',
@@ -1659,6 +1733,26 @@ class MeloAudioEngine {
 
     store.setIsLoadingTrack(false);
     store.setIsPlaying(true);
+    this.scheduleNextTrackPrefetch();
+  }
+
+  private scheduleNextTrackPrefetch() {
+    if (this.prefetchTimerId) {
+      window.clearTimeout(this.prefetchTimerId);
+      this.prefetchTimerId = null;
+    }
+    this.prefetchTimerId = window.setTimeout(() => {
+      this.prefetchTimerId = null;
+      const store = usePlayerStore.getState();
+      if (!store.sidecarOnline || store.playMode === 'single' || store.queue.length < 2) return;
+      const nextIdx = (store.currentIndex + 1) % store.queue.length;
+      const nextTrack = store.queue[nextIdx];
+      if (!nextTrack || nextTrack.source !== 'netease' || !nextTrack.rawId) return;
+      const key = `${nextTrack.rawId}:${store.neteaseQuality}`;
+      if (this.prefetchedTrackKey === key) return;
+      this.prefetchedTrackKey = key;
+      neteaseApi.songUrl(nextTrack.rawId, store.neteaseQuality).catch(() => {});
+    }, 2500);
   }
 
   private requestUltraStemsForTrack(
@@ -1726,6 +1820,10 @@ class MeloAudioEngine {
     options?: { autoCrossfade?: boolean; resumePositionSec?: number; keepPersonalFm?: boolean }
   ) {
     const seq = ++this.playSeq;
+    if (this.prefetchTimerId) {
+      window.clearTimeout(this.prefetchTimerId);
+      this.prefetchTimerId = null;
+    }
     const store = usePlayerStore.getState();
     const resumeSec = Math.max(0, options?.resumePositionSec || 0);
     this.pendingResumeSec = 0;
@@ -1761,6 +1859,7 @@ class MeloAudioEngine {
         : 600;
 
     store.setIsLoadingTrack(true);
+    store.setActivePlaybackMeta(null);
     store.setProgress(Math.floor(resumeSec * 1000), track.durationMs);
     store.pushRecentTrack(track);
     store.recordTrackPlay(track);
@@ -1912,7 +2011,7 @@ class MeloAudioEngine {
             interval: track.durationMs,
           },
         });
-        const badge = resolveQualityBadge({ level: res.quality });
+        const badge = resolveQualityBadge({ level: res.quality, url: res.url });
         await this.startStreamAt(
           res.url,
           {
@@ -1939,6 +2038,7 @@ class MeloAudioEngine {
             level: res.quality || '320k',
             format: res.type,
             bitrateKbps: res.bitrate,
+            url: res.url,
           });
           await this.startStreamAt(
             res.url,
@@ -1946,8 +2046,10 @@ class MeloAudioEngine {
               sourceName: 'QQ 音乐',
               badgeLabel: badge.label,
               badgeTier: badge.tier,
-              detailText: res.bitrate ? `${res.bitrate}kbps` : (res.type || '').toUpperCase(),
-              level: res.quality || '320k',
+              detailText: [res.type ? res.type.toUpperCase() : '', res.bitrate ? `${res.bitrate} kbps` : '']
+                .filter(Boolean)
+                .join(' · '),
+              level: res.quality || inferLevelFromTier(badge.tier),
               activeEngine: 'qq',
             },
             seq,
@@ -1969,7 +2071,7 @@ class MeloAudioEngine {
               interval: track.durationMs,
             },
           });
-          const badge = resolveQualityBadge({ level: lxRes.quality });
+          const badge = resolveQualityBadge({ level: lxRes.quality, url: lxRes.url });
           await this.startStreamAt(
             lxRes.url,
             {
@@ -1995,10 +2097,15 @@ class MeloAudioEngine {
         const res = await neteaseApi.songUrl(track.rawId, store.neteaseQuality);
         if (res.url && !res.isTrial) {
           const badge = resolveQualityBadge({
-            level: res.level || store.neteaseQuality,
+            level: res.level,
             format: res.type,
             bitrateKbps: res.bitrate,
+            url: res.url,
           });
+          const detail = [res.type ? res.type.toUpperCase() : '', res.bitrate ? `${res.bitrate} kbps` : '']
+            .filter(Boolean)
+            .join(' · ');
+          const resolvedLevel = res.level || inferLevelFromTier(badge.tier);
           try {
             await this.startStreamAt(
               res.url,
@@ -2006,8 +2113,8 @@ class MeloAudioEngine {
                 sourceName: '网易云',
                 badgeLabel: badge.label,
                 badgeTier: badge.tier,
-                detailText: res.bitrate ? `${res.bitrate}kbps` : (res.type || '').toUpperCase(),
-                level: res.level || store.neteaseQuality,
+                detailText: detail,
+                level: resolvedLevel,
                 activeEngine: 'netease',
               },
               seq,
@@ -2015,13 +2122,13 @@ class MeloAudioEngine {
               fadeMs
             );
           } catch (err) {
-            if (isSkyLevel(res.level || store.neteaseQuality) && isDecodeFailure(err, this.audio.error?.code)) {
+            if (isSkyLevel(resolvedLevel) && isDecodeFailure(err, this.audio.error?.code)) {
               if (await this.fallbackFromSky(track, seq, resumeSec, fadeMs)) return;
               store.showToast('沉浸环绕声无法解码，且无可用降级音质');
             }
             throw err;
           }
-          if (isSkyLevel(res.level || store.neteaseQuality)) this.watchSkyStall(track, seq);
+          if (isSkyLevel(resolvedLevel)) this.watchSkyStall(track, seq);
           return;
         }
         if (store.autoLxFallback && store.activeLxSourceId) {
@@ -2038,7 +2145,7 @@ class MeloAudioEngine {
                 interval: track.durationMs,
               },
             });
-            const badge = resolveQualityBadge({ level: lxRes.quality });
+            const badge = resolveQualityBadge({ level: lxRes.quality, url: lxRes.url });
             await this.startStreamAt(
               lxRes.url,
               {
@@ -2059,15 +2166,23 @@ class MeloAudioEngine {
           } catch {}
         }
         if (res.url) {
-          const badge = resolveQualityBadge({ level: res.level, bitrateKbps: res.bitrate });
+          const badge = resolveQualityBadge({
+            level: res.level,
+            format: res.type,
+            bitrateKbps: res.bitrate,
+            url: res.url,
+          });
+          const detail = [res.type ? res.type.toUpperCase() : '', res.bitrate ? `${res.bitrate} kbps` : '']
+            .filter(Boolean)
+            .join(' · ');
           await this.startStreamAt(
             res.url,
             {
               sourceName: res.isTrial ? '网易云·试听' : '网易云',
               badgeLabel: badge.label,
               badgeTier: badge.tier,
-              detailText: res.bitrate ? `${res.bitrate}kbps` : '',
-              level: res.level || store.neteaseQuality,
+              detailText: detail,
+              level: res.level || inferLevelFromTier(badge.tier),
               activeEngine: 'netease',
             },
             seq,
@@ -2107,10 +2222,15 @@ class MeloAudioEngine {
         const res = await neteaseApi.songUrl(track.rawId, level);
         if (!res.url) throw new Error('该音质暂不可用');
         const badge = resolveQualityBadge({
-          level: res.level || level,
+          level: res.level,
           format: res.type,
           bitrateKbps: res.bitrate,
+          url: res.url,
         });
+        const detail = [res.type ? res.type.toUpperCase() : '', res.bitrate ? `${res.bitrate} kbps` : '']
+          .filter(Boolean)
+          .join(' · ');
+        const resolvedLevel = res.level || inferLevelFromTier(badge.tier);
         try {
           await this.startStreamAt(
             res.url,
@@ -2118,20 +2238,20 @@ class MeloAudioEngine {
               ...meta,
               badgeLabel: badge.label,
               badgeTier: badge.tier,
-              detailText: res.bitrate ? `${res.bitrate}kbps` : '',
-              level: res.level || level,
+              detailText: detail,
+              level: resolvedLevel,
             },
             seq,
             resumeSec
           );
         } catch (err) {
-          if (isSkyLevel(res.level || level) && isDecodeFailure(err, this.audio.error?.code)) {
+          if (isSkyLevel(resolvedLevel) && isDecodeFailure(err, this.audio.error?.code)) {
             if (await this.fallbackFromSky(track, seq, resumeSec)) return;
           }
           throw err;
         }
-        if (isSkyLevel(res.level || level)) this.watchSkyStall(track, seq);
-        store.showToast(`已切换音质：${badge.label} ${res.bitrate ? `${res.bitrate}kbps` : ''}`);
+        if (isSkyLevel(resolvedLevel)) this.watchSkyStall(track, seq);
+        store.showToast(`已切换音质：${badge.label} ${res.bitrate ? `${res.bitrate} kbps` : ''}`);
         return;
       }
 
@@ -2150,7 +2270,7 @@ class MeloAudioEngine {
             interval: track.durationMs,
           },
         });
-        const badge = resolveQualityBadge({ level: lxRes.quality });
+        const badge = resolveQualityBadge({ level: lxRes.quality, url: lxRes.url });
         await this.startStreamAt(
           lxRes.url,
           {
@@ -2228,18 +2348,22 @@ class MeloAudioEngine {
         const res = await neteaseApi.songUrl(rawId, store.neteaseQuality);
         if (!res.url) throw new Error('网易云无可用播链');
         const badge = resolveQualityBadge({
-          level: res.level || store.neteaseQuality,
+          level: res.level,
           format: res.type,
           bitrateKbps: res.bitrate,
+          url: res.url,
         });
+        const detail = [res.type ? res.type.toUpperCase() : '', res.bitrate ? `${res.bitrate} kbps` : '']
+          .filter(Boolean)
+          .join(' · ');
         await this.startStreamAt(
           res.url,
           {
             sourceName: '网易云',
             badgeLabel: badge.label,
             badgeTier: badge.tier,
-            detailText: res.bitrate ? `${res.bitrate}kbps` : '',
-            level: res.level || store.neteaseQuality,
+            detailText: detail,
+            level: res.level || inferLevelFromTier(badge.tier),
             activeEngine: 'netease',
           },
           seq,
@@ -2264,7 +2388,7 @@ class MeloAudioEngine {
             interval: track.durationMs,
           },
         });
-        const badge = resolveQualityBadge({ level: lxRes.quality });
+        const badge = resolveQualityBadge({ level: lxRes.quality, url: lxRes.url });
         await this.startStreamAt(
           lxRes.url,
           {
@@ -2388,7 +2512,7 @@ class MeloAudioEngine {
 
     // Guest DJ: auto-extend queue when reaching the last track
     if (store.guestDjMode !== 'off' && store.currentIndex >= store.queue.length - 2) {
-      this.maybeAppendGuestDjTracks();
+      this.maybeAppendAutoplayTracks().catch(() => {});
     }
 
     // Personal FM: silently replenish before reaching the tail
@@ -2569,7 +2693,7 @@ class MeloAudioEngine {
 
     // Guest DJ: auto-extend queue when reaching the last track
     if (store.guestDjMode !== 'off' && store.currentIndex >= store.queue.length - 2) {
-      this.maybeAppendGuestDjTracks();
+      this.maybeAppendAutoplayTracks().catch(() => {});
     }
 
     if (store.playMode === 'shuffle' && store.queue.length > 1) {

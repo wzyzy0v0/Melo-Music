@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Button, Tooltip } from '@fluentui/react-components';
+import React, { useState } from 'react';
+import { Tooltip } from '@fluentui/react-components';
 import {
   ArrowRepeat120Regular,
   ArrowRepeatAll20Regular,
@@ -11,27 +11,20 @@ import {
   Heart20Regular,
   MusicNote220Regular,
   Next20Filled,
-  Pause20Filled,
-  Play20Filled,
+  Pause24Filled,
+  Play24Filled,
   Previous20Filled,
   Speaker220Regular,
   SpeakerMute20Regular,
   TextBulletListLtr20Regular,
-  TextQuote20Regular,
 } from '@fluentui/react-icons';
-import { neteaseApi } from '../services/api';
 import { audioEngine } from '../services/audioEngine';
+import { formatCommentBadge, useTrackCommentCount } from '../services/commentCount';
 import { toggleLikeTrack } from '../services/trackActions';
 import { usePlayerStore } from '../store/playerStore';
 import { formatQualityWithKhz } from '../utils/quality';
 
-const commentCountCache = new Map<string, number>();
-
-export function formatCommentBadge(n: number): string {
-  if (!n || n <= 0) return '';
-  if (n < 10000) return String(n);
-  return `${Math.floor(n / 10000)}w+`;
-}
+export { formatCommentBadge };
 
 export function formatMs(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '0:00';
@@ -41,35 +34,69 @@ export function formatMs(ms: number): string {
   return `${min}:${sec.toString().padStart(2, '0')}`;
 }
 
-const PlayerProgressBar: React.FC = React.memo(() => {
+const TopEdgeProgressBar: React.FC = React.memo(() => {
   const currentTimeMs = usePlayerStore((s) => s.currentTimeMs);
   const durationMs = usePlayerStore((s) => s.durationMs);
   const hasTrack = usePlayerStore((s) => Boolean(s.currentTrack));
+  const [hoverPct, setHoverPct] = useState<number | null>(null);
+  const [dragMs, setDragMs] = useState<number | null>(null);
+
+  const shownMs = dragMs !== null ? dragMs : currentTimeMs;
   const safeDur = Math.max(durationMs, 1);
-  const pct = durationMs > 0 ? Math.min(100, (currentTimeMs / durationMs) * 100) : 0;
+  const pct = durationMs > 0 ? Math.min(100, (shownMs / durationMs) * 100) : 0;
 
   return (
-    <div className="win-progress-row">
-      <span>{formatMs(currentTimeMs)}</span>
-      <div className="win-capsule-slider">
-        <div className="win-capsule-rail">
-          <div className="win-capsule-fill" style={{ width: `${pct}%` }} />
-        </div>
-        <input
-          type="range"
-          className="win-capsule-input"
-          aria-label="播放进度"
-          min={0}
-          max={safeDur}
-          value={Math.min(currentTimeMs, safeDur)}
-          onChange={(e) => audioEngine.seek(Number(e.target.value))}
-          disabled={!hasTrack}
-        />
+    <div
+      className="win-top-seek"
+      onMouseMove={(e) => {
+        if (!hasTrack) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        setHoverPct(ratio * 100);
+      }}
+      onMouseLeave={() => setHoverPct(null)}
+    >
+      <div className="win-top-seek-rail">
+        <div className="win-top-seek-fill" style={{ width: `${pct}%` }} />
       </div>
-      <span>{formatMs(durationMs)}</span>
+      {hasTrack && hoverPct !== null && (
+        <span
+          className="win-top-seek-tip"
+          style={{ left: `${Math.max(3, Math.min(97, hoverPct))}%` }}
+        >
+          {formatMs((hoverPct / 100) * safeDur)}
+        </span>
+      )}
+      <input
+        type="range"
+        className="win-top-seek-input"
+        aria-label="播放进度"
+        min={0}
+        max={safeDur}
+        value={Math.min(shownMs, safeDur)}
+        onChange={(e) => setDragMs(Number(e.target.value))}
+        onMouseUp={(e) => {
+          const val = Number((e.target as HTMLInputElement).value);
+          setDragMs(null);
+          audioEngine.seek(val);
+        }}
+        onTouchEnd={(e) => {
+          const val = Number((e.target as HTMLInputElement).value);
+          setDragMs(null);
+          audioEngine.seek(val);
+        }}
+        disabled={!hasTrack}
+      />
     </div>
   );
 });
+
+const LyricsCaptionIcon: React.FC = () => (
+  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round">
+    <rect x="3.5" y="4.5" width="17" height="15" rx="3.5" />
+    <path d="M7.5 10h9M7.5 14h5.5" />
+  </svg>
+);
 
 export const PlayerBar: React.FC = () => {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
@@ -93,36 +120,7 @@ export const PlayerBar: React.FC = () => {
   const sidecarOnline = usePlayerStore((s) => s.sidecarOnline);
   const showToast = usePlayerStore((s) => s.showToast);
 
-  const [commentTotal, setCommentTotal] = useState(0);
-
-  useEffect(() => {
-    if (!currentTrack || !sidecarOnline) {
-      setCommentTotal(0);
-      return;
-    }
-    const cached = commentCountCache.get(currentTrack.id);
-    if (cached !== undefined) {
-      setCommentTotal(cached);
-      return;
-    }
-    let cancelled = false;
-    const rawId = currentTrack.source === 'netease' ? currentTrack.rawId : undefined;
-    const keyword = `${currentTrack.title} ${currentTrack.artist.split('/')[0] || ''}`.trim();
-    setCommentTotal(0);
-    neteaseApi
-      .songComments({ id: rawId, keyword, limit: 1, offset: 0 })
-      .then((res) => {
-        const count = Number(res?.total || 0);
-        commentCountCache.set(currentTrack.id, count);
-        if (!cancelled) setCommentTotal(count);
-      })
-      .catch(() => {
-        if (!cancelled) setCommentTotal(0);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [currentTrack?.id, sidecarOnline]);
+  const commentTotal = useTrackCommentCount(currentTrack, sidecarOnline);
 
   const playModeTitle =
     playMode === 'shuffle'
@@ -152,70 +150,70 @@ export const PlayerBar: React.FC = () => {
           .map((name) => ({ id: undefined, name }))
     : [];
 
+  const fullQualityText = activePlaybackMeta
+    ? formatQualityWithKhz(activePlaybackMeta, currentTrack)
+    : '';
+  const shortQualityLabel = activePlaybackMeta?.badgeLabel || '';
+
   return (
     <div className="win-playerbar-wrap">
       <footer className="win-playerbar">
-      {/* Left: Cover + Track info + SQ/HQ/Hi-Res badge */}
-      <div className="win-playerbar-track">
-        <div
-          className="win-playerbar-cover-wrap"
-          onClick={() => currentTrack && setFullPlayerOpen(true)}
-          title="展开播放页"
-        >
-          {currentTrack?.coverUrl ? (
-            <img src={currentTrack.coverUrl} alt={currentTrack.title} />
-          ) : (
-            <div
-              style={{
-                width: '100%',
-                height: '100%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: 'var(--win-text-secondary)',
-              }}
-            >
-              <MusicNote220Regular />
-            </div>
-          )}
-          {currentTrack && (
-            <div className="win-playerbar-cover-overlay">
-              <ChevronUp20Regular />
-            </div>
-          )}
-        </div>
+        <TopEdgeProgressBar />
 
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-            <span
-              className="win-ellipsis"
-              style={{ fontSize: 13.5, fontWeight: 600, cursor: currentTrack ? 'pointer' : 'default' }}
-              onClick={() => currentTrack && setFullPlayerOpen(true)}
-            >
-              {currentTrack ? currentTrack.title : '未在播放'}
-            </span>
-            {activePlaybackMeta && (
-              <span
-                className={`q-badge ${activePlaybackMeta.badgeTier}`}
-                style={{ flexShrink: 0, fontSize: 10, padding: '1px 5px', borderRadius: 4, cursor: 'pointer' }}
-                title="点击查看音频信号链路 (Signal Path)"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  usePlayerStore.getState().setSignalPathModalOpen(true);
-                }}
-              >
-                {formatQualityWithKhz(activePlaybackMeta, currentTrack)}
-              </span>
+        {/* Left: Clean Cover + Title + Frameless Micro Quality + Artist */}
+        <div className="win-playerbar-track">
+          <div
+            className="win-playerbar-cover-wrap"
+            onClick={() => currentTrack && setFullPlayerOpen(true)}
+            title="展开播放页"
+          >
+            {currentTrack?.coverUrl ? (
+              <img src={currentTrack.coverUrl} alt={currentTrack.title} />
+            ) : (
+              <div className="win-playerbar-cover-fallback">
+                <MusicNote220Regular />
+              </div>
+            )}
+            {currentTrack && (
+              <div className="win-playerbar-cover-overlay">
+                <ChevronUp20Regular />
+              </div>
             )}
           </div>
 
-          <div
-            className="win-ellipsis"
-            style={{ fontSize: 12, color: 'var(--win-text-secondary)', marginTop: 2 }}
-          >
-            {currentTrack ? (
-              <>
-                {artistList.map((ar, i) => (
+          <div className="win-playerbar-meta">
+            <div className="win-playerbar-title-row">
+              <span
+                className="win-ellipsis win-playerbar-title"
+                style={{ cursor: currentTrack ? 'pointer' : 'default' }}
+                onClick={() => currentTrack && setFullPlayerOpen(true)}
+              >
+                {currentTrack ? currentTrack.title : '未在播放'}
+              </span>
+              {shortQualityLabel && (
+                <Tooltip
+                  content={`${fullQualityText || shortQualityLabel}${
+                    activePlaybackMeta?.sourceName ? ` · ${activePlaybackMeta.sourceName}` : ''
+                  }（点击查看信号链路）`}
+                  relationship="label"
+                >
+                  <button
+                    type="button"
+                    className={`win-meta-tag tier-${activePlaybackMeta?.badgeTier || 'std'}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      usePlayerStore.getState().setSignalPathModalOpen(true);
+                    }}
+                  >
+                    {shortQualityLabel}
+                  </button>
+                </Tooltip>
+              )}
+            </div>
+
+            <div className="win-ellipsis win-playerbar-artist">
+              {currentTrack ? (
+                artistList.map((ar, i) => (
                   <React.Fragment key={`${ar.name}_${i}`}>
                     {i > 0 && ' / '}
                     <span
@@ -233,225 +231,210 @@ export const PlayerBar: React.FC = () => {
                       {ar.name}
                     </span>
                   </React.Fragment>
-                ))}
-                {currentTrack.album && (
-                  <>
-                    {' - '}
-                    <span
-                      className="win-link-text"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openDetail({
-                          type: 'album',
-                          id: currentTrack.albumId,
-                          name: currentTrack.album,
-                          source: currentTrack.source,
-                        });
-                      }}
-                    >
-                      {currentTrack.album}
-                    </span>
-                  </>
-                )}
-                {activePlaybackMeta && (
-                  <span style={{ opacity: 0.8 }}>
-                    {' · '}
-                    {activePlaybackMeta.sourceName}
-                    {activePlaybackMeta.detailText ? ` ${activePlaybackMeta.detailText}` : ''}
-                  </span>
-                )}
-              </>
-            ) : (
-              'Melo'
-            )}
+                ))
+              ) : (
+                'Melo'
+              )}
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* Center: Playback controls & progress */}
-      <div className="win-playerbar-center">
-        <div className="win-playerbar-buttons">
+        {/* Center: Frameless Balanced Transport Controls (Temperament 1) */}
+        <div className="win-playerbar-center">
+          <div className="win-playerbar-buttons">
+            <Tooltip
+              content={isLiked ? '取消喜欢（右键选歌单）' : '喜欢（右键选歌单）'}
+              relationship="label"
+            >
+              <button
+                type="button"
+                className={`win-ghost-btn ${isLiked ? 'is-liked' : ''}`}
+                disabled={!currentTrack}
+                onClick={() => currentTrack && toggleLikeTrack(currentTrack)}
+                onContextMenu={(e) => {
+                  if (!currentTrack) return;
+                  e.preventDefault();
+                  openPlaylistPicker(currentTrack);
+                }}
+                aria-label={isLiked ? '取消喜欢' : '喜欢'}
+              >
+                {isLiked ? <Heart20Filled /> : <Heart20Regular />}
+              </button>
+            </Tooltip>
+
+            <button
+              type="button"
+              className="win-ghost-btn"
+              onClick={() => audioEngine.previous()}
+              disabled={!currentTrack}
+              title="上一首"
+              aria-label="上一首"
+            >
+              <Previous20Filled />
+            </button>
+
+            <button
+              type="button"
+              className="win-play-bare"
+              onClick={() => audioEngine.togglePlay()}
+              disabled={!currentTrack || isLoadingTrack}
+              title={isPlaying ? '暂停' : '播放'}
+              aria-label={isPlaying ? '暂停' : '播放'}
+            >
+              {isPlaying ? <Pause24Filled /> : <Play24Filled />}
+            </button>
+
+            <button
+              type="button"
+              className="win-ghost-btn"
+              onClick={() => audioEngine.next()}
+              disabled={!currentTrack}
+              title="下一首"
+              aria-label="下一首"
+            >
+              <Next20Filled />
+            </button>
+
+            <Tooltip content={playModeTitle} relationship="label">
+              <button
+                type="button"
+                className={`win-ghost-btn ${playMode !== 'sequence' ? 'is-active' : ''}`}
+                onClick={cyclePlayMode}
+                aria-label={playModeTitle}
+              >
+                {playModeIcon}
+              </button>
+            </Tooltip>
+          </div>
+        </div>
+
+        {/* Right: Lyrics + Frameless Comment Count + Queue + Volume */}
+        <div className="win-playerbar-right">
           <Tooltip
-            content={isLiked ? '取消喜欢（右键选目标歌单）' : '喜欢（右键选目标歌单）'}
+            content={
+              desktopLyrics.enabled
+                ? `${
+                    desktopLyrics.mode === 'taskbar'
+                      ? '任务栏嵌入'
+                      : desktopLyrics.mode === 'dock-top'
+                      ? '顶部停靠栏'
+                      : desktopLyrics.mode === 'dock-bottom'
+                      ? '底部停靠栏'
+                      : desktopLyrics.mode === 'dock-left'
+                      ? '左侧停靠栏'
+                      : desktopLyrics.mode === 'dock-right'
+                      ? '右侧停靠栏'
+                      : desktopLyrics.mode === 'wallpaper'
+                      ? '桌面壁纸模式'
+                      : '桌面悬浮'
+                  }（右键切换模式）`
+                : '桌面 / 任务栏歌词（右键切换模式）'
+            }
             relationship="label"
           >
-            <Button
-              appearance="subtle"
-              size="small"
-              icon={isLiked ? <Heart20Filled /> : <Heart20Regular />}
-              disabled={!currentTrack}
-              onClick={() => currentTrack && toggleLikeTrack(currentTrack)}
+            <button
+              type="button"
+              className={`win-ghost-btn ${desktopLyrics.enabled ? 'is-active' : ''}`}
+              aria-label="桌面 / 状态栏歌词"
+              onClick={() => {
+                const nextEnabled = !desktopLyrics.enabled;
+                setDesktopLyrics({ enabled: nextEnabled });
+                if (nextEnabled) {
+                  audioEngine.pushDesktopLyricsTimeline();
+                }
+              }}
               onContextMenu={(e) => {
-                if (!currentTrack) return;
                 e.preventDefault();
-                openPlaylistPicker(currentTrack);
-              }}
-              style={{
-                color: isLiked ? '#e74856' : 'var(--win-text-secondary)',
-              }}
-            />
-          </Tooltip>
-
-          <Button
-            appearance="subtle"
-            size="small"
-            icon={<Previous20Filled />}
-            onClick={() => audioEngine.previous()}
-            disabled={!currentTrack}
-          />
-
-          <button
-            className="win-play-circle"
-            onClick={() => audioEngine.togglePlay()}
-            disabled={!currentTrack || isLoadingTrack}
-            title={isPlaying ? '暂停' : '播放'}
-          >
-            {isPlaying ? <Pause20Filled /> : <Play20Filled />}
-          </button>
-
-          <Button
-            appearance="subtle"
-            size="small"
-            icon={<Next20Filled />}
-            onClick={() => audioEngine.next()}
-            disabled={!currentTrack}
-          />
-
-          <Tooltip content={playModeTitle} relationship="label">
-            <Button
-              appearance="subtle"
-              size="small"
-              icon={playModeIcon}
-              onClick={cyclePlayMode}
-              style={{
-                color: playMode === 'sequence' ? 'var(--win-text-secondary)' : 'var(--win-accent)',
-              }}
-            />
-          </Tooltip>
-        </div>
-
-        <PlayerProgressBar />
-      </div>
-
-      {/* Right: Volume + Queue + Fullscreen */}
-      <div className="win-playerbar-right">
-        <Button
-          appearance="subtle"
-          size="small"
-          icon={muted || volume === 0 ? <SpeakerMute20Regular /> : <Speaker220Regular />}
-          onClick={() => audioEngine.toggleMute()}
-        />
-        <div className="win-capsule-slider" style={{ maxWidth: 88, flex: '0 0 84px' }}>
-          <div className="win-capsule-rail">
-            <div className="win-capsule-fill" style={{ width: `${(muted ? 0 : volume) * 100}%` }} />
-          </div>
-          <input
-            type="range"
-            className="win-capsule-input"
-            aria-label="音量"
-            min={0}
-            max={1}
-            step={0.01}
-            value={muted ? 0 : volume}
-            onChange={(e) => audioEngine.setVolume(Number(e.target.value))}
-          />
-        </div>
-        <Tooltip
-          content={
-            desktopLyrics.enabled
-              ? `${
-                  desktopLyrics.mode === 'taskbar'
-                    ? '任务栏嵌入'
-                    : desktopLyrics.mode === 'dock-top'
-                    ? '顶部停靠栏'
-                    : desktopLyrics.mode === 'dock-bottom'
-                    ? '底部停靠栏'
-                    : desktopLyrics.mode === 'dock-left'
-                    ? '左侧停靠栏'
-                    : desktopLyrics.mode === 'dock-right'
-                    ? '右侧停靠栏'
-                    : desktopLyrics.mode === 'wallpaper'
-                    ? '桌面壁纸模式'
-                    : '桌面悬浮'
-                }`
-              : '状态栏 / 桌面歌词'
-          }
-          relationship="label"
-        >
-          <button
-            className={`win-lyric-pill-btn ${desktopLyrics.enabled ? 'active' : ''}`}
-            aria-label="桌面 / 状态栏歌词"
-            onClick={() => {
-              const nextEnabled = !desktopLyrics.enabled;
-              setDesktopLyrics({ enabled: nextEnabled });
-              if (nextEnabled) {
+                const order: Array<
+                  | 'taskbar'
+                  | 'floating'
+                  | 'dock-top'
+                  | 'dock-bottom'
+                  | 'dock-left'
+                  | 'dock-right'
+                  | 'wallpaper'
+                > = [
+                  'taskbar',
+                  'floating',
+                  'dock-top',
+                  'dock-bottom',
+                  'dock-left',
+                  'dock-right',
+                  'wallpaper',
+                ];
+                const nextMode = order[(order.indexOf(desktopLyrics.mode) + 1) % order.length];
+                setDesktopLyrics({ enabled: true, mode: nextMode });
                 audioEngine.pushDesktopLyricsTimeline();
-              }
-            }}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              const order: Array<
-                | 'taskbar'
-                | 'floating'
-                | 'dock-top'
-                | 'dock-bottom'
-                | 'dock-left'
-                | 'dock-right'
-                | 'wallpaper'
-              > = [
-                'taskbar',
-                'floating',
-                'dock-top',
-                'dock-bottom',
-                'dock-left',
-                'dock-right',
-                'wallpaper',
-              ];
-              const nextMode = order[(order.indexOf(desktopLyrics.mode) + 1) % order.length];
-              setDesktopLyrics({ enabled: true, mode: nextMode });
-              audioEngine.pushDesktopLyricsTimeline();
-              const labels = {
-                taskbar: '任务栏嵌入',
-                floating: '桌面悬浮',
-                'dock-top': '顶部停靠栏',
-                'dock-bottom': '底部停靠栏',
-                'dock-left': '左侧停靠栏',
-                'dock-right': '右侧停靠栏',
-                wallpaper: '桌面壁纸模式',
-              };
-              showToast(`已切换为：${labels[nextMode]}`);
-            }}
-          >
-            <TextQuote20Regular />
-          </button>
-        </Tooltip>
-        <Tooltip content="评论与歌曲百科" relationship="label">
-          <span className="win-comment-btn-wrap">
-            <Button
-              appearance="subtle"
-              size="small"
-              icon={<Comment20Regular />}
+                const labels = {
+                  taskbar: '任务栏嵌入',
+                  floating: '桌面悬浮',
+                  'dock-top': '顶部停靠栏',
+                  'dock-bottom': '底部停靠栏',
+                  'dock-left': '左侧停靠栏',
+                  'dock-right': '右侧停靠栏',
+                  wallpaper: '桌面壁纸模式',
+                };
+                showToast(`已切换为：${labels[nextMode]}`);
+              }}
+            >
+              <LyricsCaptionIcon />
+            </button>
+          </Tooltip>
+
+          <Tooltip content="评论与歌曲百科" relationship="label">
+            <button
+              type="button"
+              className="win-comment-inline-btn"
               disabled={!currentTrack}
               onClick={() =>
                 currentTrack && usePlayerStore.getState().openSongInfo(currentTrack)
               }
+              aria-label={commentTotal > 0 ? `评论与百科（${commentTotal} 条）` : '评论与歌曲百科'}
+            >
+              <Comment20Regular />
+              {commentTotal > 0 && (
+                <span className="win-comment-inline-count">
+                  {formatCommentBadge(commentTotal)}
+                </span>
+              )}
+            </button>
+          </Tooltip>
+
+          <Tooltip content="播放队列" relationship="label">
+            <button
+              type="button"
+              className={`win-ghost-btn ${queueDrawerOpen ? 'is-active' : ''}`}
+              onClick={() => setQueueDrawerOpen(!queueDrawerOpen)}
+              aria-label="播放队列"
+            >
+              <TextBulletListLtr20Regular />
+            </button>
+          </Tooltip>
+
+          <button
+            type="button"
+            className="win-ghost-btn"
+            onClick={() => audioEngine.toggleMute()}
+            aria-label={muted ? '取消静音' : '静音'}
+          >
+            {muted || volume === 0 ? <SpeakerMute20Regular /> : <Speaker220Regular />}
+          </button>
+          <div className="win-capsule-slider" style={{ maxWidth: 76, flex: '0 0 72px' }}>
+            <div className="win-capsule-rail">
+              <div className="win-capsule-fill" style={{ width: `${(muted ? 0 : volume) * 100}%` }} />
+            </div>
+            <input
+              type="range"
+              className="win-capsule-input"
+              aria-label="音量"
+              min={0}
+              max={1}
+              step={0.01}
+              value={muted ? 0 : volume}
+              onChange={(e) => audioEngine.setVolume(Number(e.target.value))}
             />
-            {commentTotal > 0 && (
-              <span className="win-comment-badge" aria-label={`${commentTotal} 条评论`}>
-                {formatCommentBadge(commentTotal)}
-              </span>
-            )}
-          </span>
-        </Tooltip>
-        <Tooltip content="播放队列" relationship="label">
-          <Button
-            appearance={queueDrawerOpen ? 'secondary' : 'subtle'}
-            size="small"
-            icon={<TextBulletListLtr20Regular />}
-            onClick={() => setQueueDrawerOpen(!queueDrawerOpen)}
-          />
-        </Tooltip>
-      </div>
+          </div>
+        </div>
       </footer>
     </div>
   );

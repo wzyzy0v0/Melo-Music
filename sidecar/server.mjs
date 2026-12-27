@@ -336,6 +336,35 @@ app.get('/api/cache/has', (req, res) => {
   res.json({ cached: fs.existsSync(audioFile) });
 });
 
+app.post('/api/cache/check', (req, res) => {
+  const keys = Array.isArray(req.body?.keys) ? req.body.keys.slice(0, 500) : [];
+  const cachedKeys = [];
+  for (const rawKey of keys) {
+    const k = String(rawKey || '').trim();
+    if (!k) continue;
+    const hash = crypto.createHash('sha1').update(k).digest('hex');
+    if (fs.existsSync(path.join(AUDIO_CACHE_DIR, `${hash}.audio`))) {
+      cachedKeys.push(k);
+    }
+  }
+  res.json({ ok: true, cachedKeys });
+});
+
+app.post('/api/cache/prefetch', (req, res) => {
+  const cacheKey = String(req.body?.cacheKey || '').trim();
+  const url = String(req.body?.url || '').trim();
+  if (!cacheKey || !/^https?:\/\//i.test(url)) {
+    return res.status(400).json({ ok: false, cached: false });
+  }
+  const hash = crypto.createHash('sha1').update(cacheKey).digest('hex');
+  const audioFile = path.join(AUDIO_CACHE_DIR, `${hash}.audio`);
+  if (fs.existsSync(audioFile)) {
+    return res.json({ ok: true, cached: true });
+  }
+  triggerBackgroundAudioCache(cacheKey, url);
+  res.json({ ok: true, cached: false });
+});
+
 // Fail-closed allowlist for /api/local-audio: only files under directories the
 // client explicitly registered (local music folders, download dir) are served.
 // Registration is additive so independent callers do not clear each other.
@@ -369,20 +398,74 @@ app.get('/api/local-audio', (req, res) => {
   streamFileWithRange(realTarget, mime, req, res);
 });
 
+const COVER_CACHE_MAX_ENTRIES = 60;
+const COVER_CACHE_MAX_BYTES = 18 * 1024 * 1024;
+const COVER_CACHE_TTL_MS = 15 * 60 * 1000;
+const coverMemoryCache = new Map();
+let coverMemoryBytes = 0;
+
+function getCachedCover(url) {
+  const entry = coverMemoryCache.get(url);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    coverMemoryCache.delete(url);
+    coverMemoryBytes = Math.max(0, coverMemoryBytes - entry.buffer.length);
+    return null;
+  }
+  // Refresh LRU order
+  coverMemoryCache.delete(url);
+  coverMemoryCache.set(url, entry);
+  return entry;
+}
+
+function setCachedCover(url, buffer, contentType) {
+  if (!buffer || buffer.length === 0 || buffer.length > 4 * 1024 * 1024) return;
+  const prev = coverMemoryCache.get(url);
+  if (prev) {
+    coverMemoryCache.delete(url);
+    coverMemoryBytes = Math.max(0, coverMemoryBytes - prev.buffer.length);
+  }
+  while (
+    (coverMemoryCache.size >= COVER_CACHE_MAX_ENTRIES ||
+      coverMemoryBytes + buffer.length > COVER_CACHE_MAX_BYTES) &&
+    coverMemoryCache.size > 0
+  ) {
+    const oldestKey = coverMemoryCache.keys().next().value;
+    const oldest = coverMemoryCache.get(oldestKey);
+    coverMemoryCache.delete(oldestKey);
+    if (oldest) coverMemoryBytes = Math.max(0, coverMemoryBytes - oldest.buffer.length);
+  }
+  coverMemoryCache.set(url, {
+    buffer,
+    contentType: contentType || 'image/jpeg',
+    expiresAt: Date.now() + COVER_CACHE_TTL_MS,
+  });
+  coverMemoryBytes += buffer.length;
+}
+
 app.get('/api/cover-proxy', async (req, res) => {
   const url = String(req.query.url || '').trim();
   if (!/^https?:\/\//i.test(url)) {
     return res.status(400).end();
+  }
+  const cached = getCachedCover(url);
+  if (cached) {
+    applyCorsHeaders(req, res);
+    res.setHeader('Content-Type', cached.contentType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    return res.send(cached.buffer);
   }
   try {
     const result = await fetchSafeCoverImage(url);
     if (result.status !== 200 || !result.buffer) {
       return res.status(result.status || 502).end();
     }
+    setCachedCover(url, result.buffer, result.contentType || 'image/jpeg');
     applyCorsHeaders(req, res);
     res.setHeader('Content-Type', result.contentType || 'image/jpeg');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'public, max-age=600');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
     res.send(result.buffer);
   } catch (err) {
     const msg = String(err?.message || '');

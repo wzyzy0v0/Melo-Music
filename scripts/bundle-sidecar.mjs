@@ -44,6 +44,32 @@ if (!fs.existsSync(ncmPkgDir)) {
 const staticNeteasePlugin = {
   name: 'static-netease-api',
   setup(build) {
+    // Strip unused heavy dependencies pulled in transitively by song_url_v1 / request.js
+    build.onResolve({ filter: /^@neteasecloudmusicapienhanced\/unblockmusic-utils$/ }, () => ({
+      path: 'stub:unblockmusic-utils',
+      namespace: 'melo-stub',
+    }));
+    build.onResolve({ filter: /^(dotenv|@dotenvx\/dotenvx)$/ }, () => ({
+      path: 'stub:dotenv',
+      namespace: 'melo-stub',
+    }));
+    build.onResolve({ filter: /^pac-proxy-agent$/ }, () => ({
+      path: 'stub:pac-proxy-agent',
+      namespace: 'melo-stub',
+    }));
+    build.onLoad({ filter: /^stub:unblockmusic-utils$/, namespace: 'melo-stub' }, () => ({
+      contents: `module.exports = { matchID: async () => ({ data: {} }) };`,
+      loader: 'js',
+    }));
+    build.onLoad({ filter: /^stub:dotenv$/, namespace: 'melo-stub' }, () => ({
+      contents: `module.exports = { config: () => ({ parsed: {} }), parse: () => ({}) };`,
+      loader: 'js',
+    }));
+    build.onLoad({ filter: /^stub:pac-proxy-agent$/, namespace: 'melo-stub' }, () => ({
+      contents: `module.exports = { PacProxyAgent: class PacProxyAgent {} };`,
+      loader: 'js',
+    }));
+
     build.onResolve({ filter: /^@neteasecloudmusicapienhanced\/api$/ }, () => ({
       path: 'virtual:netease-api-static',
       namespace: 'melo-virtual',
@@ -54,10 +80,18 @@ const staticNeteasePlugin = {
         `const fs = require('node:fs');`,
         `const path = require('node:path');`,
         `const tmpPath = require('node:os').tmpdir();`,
-        `const { cookieToJson } = require(${JSON.stringify(path.join(ncmPkgDir, 'util', 'index.js'))});`,
-        `const anonymousTokenPath = path.resolve(tmpPath, 'anonymous_token');`,
-        `if (!fs.existsSync(anonymousTokenPath)) { fs.writeFileSync(anonymousTokenPath, '', 'utf-8'); }`,
-        `const requestModule = require(${JSON.stringify(path.join(ncmPkgDir, 'util', 'request.js'))});`,
+        `let _cookieToJson = null;`,
+        `let _requestModule = null;`,
+        `let _anonReady = false;`,
+        `function ensureReady() {`,
+        `  if (!_anonReady) {`,
+        `    _anonReady = true;`,
+        `    const p = path.resolve(tmpPath, 'anonymous_token');`,
+        `    if (!fs.existsSync(p)) { try { fs.writeFileSync(p, '', 'utf-8'); } catch {} }`,
+        `  }`,
+        `  if (!_cookieToJson) _cookieToJson = require(${JSON.stringify(path.join(ncmPkgDir, 'util', 'index.js'))}).cookieToJson;`,
+        `  if (!_requestModule) _requestModule = require(${JSON.stringify(path.join(ncmPkgDir, 'util', 'request.js'))});`,
+        `}`,
         `const api = {};`,
       ];
 
@@ -67,7 +101,7 @@ const staticNeteasePlugin = {
           throw new Error(`NetEase module not found: ${modPath}`);
         }
         lines.push(
-          `{ const mod = require(${JSON.stringify(modPath)}); api[${JSON.stringify(fn)}] = function(data = {}) { const cookie = typeof data.cookie === 'string' ? cookieToJson(data.cookie) : data.cookie; return mod({ ...data, cookie }, requestModule); }; }`
+          `{ let _mod = null; api[${JSON.stringify(fn)}] = function(data = {}) { ensureReady(); if (!_mod) _mod = require(${JSON.stringify(modPath)}); const cookie = typeof data.cookie === 'string' ? _cookieToJson(data.cookie) : data.cookie; return _mod({ ...data, cookie }, _requestModule); }; }`
         );
       }
 

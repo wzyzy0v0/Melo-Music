@@ -6,16 +6,16 @@ import { getTermsAcceptedVersionNative, initSidecarToken } from './services/api'
 import { usePlayerStore } from './store/playerStore';
 import './styles/winui3.css';
 
-Promise.all([initSidecarToken(), getTermsAcceptedVersionNative()])
-  .then(([, nativeTermsVer]) => {
-    if (nativeTermsVer === CURRENT_TERMS_VERSION) {
-      usePlayerStore.setState({ termsAccepted: true, termsModalOpen: false });
-    }
-  })
-  .finally(() => {
-    ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
-      <React.StrictMode>
-        <App />
-      </React.StrictMode>
-    );
-  });
+// Warm native sidecar token and terms state in parallel without blocking first React paint
+void initSidecarToken();
+void getTermsAcceptedVersionNative().then((nativeTermsVer) => {
+  if (nativeTermsVer === CURRENT_TERMS_VERSION) {
+    usePlayerStore.setState({ termsAccepted: true, termsModalOpen: false });
+  }
+});
+
+ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+);

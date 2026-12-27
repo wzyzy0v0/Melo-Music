@@ -49,6 +49,7 @@ import { formatKeyboardShortcutEvent } from '../../utils/smartPlaylists';
 import { MeloLogo } from '../MeloLogo';
 import { DesktopLyricsView } from './DesktopLyricsView';
 import { AdvancedAudioAndRemoteSection } from '../settings/AdvancedAudioAndRemoteSection';
+import { APP_VERSION, UPDATE_REPO, checkLatestRelease } from '../../services/updater';
 import {
   AudioCacheIcon,
   AudioOutputDeviceIcon,
@@ -61,8 +62,6 @@ import {
   StorageGaugeIcon,
 } from '../icons/CustomIcons';
 
-const APP_VERSION = '1.2.4';
-
 const OPEN_SOURCE_CREDITS: Array<{ name: string; url: string }> = [
   { name: 'Tauri 2', url: 'https://github.com/tauri-apps/tauri' },
   { name: 'Fluent UI', url: 'https://github.com/microsoft/fluentui' },
@@ -72,6 +71,7 @@ const OPEN_SOURCE_CREDITS: Array<{ name: string; url: string }> = [
   { name: 'window-vibrancy', url: 'https://github.com/tauri-apps/window-vibrancy' },
   { name: 'SaltUI', url: 'https://github.com/Moriafly/SaltUI' },
   { name: 'AMLL Lyric', url: 'https://github.com/amll-dev/applemusic-like-lyrics' },
+  { name: 'AMLL TTML Database', url: 'https://github.com/amll-dev/amll-ttml-db' },
   { name: 'NeteaseCloudMusicApiEnhanced', url: 'https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced' },
   { name: 'LX Music', url: 'https://github.com/lyswhut/lx-music-desktop' },
   { name: 'LRCLIB', url: 'https://github.com/tranxuanthang/lrclib' },
@@ -88,20 +88,6 @@ const OPEN_SOURCE_CREDITS: Array<{ name: string; url: string }> = [
   { name: 'Reqwest', url: 'https://github.com/seanmonstar/reqwest' },
   { name: 'Express', url: 'https://github.com/expressjs/express' },
 ];
-
-function compareSemver(a: string, b: string): number {
-  const [coreA, preA = ''] = a.replace(/^v/i, '').split('-');
-  const [coreB, preB = ''] = b.replace(/^v/i, '').split('-');
-  const pa = coreA.split('.').map((n) => parseInt(n, 10) || 0);
-  const pb = coreB.split('.').map((n) => parseInt(n, 10) || 0);
-  for (let i = 0; i < 3; i++) {
-    const diff = (pa[i] || 0) - (pb[i] || 0);
-    if (diff !== 0) return diff;
-  }
-  if (!preA && preB) return 1;
-  if (preA && !preB) return -1;
-  return preA.localeCompare(preB, undefined, { numeric: true });
-}
 
 interface SettingsCardProps {
   icon?: React.ReactNode;
@@ -515,31 +501,26 @@ export const SettingsView: React.FC = () => {
   };
 
   const handleCheckUpdate = async () => {
-    const repo = 'wzyzy0v0/Melo-Music';
     setCheckingUpdate(true);
     setUpdateResult(null);
     try {
-      const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-        headers: { Accept: 'application/vnd.github+json' },
-      });
-      if (res.status === 404) {
-        setUpdateResult({ status: 'latest', text: `当前已是最新版本 v${APP_VERSION}（仓库暂无已发布 Release）` });
-        return;
-      }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const latestTag = String(data.tag_name || '');
-      if (latestTag && compareSemver(latestTag, APP_VERSION) > 0) {
+      const info = await checkLatestRelease();
+      if (!info) throw new Error('未获取到版本信息');
+      if (info.hasUpdate) {
         setUpdateResult({
           status: 'available',
-          text: `发现新版本 ${latestTag}`,
-          url: data.html_url || `https://github.com/${repo}/releases`,
+          text: `发现新版本 ${info.version}（当前 v${APP_VERSION}）`,
+          url: info.downloadUrl || info.releaseUrl,
         });
       } else {
         setUpdateResult({ status: 'latest', text: `当前已是最新版本 v${APP_VERSION}` });
       }
     } catch (err: any) {
-      setUpdateResult({ status: 'error', text: `检查更新失败：${err?.message || '网络异常'}` });
+      setUpdateResult({
+        status: 'error',
+        text: `检查更新失败：${err?.message || '网络异常'}`,
+        url: `https://github.com/${UPDATE_REPO}/releases`,
+      });
     } finally {
       setCheckingUpdate(false);
     }

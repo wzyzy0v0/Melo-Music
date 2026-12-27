@@ -60,8 +60,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GWLP_HWNDPARENT, GWLP_USERDATA, GWL_EXSTYLE, GWL_STYLE, HTCAPTION, HTCLIENT, HWND_BOTTOM,
     HWND_NOTOPMOST, HWND_TOPMOST, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
-    SW_SHOWNOACTIVATE, ULW_ALPHA, WM_APP, WM_DESTROY, WM_EXITSIZEMOVE, WM_HOTKEY,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_TIMER,
+    SW_SHOWNOACTIVATE, ULW_ALPHA, WM_APP, WM_DESTROY, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
+    WM_HOTKEY, WM_LBUTTONUP, WM_MOVE, WM_MOUSEMOVE, WM_NCHITTEST, WM_NCMOUSELEAVE,
+    WM_NCMOUSEMOVE, WM_TIMER,
     WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP,
 };
@@ -130,6 +131,7 @@ struct WindowState {
     height: i32,
     pos_x: i32,
     pos_y: i32,
+    is_dragging: bool,
     hidden_by_fullscreen: bool,
     env_is_light: bool,
     hotkeys_registered: bool,
@@ -768,7 +770,7 @@ impl WindowState {
                             }
                         } else {
                             self.paused_since = None;
-                            if self.config.enabled && !self.hidden_by_fullscreen {
+                            if self.config.enabled && !self.hidden_by_fullscreen && !self.is_dragging {
                                 unsafe {
                                     if self.attached_to_taskbar {
                                         let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
@@ -1030,17 +1032,35 @@ unsafe extern "system" fn wnd_proc(
                     state.render();
                 }
             }
+            WM_ENTERSIZEMOVE => {
+                state.is_dragging = true;
+            }
+            WM_MOVE => {
+                if state.is_dragging
+                    && !state.attached_to_taskbar
+                    && state.config.mode == "floating"
+                {
+                    let mut r = RECT::default();
+                    if GetWindowRect(hwnd, &mut r).is_ok() {
+                        state.pos_x = r.left;
+                        state.pos_y = r.top;
+                    }
+                }
+            }
             WM_EXITSIZEMOVE => {
-                let mut r = RECT::default();
-                if GetWindowRect(hwnd, &mut r).is_ok() {
-                    state.pos_x = r.left;
-                    state.pos_y = r.top;
-                    state.config.floating_x = Some(r.left);
-                    state.config.floating_y = Some(r.top);
-                    let _ = state.app.emit(
-                        "desktop-lyrics-moved",
-                        serde_json::json!({ "x": r.left, "y": r.top }),
-                    );
+                state.is_dragging = false;
+                if !state.attached_to_taskbar && state.config.mode == "floating" {
+                    let mut r = RECT::default();
+                    if GetWindowRect(hwnd, &mut r).is_ok() {
+                        state.pos_x = r.left;
+                        state.pos_y = r.top;
+                        state.config.floating_x = Some(r.left);
+                        state.config.floating_y = Some(r.top);
+                        let _ = state.app.emit(
+                            "desktop-lyrics-moved",
+                            serde_json::json!({ "x": r.left, "y": r.top }),
+                        );
+                    }
                 }
             }
             WM_DESTROY => {
@@ -1130,6 +1150,7 @@ pub fn run_lyrics_window(
             height: 44,
             pos_x: 0,
             pos_y: 0,
+            is_dragging: false,
             hidden_by_fullscreen: false,
             env_is_light: is_system_taskbar_light(),
             hotkeys_registered: false,

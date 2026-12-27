@@ -12,6 +12,7 @@ import {
   getSidecarStatus,
   getSmtcStatus,
   getSystemTheme,
+  initSidecarToken,
   isTauri,
   lxApi,
   neteaseApi,
@@ -37,6 +38,7 @@ import { Sidebar } from './components/Sidebar';
 import { PlayerBar } from './components/PlayerBar';
 import { TrackContextMenu } from './components/TrackContextMenu';
 import { TermsModal } from './components/TermsModal';
+import { UpdateBanner } from './components/UpdateBanner';
 import { HomeView } from './components/views/HomeView';
 
 const TagEditorModal = lazy(() =>
@@ -261,11 +263,9 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    // Dismiss instant HTML splash smoothly once first paint is ready
+    // Dismiss instant HTML splash on first painted frame
     const rafId = requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        (window as unknown as { __hideMeloSplash?: () => void }).__hideMeloSplash?.();
-      });
+      (window as unknown as { __hideMeloSplash?: () => void }).__hideMeloSplash?.();
     });
 
     audioEngine.init();
@@ -298,12 +298,21 @@ export const App: React.FC = () => {
 
     // Fast backoff handshake with Node sidecar
     let cancelled = false;
-    const delays = [100, 150, 220, 320, 450, 600, 750, 800, 800, 800];
+    const delays = [20, 35, 50, 80, 120, 180, 260, 400, 600, 800];
     const connectSidecar = async () => {
       for (let i = 0; !cancelled && i < delays.length; i++) {
         const ok = await checkSidecarHealth();
         if (ok) {
+          await initSidecarToken();
           setSidecarOnline(true);
+          audioEngine.reloadCurrentTrackLyrics();
+          const cachedProfile = usePlayerStore.getState().neteaseProfile;
+          if (cachedProfile?.userId) {
+            neteaseApi
+              .userPlaylists(cachedProfile.userId)
+              .then((pls) => usePlayerStore.getState().setNeteasePlaylists(pls))
+              .catch(() => {});
+          }
           neteaseApi
             .getAccount()
             .then((acc) => {
@@ -313,10 +322,12 @@ export const App: React.FC = () => {
                   .likeList(acc.profile.userId)
                   .then((r) => mergeNeteaseLikes(r.ids || []))
                   .catch(() => {});
-                neteaseApi
-                  .userPlaylists(acc.profile.userId)
-                  .then((pls) => usePlayerStore.getState().setNeteasePlaylists(pls))
-                  .catch(() => {});
+                if (acc.profile.userId !== cachedProfile?.userId) {
+                  neteaseApi
+                    .userPlaylists(acc.profile.userId)
+                    .then((pls) => usePlayerStore.getState().setNeteasePlaylists(pls))
+                    .catch(() => {});
+                }
               }
             })
             .catch(() => {});
@@ -471,6 +482,7 @@ export const App: React.FC = () => {
             </Suspense>
             <TrackContextMenu />
             <TermsModal />
+            <UpdateBanner />
           </>
         )}
 

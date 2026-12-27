@@ -553,73 +553,12 @@ export const CrossPlaylistsView: React.FC = () => {
           </div>
         </div>
 
-        {selectedPlaylist.tracks.length === 0 ? (
-          <div className="win-card" style={{ textAlign: 'center', padding: 36, opacity: 0.72 }}>
-            歌单里还没有歌曲，可以在任意页面右键歌曲添加到这里。
-          </div>
-        ) : (
-          <div className="win-track-list">
-            {selectedPlaylist.tracks.map((track, idx) => {
-              const active = currentTrack?.id === track.id;
-              return (
-                <div
-                  key={`${track.id}_${idx}`}
-                  className={`win-track-row ${active ? 'active' : ''}`}
-                  onDoubleClick={() => handlePlayTrack(selectedPlaylist.tracks, idx)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    openContextMenu(e.clientX, e.clientY, track, selectedPlaylist.tracks);
-                  }}
-                >
-                  <span className="win-track-index">{idx + 1}</span>
-                  <div
-                    className="win-track-cover"
-                    onClick={() => handlePlayTrack(selectedPlaylist.tracks, idx)}
-                  >
-                    {track.coverUrl ? (
-                      <img src={track.coverUrl} alt="" loading="lazy" />
-                    ) : (
-                      <MusicNote220Regular />
-                    )}
-                  </div>
-                  <div
-                    className="win-track-main"
-                    onClick={() => handlePlayTrack(selectedPlaylist.tracks, idx)}
-                  >
-                    <div className="win-track-title win-ellipsis">{track.title}</div>
-                    <div className="win-track-sub win-ellipsis">
-                      {track.artist}
-                      {track.album ? ` · ${track.album}` : ''}
-                    </div>
-                  </div>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      padding: '2px 6px',
-                      borderRadius: 4,
-                      background: 'var(--win-surface-2)',
-                      color: 'var(--win-text-secondary)',
-                      flexShrink: 0,
-                    }}
-                  >
-                    {SOURCE_LABELS[track.source] || track.source}
-                  </span>
-                  <span className="win-track-dur">{formatMs(track.durationMs)}</span>
-                  <Button
-                    appearance="subtle"
-                    size="small"
-                    icon={<Delete20Regular />}
-                    title="从歌单移出"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      removeTrackFromLocalPlaylist(selectedPlaylist.id, track.id);
-                    }}
-                  />
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <TrackTable
+          tracks={selectedPlaylist.tracks}
+          emptyText="歌单里还没有歌曲，可以在任意页面右键歌曲添加到这里。"
+          removeLabel="从歌单移出"
+          onRemoveTrack={(track) => removeTrackFromLocalPlaylist(selectedPlaylist.id, track.id)}
+        />
       </div>
     );
   }

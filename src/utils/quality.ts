@@ -5,6 +5,34 @@ export interface QualityBadge {
   tier: QualityBadgeTier;
 }
 
+export interface AppleQualityPill {
+  text: string;
+  isLossless: boolean;
+  tier: string;
+}
+
+const LOSSLESS_EXT_RE = /\b(FLAC|WAV|ALAC|AIFF|APE|WV|DSD|DSF|DFF)\b/i;
+const LOSSY_EXT_RE = /\b(MP3|AAC|M4A|OGG|OPUS|WMA)\b/i;
+
+function extractFormatFromUrl(url?: string | null): string {
+  if (!url) return '';
+  try {
+    const pathname = url.split('?')[0].split('#')[0];
+    const match = pathname.match(/\.([a-z0-9]{2,5})$/i);
+    return match ? match[1].toUpperCase() : '';
+  } catch {
+    return '';
+  }
+}
+
+export function inferLevelFromTier(tier: QualityBadgeTier): string {
+  if (tier === 'hires') return 'hires';
+  if (tier === 'sq') return 'lossless';
+  if (tier === 'hq') return 'exhigh';
+  if (tier === 'master') return 'jymaster';
+  return 'standard';
+}
+
 export function resolveQualityBadge(params: {
   level?: string | null;
   format?: string | null;
@@ -12,25 +40,48 @@ export function resolveQualityBadge(params: {
   sampleRateHz?: number | null;
   bitDepth?: number | null;
   lossless?: boolean;
+  url?: string | null;
 }): QualityBadge {
   const lv = (params.level || '').toLowerCase();
-  const fmt = (params.format || '').toUpperCase();
+  const fmtFromParam = (params.format || '').trim().toUpperCase();
+  const fmtFromUrl = extractFormatFromUrl(params.url);
+  const fmt = fmtFromParam || fmtFromUrl;
   const br = params.bitrateKbps || 0;
   const sr = params.sampleRateHz || 0;
   const bd = params.bitDepth || 0;
 
-  if (lv === 'jymaster' || lv === 'sky' || lv === 'jyeffect') {
+  if (lv === 'jymaster' || lv === 'master' || lv === 'sky' || lv === 'atmos' || lv === 'atmos_plus' || lv === 'dolby' || lv === 'jyeffect') {
     return {
-      label: lv === 'sky' ? '空间音频' : lv === 'jyeffect' ? '臻音' : '母带',
+      label:
+        lv === 'sky' || lv === 'atmos' || lv === 'atmos_plus' || lv === 'dolby'
+          ? '空间音频'
+          : lv === 'jyeffect'
+          ? '臻音'
+          : '母带',
       tier: 'master',
     };
   }
-  // Standard CD lossless FLAC is 16bit/44.1kHz (~700-1411kbps) -> SQ, NOT Hi-Res
+
+  const isExplicitLossyLowBr =
+    LOSSY_EXT_RE.test(fmt) && br > 0 && br < 500 && params.lossless !== true;
+
+  if (isExplicitLossyLowBr) {
+    if (lv === 'exhigh' || lv === 'hq' || lv === '320k' || lv === 'higher' || br >= 250) {
+      return { label: 'HQ', tier: 'hq' };
+    }
+    return { label: '标准', tier: 'std' };
+  }
+
   if (lv === 'lossless' || lv === 'flac') {
+    if (sr > 48000 || bd >= 24 || br >= 1650) {
+      return { label: 'Hi-Res', tier: 'hires' };
+    }
     return { label: 'SQ', tier: 'sq' };
   }
   if (
     lv === 'hires' ||
+    lv === 'hi_res' ||
+    lv === 'hi-res' ||
     lv === 'flac24bit' ||
     sr > 48000 ||
     bd >= 24 ||
@@ -39,16 +90,39 @@ export function resolveQualityBadge(params: {
     return { label: 'Hi-Res', tier: 'hires' };
   }
   if (
+    lv === 'sq' ||
     params.lossless ||
-    ['FLAC', 'WAV', 'ALAC', 'AIFF', 'APE', 'WV'].includes(fmt) ||
+    LOSSLESS_EXT_RE.test(fmt) ||
+    LOSSLESS_EXT_RE.test(fmtFromUrl) ||
     br >= 600
   ) {
     return { label: 'SQ', tier: 'sq' };
   }
-  if (lv === 'exhigh' || lv === '320k' || lv === 'higher' || br >= 250) {
+  if (lv === 'exhigh' || lv === 'hq' || lv === '320k' || lv === 'higher' || br >= 250) {
     return { label: 'HQ', tier: 'hq' };
   }
   return { label: '标准', tier: 'std' };
+}
+
+export function formatAppleQualityPill(
+  meta: { badgeLabel: string; badgeTier: string; detailText?: string } | null | undefined,
+  _track?: { sampleRate?: number; sampleRateHz?: number; bitrateKbps?: number } | null | undefined
+): AppleQualityPill | null {
+  if (!meta || !meta.badgeLabel) return null;
+  const tier = meta.badgeTier || '';
+  if (tier === 'master') {
+    return { text: meta.badgeLabel, isLossless: true, tier };
+  }
+  if (tier === 'hires') {
+    return { text: '高解析度无损', isLossless: true, tier };
+  }
+  if (tier === 'sq') {
+    return { text: '无损', isLossless: true, tier };
+  }
+  if (tier === 'hq') {
+    return { text: '极高音质', isLossless: false, tier };
+  }
+  return { text: '标准音质', isLossless: false, tier: tier || 'std' };
 }
 
 export function formatQualityWithKhz(

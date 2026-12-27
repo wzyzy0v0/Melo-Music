@@ -310,7 +310,18 @@ export async function extractDominantRgb(imageUrl: string): Promise<[number, num
 export function parseLyricBundle(bundle: LyricBundle): LyricLine[] {
   let lines: LyricLine[] = [];
 
-  if (bundle.yrc && bundle.yrc.trim()) {
+  if (bundle.ttml && bundle.ttml.trim()) {
+    try {
+      const cleanTtml = bundle.ttml.replace(/^\uFEFF/, '').trim();
+      if (cleanTtml.startsWith('<') && cleanTtml.includes('</tt>')) {
+        lines = parseTTML(cleanTtml).lines;
+      }
+    } catch {
+      lines = [];
+    }
+  }
+
+  if (lines.length === 0 && bundle.yrc && bundle.yrc.trim()) {
     try {
       const cleanYrc = sanitizeNeteaseJsonLyrics(bundle.yrc, true);
       lines = parseYrc(cleanYrc);
@@ -320,7 +331,7 @@ export function parseLyricBundle(bundle: LyricBundle): LyricLine[] {
   }
 
   if (lines.length === 0 && bundle.lrc && bundle.lrc.trim()) {
-    const raw = sanitizeNeteaseJsonLyrics(bundle.lrc.trim(), false);
+    const raw = sanitizeNeteaseJsonLyrics(bundle.lrc.replace(/^\uFEFF/, '').trim(), false);
     try {
       if (raw.startsWith('<') && raw.includes('</tt>')) {
         lines = parseTTML(raw).lines;

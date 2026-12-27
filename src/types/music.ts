@@ -19,7 +19,7 @@ export type NavTab =
   | 'detail'
   | 'settings';
 
-export type LyricProviderId = 'local' | 'netease' | 'qq' | 'lrclib' | 'kugou';
+export type LyricProviderId = 'ttml' | 'local' | 'netease' | 'qq' | 'lrclib' | 'kugou';
 
 export interface DownloadTask {
   id: string;
@@ -43,7 +43,7 @@ export interface LastFmConfig {
 
 export type WaveformStyle = 'bars' | 'mirror' | 'line' | 'curve' | 'dots' | 'ribbon';
 export type SpectrumStyle = 'bars' | 'wave' | 'dots' | 'mirror';
-export type GuestDjMode = 'off' | 'similar-artist' | 'forgotten' | 'shuffle-library';
+export type GuestDjMode = 'off' | 'autoplay' | 'similar-artist' | 'forgotten' | 'shuffle-library';
 
 export interface AiPlaylistConfig {
   provider?: string;
@@ -78,12 +78,41 @@ export interface ListeningStatEntry {
   lastPlayedAt: number;
 }
 
+export interface ListeningAlbumEntry {
+  key: string;
+  name: string;
+  artist: string;
+  albumId?: string;
+  coverUrl: string;
+  source: MusicSource;
+  playCount: number;
+  totalSec: number;
+  lastPlayedAt: number;
+}
+
+export interface ListeningEvent {
+  id: string;
+  rawId: string;
+  title: string;
+  artist: string;
+  album: string;
+  albumId?: string;
+  coverUrl: string;
+  source: MusicSource;
+  ts: number;
+  durationSec: number;
+}
+
 export interface ListeningStats {
   totalPlays: number;
   totalSec: number;
   tracks: Record<string, ListeningStatEntry>;
   artists: Record<string, { name: string; playCount: number; totalSec: number }>;
   sources: Record<string, number>;
+  albums?: Record<string, ListeningAlbumEntry>;
+  daily?: Record<string, { plays: number; sec: number }>;
+  hours?: number[];
+  events?: ListeningEvent[];
 }
 
 export interface ExternalMediaState {
@@ -145,8 +174,15 @@ export interface GlobalHotkeysConfig {
 }
 
 export type DetailTarget =
-  | { type: 'artist'; id?: string; name: string; source: MusicSource }
-  | { type: 'album'; id?: string; name: string; artist?: string; source: MusicSource }
+  | { type: 'artist'; id?: string; name: string; coverUrl?: string; source: MusicSource }
+  | {
+      type: 'album';
+      id?: string;
+      name: string;
+      artist?: string;
+      coverUrl?: string;
+      source: MusicSource;
+    }
   | {
       type: 'playlist';
       id: string;
@@ -179,7 +215,7 @@ export interface LyricCandidate {
   artist: string;
   album: string;
   sourceLabel: string;
-  type: 'local' | 'netease' | 'qq' | 'lrclib' | 'kugou';
+  type: 'ttml' | 'local' | 'netease' | 'qq' | 'lrclib' | 'kugou';
   rawId?: string;
   localPath?: string;
   lrcText?: string;
@@ -200,6 +236,8 @@ export interface Track {
   artists?: Array<{ id?: string; name: string }>;
   album: string;
   albumId?: string;
+  disc?: string;
+  trackNo?: number;
   durationMs: number;
   /** High-resolution remote URL or converted asset URL */
   coverUrl: string;
@@ -252,6 +290,11 @@ export interface PlaylistSummary {
   playCount?: number;
   trackCount?: number;
   creator?: string;
+  creatorAvatar?: string;
+  tags?: string[];
+  subscribedCount?: number;
+  updateTime?: number;
+  commentCount?: number;
   source: 'netease' | 'qq' | 'apple';
 }
 
@@ -313,6 +356,7 @@ export interface SmtcStatus {
 }
 
 export interface LyricBundle {
+  ttml?: string;
   lrc?: string;
   yrc?: string;
   tlyric?: string;

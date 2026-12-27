@@ -174,7 +174,35 @@ export const DEFAULT_SMART_PLAYLISTS: SmartPlaylistRule[] = [
   { id: 'sp_forgotten', name: '常听但 30 天未播', preset: 'forgotten', minPlayCount: 2, notPlayedDays: 30, sourceFilter: 'all' },
 ];
 
-const DEFAULT_LYRIC_PROVIDERS: LyricProviderId[] = ['local', 'netease', 'qq', 'lrclib', 'kugou'];
+const NCM_SIDEBAR_CACHE_KEY = 'melo_ncm_sidebar_cache_v1';
+
+function readNcmSidebarCache(): { profile: NeteaseProfile | null; playlists: PlaylistSummary[] } {
+  try {
+    const raw = localStorage.getItem(NCM_SIDEBAR_CACHE_KEY);
+    if (!raw) return { profile: null, playlists: [] };
+    const parsed = JSON.parse(raw);
+    return {
+      profile: parsed?.profile && parsed.profile.userId ? parsed.profile : null,
+      playlists: Array.isArray(parsed?.playlists) ? parsed.playlists : [],
+    };
+  } catch {
+    return { profile: null, playlists: [] };
+  }
+}
+
+function writeNcmSidebarCache(profile: NeteaseProfile | null, playlists: PlaylistSummary[]) {
+  try {
+    if (!profile && playlists.length === 0) {
+      localStorage.removeItem(NCM_SIDEBAR_CACHE_KEY);
+      return;
+    }
+    localStorage.setItem(NCM_SIDEBAR_CACHE_KEY, JSON.stringify({ profile, playlists }));
+  } catch {}
+}
+
+const initialNcmSidebar = readNcmSidebarCache();
+
+const DEFAULT_LYRIC_PROVIDERS: LyricProviderId[] = ['ttml', 'local', 'netease', 'qq', 'lrclib', 'kugou'];
 
 const DEFAULT_LASTFM: LastFmConfig = {
   enabled: false,
@@ -189,7 +217,29 @@ const EMPTY_STATS: ListeningStats = {
   tracks: {},
   artists: {},
   sources: {},
+  albums: {},
+  daily: {},
+  hours: Array(24).fill(0),
+  events: [],
 };
+
+function getLocalDateKey(ts: number): string {
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function normalizeHoursArray(raw?: number[]): number[] {
+  const out = Array(24).fill(0);
+  if (Array.isArray(raw)) {
+    for (let i = 0; i < 24; i++) {
+      out[i] = Number(raw[i] || 0);
+    }
+  }
+  return out;
+}
 
 export const DEFAULT_DESKTOP_LYRICS: DesktopLyricsConfig = {
   enabled: false,
@@ -884,7 +934,9 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   sidebarCollapsed: false,
   lyricProviderOrder:
     Array.isArray(initialPrefs.lyricProviderOrder) && initialPrefs.lyricProviderOrder.length > 0
-      ? initialPrefs.lyricProviderOrder
+      ? initialPrefs.lyricProviderOrder.includes('ttml')
+        ? initialPrefs.lyricProviderOrder
+        : (['ttml', ...initialPrefs.lyricProviderOrder] as LyricProviderId[])
       : DEFAULT_LYRIC_PROVIDERS,
   externalSmtcEnabled: initialPrefs.externalSmtcEnabled ?? false,
   externalMedia: null,
@@ -894,6 +946,12 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   listeningStats: {
     ...EMPTY_STATS,
     ...(initialPrefs.listeningStats || {}),
+    albums: { ...(initialPrefs.listeningStats?.albums || {}) },
+    daily: { ...(initialPrefs.listeningStats?.daily || {}) },
+    hours: normalizeHoursArray(initialPrefs.listeningStats?.hours),
+    events: Array.isArray(initialPrefs.listeningStats?.events)
+      ? initialPrefs.listeningStats.events.slice(0, 2000)
+      : [],
   },
   lyricCardOpen: false,
 
@@ -931,8 +989,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     t.status === 'downloading' ? { ...t, status: 'error' as const, error: '上次未完成' } : t
   ),
   pinnedPlaylists: initialPrefs.pinnedPlaylists ?? [],
-  neteaseProfile: null,
-  neteasePlaylists: [],
+  neteaseProfile: initialNcmSidebar.profile,
+  neteasePlaylists: initialNcmSidebar.playlists,
   neteaseRecommendPlaylists: [],
   neteaseDailySongs: [],
   neteaseQuality: initialPrefs.neteaseQuality ?? 'exhigh',
@@ -1440,6 +1498,9 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     set({ lastFm: next });
   },
   recordTrackPlay: (track) => {
+    const now = Date.now();
+    const dateKey = getLocalDateKey(now);
+    const hour = new Date(now).getHours();
     const st = get().listeningStats;
     const prev = st.tracks[track.id];
     const nextTracks = {
@@ -1453,7 +1514,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         source: track.source,
         playCount: (prev?.playCount || 0) + 1,
         totalSec: prev?.totalSec || 0,
-        lastPlayedAt: Date.now(),
+        lastPlayedAt: now,
       },
     };
     const artistKey = track.artist.split(/\s*[/、]\s*/)[0]?.trim() || '未知歌手';
@@ -1470,22 +1531,99 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       ...st.sources,
       [track.source]: (st.sources[track.source] || 0) + 1,
     };
+
+    const albumName = (track.album || '').trim();
+    const nextAlbums = { ...(st.albums || {}) };
+    if (albumName) {
+      const albumKey = `${albumName}::${artistKey}`;
+      const prevAl = nextAlbums[albumKey];
+      nextAlbums[albumKey] = {
+        key: albumKey,
+        name: albumName,
+        artist: artistKey,
+        albumId: track.albumId || prevAl?.albumId,
+        coverUrl: track.coverUrl || prevAl?.coverUrl || '',
+        source: track.source,
+        playCount: (prevAl?.playCount || 0) + 1,
+        totalSec: prevAl?.totalSec || 0,
+        lastPlayedAt: now,
+      };
+    }
+
+    const prevDay = st.daily?.[dateKey] || { plays: 0, sec: 0 };
+    const nextDaily = {
+      ...(st.daily || {}),
+      [dateKey]: { plays: prevDay.plays + 1, sec: prevDay.sec },
+    };
+
+    const nextHours = normalizeHoursArray(st.hours);
+    nextHours[hour] = (nextHours[hour] || 0) + 1;
+
+    const prevEvents = Array.isArray(st.events) ? st.events : [];
+    const nextEvent = {
+      id: track.id,
+      rawId: track.rawId || track.id,
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      albumId: track.albumId,
+      coverUrl: track.coverUrl,
+      source: track.source,
+      ts: now,
+      durationSec: 0,
+    };
+    const nextEvents = [nextEvent, ...prevEvents].slice(0, 2000);
+
     const next: ListeningStats = {
       totalPlays: st.totalPlays + 1,
       totalSec: st.totalSec,
       tracks: nextTracks,
       artists: nextArtists,
       sources: nextSources,
+      albums: nextAlbums,
+      daily: nextDaily,
+      hours: nextHours,
+      events: nextEvents,
     };
     savePrefs({ listeningStats: next });
     set({ listeningStats: next });
   },
   addListeningSeconds: (track, sec) => {
     if (sec <= 0) return;
+    const now = Date.now();
+    const dateKey = getLocalDateKey(now);
     const st = get().listeningStats;
     const prev = st.tracks[track.id];
     const artistKey = track.artist.split(/\s*[/、]\s*/)[0]?.trim() || '未知歌手';
     const prevAr = st.artists[artistKey];
+
+    const albumName = (track.album || '').trim();
+    const albumKey = albumName ? `${albumName}::${artistKey}` : '';
+    const prevAl = albumKey ? st.albums?.[albumKey] : undefined;
+    const nextAlbums =
+      albumKey && prevAl
+        ? { ...(st.albums || {}), [albumKey]: { ...prevAl, totalSec: prevAl.totalSec + sec } }
+        : st.albums || {};
+
+    const prevDay = st.daily?.[dateKey] || { plays: 0, sec: 0 };
+    const nextDaily = {
+      ...(st.daily || {}),
+      [dateKey]: { plays: prevDay.plays, sec: prevDay.sec + sec },
+    };
+
+    const prevEvents = Array.isArray(st.events) ? st.events : [];
+    let nextEvents = prevEvents;
+    if (
+      prevEvents.length > 0 &&
+      prevEvents[0].id === track.id &&
+      now - prevEvents[0].ts < 15 * 60 * 1000
+    ) {
+      nextEvents = [
+        { ...prevEvents[0], durationSec: (prevEvents[0].durationSec || 0) + sec },
+        ...prevEvents.slice(1),
+      ];
+    }
+
     const next: ListeningStats = {
       ...st,
       totalSec: st.totalSec + sec,
@@ -1495,6 +1633,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       artists: prevAr
         ? { ...st.artists, [artistKey]: { ...prevAr, totalSec: prevAr.totalSec + sec } }
         : st.artists,
+      albums: nextAlbums,
+      daily: nextDaily,
+      hours: normalizeHoursArray(st.hours),
+      events: nextEvents,
     };
     savePrefs({ listeningStats: next });
     set({ listeningStats: next });
@@ -1800,8 +1942,15 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     savePrefs({ recentTracks: next });
     set({ recentTracks: next });
   },
-  setNeteaseProfile: (neteaseProfile) => set({ neteaseProfile }),
-  setNeteasePlaylists: (neteasePlaylists) => set({ neteasePlaylists }),
+  setNeteaseProfile: (neteaseProfile) => {
+    const pls = neteaseProfile ? get().neteasePlaylists : [];
+    writeNcmSidebarCache(neteaseProfile, pls);
+    set(neteaseProfile ? { neteaseProfile } : { neteaseProfile: null });
+  },
+  setNeteasePlaylists: (neteasePlaylists) => {
+    writeNcmSidebarCache(get().neteaseProfile, neteasePlaylists);
+    set({ neteasePlaylists });
+  },
   setNeteaseRecommendPlaylists: (neteaseRecommendPlaylists) => set({ neteaseRecommendPlaylists }),
   setNeteaseDailySongs: (neteaseDailySongs) => set({ neteaseDailySongs }),
   setNeteaseQuality: (neteaseQuality) => {

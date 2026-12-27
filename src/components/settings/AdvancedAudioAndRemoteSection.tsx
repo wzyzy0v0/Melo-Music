@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Input, Switch } from '@fluentui/react-components';
 import {
   Phone20Regular,
@@ -6,6 +6,7 @@ import {
 } from '@fluentui/react-icons';
 import QRCode from 'qrcode';
 import { openWindowsSoundSettings, probeWasapiExclusive, remoteApi } from '../../services/api';
+import { EQ_FREQUENCIES, EQ_PRESETS, type EqPresetId } from '../../services/audio/dspChain';
 import { audioEngine } from '../../services/audioEngine';
 import { usePlayerStore } from '../../store/playerStore';
 import {
@@ -26,6 +27,12 @@ export const AdvancedAudioAndRemoteSection: React.FC = () => {
     setRamPreloadEnabled,
     crossfeedMode,
     setCrossfeedMode,
+    eqEnabled,
+    setEqEnabled,
+    eqPreset,
+    setEqPreset,
+    eqGains,
+    setEqBandGain,
     audioOutputDeviceId,
     lanRemoteEnabled,
     setLanRemoteEnabled,
@@ -41,6 +48,27 @@ export const AdvancedAudioAndRemoteSection: React.FC = () => {
   const [remoteUrl, setRemoteUrl] = useState('');
   const [remotePin, setRemotePin] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState('');
+
+  const eqCurve = useMemo(() => {
+    const w = 520;
+    const h = 88;
+    const padX = 16;
+    const padY = 12;
+    const usableW = w - padX * 2;
+    const usableH = h - padY * 2;
+    const pts = EQ_FREQUENCIES.map((_, i) => {
+      const gain = Math.max(-12, Math.min(12, eqGains[i] ?? 0));
+      const x = padX + (i / (EQ_FREQUENCIES.length - 1)) * usableW;
+      const y = padY + ((12 - gain) / 24) * usableH;
+      return { x, y };
+    });
+    const linePath = pts
+      .map((p, i) => (i === 0 ? `M ${p.x.toFixed(1)} ${p.y.toFixed(1)}` : `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`))
+      .join(' ');
+    const midY = padY + usableH / 2;
+    const areaPath = `${linePath} L ${pts[pts.length - 1].x.toFixed(1)} ${midY.toFixed(1)} L ${pts[0].x.toFixed(1)} ${midY.toFixed(1)} Z`;
+    return { w, h, midY, pts, linePath, areaPath };
+  }, [eqGains]);
 
   useEffect(() => {
     if (!lanRemoteEnabled || !sidecarOnline) {
@@ -198,6 +226,121 @@ export const AdvancedAudioAndRemoteSection: React.FC = () => {
                 音频链路
               </Button>
             </div>
+          </div>
+
+          <div className="win-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <div className="win-settings-card-main">
+                <div className="win-settings-icon">
+                  <Pulse20Regular />
+                </div>
+                <div className="win-settings-text">
+                  <div className="win-settings-title">10 段均衡器（EQ）</div>
+                  <div className="win-settings-desc">按频段精细调整低频、人声与高频增益，实时生效</div>
+                </div>
+              </div>
+              <Switch
+                checked={eqEnabled}
+                onChange={(_, d) => {
+                  setEqEnabled(d.checked);
+                  audioEngine.syncDspSettings();
+                }}
+              />
+            </div>
+            {eqEnabled && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div
+                  style={{
+                    borderRadius: 10,
+                    background: 'var(--win-surface-2)',
+                    border: '1px solid var(--win-stroke)',
+                    padding: '6px 8px',
+                  }}
+                >
+                  <svg width="100%" height={eqCurve.h} viewBox={`0 0 ${eqCurve.w} ${eqCurve.h}`}>
+                    <defs>
+                      <linearGradient id="meloSettingsEqGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="var(--win-accent)" stopOpacity="0.34" />
+                        <stop offset="100%" stopColor="var(--win-accent)" stopOpacity="0.02" />
+                      </linearGradient>
+                    </defs>
+                    <line
+                      x1="12"
+                      y1={eqCurve.midY}
+                      x2={eqCurve.w - 12}
+                      y2={eqCurve.midY}
+                      stroke="var(--win-stroke-strong)"
+                      strokeDasharray="3 3"
+                    />
+                    <path d={eqCurve.areaPath} fill="url(#meloSettingsEqGrad)" />
+                    <path
+                      d={eqCurve.linePath}
+                      fill="none"
+                      stroke="var(--win-accent)"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    {eqCurve.pts.map((p, idx) => (
+                      <circle
+                        key={idx}
+                        cx={p.x}
+                        cy={p.y}
+                        r="3"
+                        fill="var(--win-layer-bg)"
+                        stroke="var(--win-accent)"
+                        strokeWidth="1.6"
+                      />
+                    ))}
+                  </svg>
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {(Object.keys(EQ_PRESETS) as Array<Exclude<EqPresetId, 'custom'>>).map((pid) => (
+                    <Button
+                      key={pid}
+                      size="small"
+                      appearance={eqPreset === pid ? 'primary' : 'secondary'}
+                      onClick={() => {
+                        setEqPreset(pid, EQ_PRESETS[pid].gains);
+                        audioEngine.syncDspSettings();
+                      }}
+                    >
+                      {EQ_PRESETS[pid].label}
+                    </Button>
+                  ))}
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 10 }}>
+                  {EQ_FREQUENCIES.map((freq, idx) => (
+                    <div
+                      key={freq}
+                      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, fontSize: 11.5 }}
+                    >
+                      <span style={{ color: 'var(--win-text-secondary)' }}>
+                        {freq >= 1000 ? `${freq / 1000}k` : `${freq}`}Hz
+                      </span>
+                      <input
+                        type="range"
+                        className="win-range"
+                        min={-12}
+                        max={12}
+                        step={0.5}
+                        value={eqGains[idx] ?? 0}
+                        style={{ width: '100%' }}
+                        onChange={(e) => {
+                          setEqBandGain(idx, Number(e.target.value));
+                          audioEngine.syncDspSettings();
+                        }}
+                      />
+                      <span style={{ color: 'var(--win-text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
+                        {(eqGains[idx] ?? 0) > 0 ? `+${eqGains[idx]}` : eqGains[idx] ?? 0} dB
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </section>

@@ -94,6 +94,71 @@ export async function tryProviderLyrics(
       durationMs: meta.durationMs,
     });
 
+    if (provider === 'ttml') {
+      let directPlatform: 'ncm' | 'qq' | 'am' | null = null;
+      let directId = '';
+      if (meta.source === 'netease' && meta.rawId && /^\d+$/.test(meta.rawId)) {
+        directPlatform = 'ncm';
+        directId = meta.rawId;
+      } else if (meta.source === 'qq' && meta.rawId && /^\d+$/.test(meta.rawId)) {
+        directPlatform = 'qq';
+        directId = meta.rawId;
+      } else if (meta.source === 'apple' && meta.rawId && /^\d+$/.test(meta.rawId)) {
+        directPlatform = 'am';
+        directId = meta.rawId;
+      }
+
+      if (directPlatform && directId) {
+        const res = await extraLyricsApi.ttml(directPlatform, directId);
+        if (res?.ttml) {
+          const lines = parseLyricBundle({ ttml: res.ttml });
+          const sc = scoreLyricLines(lines);
+          if (lines.length > 0 && sc.validCount >= 3) {
+            return {
+              lines,
+              label: '精校逐字 · TTML',
+              matchScore: 220,
+              exactId: true,
+            };
+          }
+        }
+      }
+
+      // Cross-source fallback for local / LX / cloud / non-numeric QQ IDs
+      const q = `${clean.title} ${clean.artist}`.trim();
+      if (!q) return null;
+      let search = await neteaseApi.search(q, 5);
+      if ((!search.songs || search.songs.length === 0) && clean.title && clean.title !== q) {
+        search = await neteaseApi.search(clean.title, 5);
+      }
+      let bestSong: Track | null = null;
+      let bestScore = -1e9;
+      for (const cand of search.songs || []) {
+        const sc = scoreSongCandidateMatch(clean, cand);
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestSong = cand;
+        }
+      }
+      if (bestSong?.rawId && /^\d+$/.test(bestSong.rawId) && bestScore >= 40) {
+        if (directPlatform === 'ncm' && bestSong.rawId === directId) return null;
+        const res = await extraLyricsApi.ttml('ncm', bestSong.rawId);
+        if (res?.ttml) {
+          const lines = parseLyricBundle({ ttml: res.ttml });
+          const sc = scoreLyricLines(lines);
+          if (lines.length > 0 && sc.validCount >= 3) {
+            return {
+              lines,
+              label: '精校逐字 · TTML',
+              matchScore: Math.max(bestScore, 140),
+              exactId: false,
+            };
+          }
+        }
+      }
+      return null;
+    }
+
     if (provider === 'local' && meta.localPath) {
       const localLrc = await getLocalLyrics(meta.localPath);
       if (localLrc) {
@@ -379,21 +444,36 @@ export async function loadLyricsForTrackService(
     localPath: track.localPath,
   };
 
-  const applyBest = (lines: LyricLine[], label: string) => {
+  const applyBest = (lines: LyricLine[], label: string, fromDisk = false) => {
     if (usePlayerStore.getState().currentTrack?.id !== track.id) return;
     setResolvedLyricCache(track.id, lines, label);
     store.setLyrics(lines);
     store.setActiveLyricLabel(label);
     store.setLyricsLoading(false);
     pushDesktopLyricsTimeline();
+    if (!fromDisk && lines.length >= 3 && store.sidecarOnline) {
+      extraLyricsApi.saveCached(track.id, lines, label).catch(() => {});
+    }
   };
 
   try {
     // Instant 0ms hit for previously resolved tracks in this session
     const cached = resolvedLyricCache.get(track.id);
     if (cached && cached.lines.length > 0) {
-      applyBest(cached.lines, cached.label);
+      applyBest(cached.lines, cached.label, true);
       return;
+    }
+
+    // Persistent disk cache (0ms offline word-synced lyrics across restarts)
+    if (store.sidecarOnline) {
+      const disk = await withTimeout(extraLyricsApi.getCached(track.id), 450, { hit: false });
+      if (disk?.hit && Array.isArray(disk.lines) && disk.lines.length > 0) {
+        const diskLines = disk.lines as LyricLine[];
+        applyBest(diskLines, disk.label || '已缓存歌词', true);
+        if (scoreLyricLines(diskLines).hasWordSync || !store.autoBestLyrics) {
+          return;
+        }
+      }
     }
 
     if (track.source === 'local') {
@@ -414,13 +494,13 @@ export async function loadLyricsForTrackService(
 
     if (store.autoBestLyrics) {
       // Launch ALL providers simultaneously (including nativeProvider) — zero serial waiting!
-      const providers: LyricProviderId[] = ['qq', 'kugou', 'netease', 'lrclib'];
+      const providers: LyricProviderId[] = ['ttml', 'qq', 'kugou', 'netease', 'lrclib'];
       let bestCombined = -1e9;
       let nativeValidCount = 0;
 
       await Promise.all(
         providers.map(async (p) => {
-          const timeoutMs = p === 'lrclib' ? 1800 : 2200;
+          const timeoutMs = p === 'ttml' ? 2600 : p === 'lrclib' ? 1800 : 2200;
           const hit = await withTimeout(tryProviderLyrics(p, meta), timeoutMs, null);
           if (!hit || hit.lines.length === 0) return;
           if (usePlayerStore.getState().currentTrack?.id !== track.id) return;
@@ -431,7 +511,13 @@ export async function loadLyricsForTrackService(
           const isNative = p === nativeProvider && hit.exactId;
           if (isNative) {
             nativeValidCount = sc.validCount;
-          } else if (nativeValidCount >= 6 && store.keepNativeWordLyrics && !sc.hasWordSync && hit.matchScore < 75) {
+          } else if (
+            p !== 'ttml' &&
+            nativeValidCount >= 6 &&
+            store.keepNativeWordLyrics &&
+            !sc.hasWordSync &&
+            hit.matchScore < 75
+          ) {
             return;
           }
 
@@ -440,8 +526,9 @@ export async function loadLyricsForTrackService(
             const lastMs = hit.lines[hit.lines.length - 1].startTime || 0;
             if (lastMs > track.durationMs + 12000) durPenalty = 140;
           }
+          const ttmlBonus = p === 'ttml' ? 500 : 0;
           const nativeBonus = isNative ? 95 : 0;
-          const combined = sc.score + hit.matchScore + nativeBonus - durPenalty;
+          const combined = sc.score + hit.matchScore + ttmlBonus + nativeBonus - durPenalty;
           if (combined > bestCombined) {
             bestCombined = combined;
             applyBest(hit.lines, hit.label);
@@ -453,13 +540,18 @@ export async function loadLyricsForTrackService(
 
     const baseOrder = [...store.lyricProviderOrder];
     const preferred: LyricProviderId[] = [];
-    if (nativeProvider) preferred.push(nativeProvider);
+    if (baseOrder[0] === 'ttml') preferred.push('ttml');
+    if (nativeProvider && !preferred.includes(nativeProvider)) preferred.push(nativeProvider);
     for (const p of baseOrder) {
       if (p !== 'local' && !preferred.includes(p)) preferred.push(p);
     }
 
     for (const provider of preferred) {
-      const hit = await withTimeout(tryProviderLyrics(provider, meta), 2200, null);
+      const hit = await withTimeout(
+        tryProviderLyrics(provider, meta),
+        provider === 'ttml' ? 2600 : 2200,
+        null
+      );
       if (hit && hit.lines.length > 0) {
         applyBest(hit.lines, hit.label);
         return;
@@ -495,7 +587,19 @@ export async function fetchLyricCandidatesService(track?: Track): Promise<LyricC
 
   if (store.sidecarOnline) {
     const q = `${target.title} ${target.artist}`.trim();
-    const [ncmRes, qqRes, lrcRes, kgRes] = await Promise.all([
+    const directTtmlPlatform: 'ncm' | 'qq' | 'am' | null =
+      target.source === 'netease' && target.rawId && /^\d+$/.test(target.rawId)
+        ? 'ncm'
+        : target.source === 'qq' && target.rawId && /^\d+$/.test(target.rawId)
+        ? 'qq'
+        : target.source === 'apple' && target.rawId && /^\d+$/.test(target.rawId)
+        ? 'am'
+        : null;
+
+    const [directTtmlRes, ncmRes, qqRes, lrcRes, kgRes] = await Promise.all([
+      directTtmlPlatform && target.rawId
+        ? withTimeout(extraLyricsApi.ttml(directTtmlPlatform, target.rawId), 2600, { ttml: '' })
+        : Promise.resolve({ ttml: '' }),
       withTimeout(neteaseApi.search(q, 5), 2500, { songs: [] as Track[], total: 0 }),
       withTimeout(qqApi.search(q, 4), 2500, { songs: [] as Track[] }),
       withTimeout(
@@ -510,6 +614,32 @@ export async function fetchLyricCandidatesService(track?: Track): Promise<LyricC
       ),
       withTimeout(extraLyricsApi.kugou(target.title, target.artist), 2500, { lrc: '', item: null }),
     ]);
+
+    let resolvedTtml = directTtmlRes?.ttml || '';
+    let resolvedTtmlId = target.rawId || target.id;
+    if (!resolvedTtml && ncmRes.songs?.[0]?.rawId && /^\d+$/.test(ncmRes.songs[0].rawId)) {
+      const firstId = ncmRes.songs[0].rawId;
+      if (!(directTtmlPlatform === 'ncm' && firstId === target.rawId)) {
+        const fallbackTtml = await withTimeout(extraLyricsApi.ttml('ncm', firstId), 2600, {
+          ttml: '',
+        });
+        if (fallbackTtml?.ttml) {
+          resolvedTtml = fallbackTtml.ttml;
+          resolvedTtmlId = firstId;
+        }
+      }
+    }
+    if (resolvedTtml) {
+      candidates.unshift({
+        id: `ttml_${resolvedTtmlId}`,
+        title: target.title,
+        artist: target.artist,
+        album: target.album,
+        sourceLabel: '精校逐字 · TTML',
+        type: 'ttml',
+        lrcText: resolvedTtml,
+      });
+    }
 
     for (const s of ncmRes.songs || []) {
       if (!s.rawId) continue;
@@ -595,6 +725,13 @@ export async function applyLyricCandidateService(
       store.setActiveLyricLabel('QQ 音乐');
       pushDesktopLyricsTimeline();
       store.showToast(`已切换歌词：${candidate.title}`);
+      return;
+    }
+    if (candidate.type === 'ttml' && candidate.lrcText) {
+      store.setLyrics(parseLyricBundle({ ttml: candidate.lrcText }));
+      store.setActiveLyricLabel('精校逐字 · TTML');
+      pushDesktopLyricsTimeline();
+      store.showToast('已切换歌词：精校逐字 · TTML');
       return;
     }
     if ((candidate.type === 'lrclib' || candidate.type === 'kugou') && candidate.lrcText) {

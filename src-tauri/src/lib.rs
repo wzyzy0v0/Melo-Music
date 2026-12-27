@@ -948,6 +948,8 @@ pub fn run() {
                 .path()
                 .app_local_data_dir()
                 .unwrap_or_else(|_| std::env::temp_dir().join("Melo"));
+            // Spawn sidecar immediately so Node cold-start runs in parallel with tray/window/Mica setup
+            let sidecar = SidecarManager::spawn(&app_data_dir);
             let smtc_cache = app_data_dir.join("smtc_covers");
             let local_cover_cache = app_data_dir.join("local_covers");
 
@@ -956,7 +958,6 @@ pub fn run() {
             let external_smtc = ExternalSmtcWatcher::new(app.handle().clone());
             let discord_rpc = DiscordRpcManager::new();
             let global_hotkeys = GlobalHotkeyManager::new(app.handle().clone());
-            let sidecar = SidecarManager::spawn(&app_data_dir);
 
             let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;

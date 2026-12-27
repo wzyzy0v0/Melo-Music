@@ -1719,10 +1719,12 @@ impl WindowState {
                 AlphaFormat: AC_SRC_ALPHA as u8,
             };
 
+            let keep_live_pos =
+                self.is_dragging || self.config.mode == "floating" || self.attached_to_taskbar;
             let _ = UpdateLayeredWindow(
                 self.hwnd,
                 screen_dc,
-                Some(&dst_pt),
+                if keep_live_pos { None } else { Some(&dst_pt) },
                 Some(&size),
                 self.canvas.mem_dc,
                 Some(&src_pt),

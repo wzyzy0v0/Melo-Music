@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 
 const LOCAL_APP_DATA =
   process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
@@ -9,6 +9,7 @@ const LOCAL_APP_DATA =
 /** Canonical Melo data directory (single source of truth for all sidecar modules) */
 export const MELO_DATA_DIR = path.join(LOCAL_APP_DATA, 'Melo');
 export const AUDIO_CACHE_DIR = path.join(MELO_DATA_DIR, 'audio-cache');
+export const LYRICS_CACHE_DIR = path.join(MELO_DATA_DIR, 'lyrics-cache');
 export const CACHE_CONFIG_PATH = path.join(MELO_DATA_DIR, 'cache-config.json');
 export const STEM_CACHE_DIR = path.join(MELO_DATA_DIR, 'stems-cache');
 export const LX_SOURCES_DIR = path.join(MELO_DATA_DIR, 'lx_sources');
@@ -99,8 +100,10 @@ function copyDirRecursiveIfMissing(srcDir, dstDir) {
 }
 
 /**
- * Restrict data directory ACL synchronously while preserving SYSTEM & Administrators
+ * Restrict data directory ACL while preserving SYSTEM & Administrators
  * so Windows services/installers/backups are never broken.
+ * Runs asynchronously once per user/machine and persists a marker file
+ * so subsequent cold starts never block on scanning thousands of cache files.
  */
 function tightenDirectoryPermissions(dir) {
   if (process.platform !== 'win32') {
@@ -111,22 +114,33 @@ function tightenDirectoryPermissions(dir) {
   }
   const username = process.env.USERNAME || os.userInfo().username;
   if (!username) return;
+  const markerPath = path.join(dir, '.acl-hardened-v1');
   try {
-    execFileSync(
-      'icacls',
-      [
-        dir,
-        '/inheritance:r',
-        '/grant:r',
-        `${username}:(OI)(CI)F`,
-        '*S-1-5-18:(OI)(CI)F', // SYSTEM
-        '*S-1-5-32-544:(OI)(CI)F', // Administrators
-      ],
-      { windowsHide: true, timeout: 5000, stdio: 'ignore', env: getSanitizedChildEnv() }
-    );
-  } catch (err) {
-    console.warn('[Melo Security] Failed to tighten data directory ACL:', err?.message || err);
-  }
+    if (fs.existsSync(markerPath) && fs.readFileSync(markerPath, 'utf8').trim() === username) {
+      return;
+    }
+  } catch {}
+  execFile(
+    'icacls',
+    [
+      dir,
+      '/inheritance:r',
+      '/grant:r',
+      `${username}:(OI)(CI)F`,
+      '*S-1-5-18:(OI)(CI)F', // SYSTEM
+      '*S-1-5-32-544:(OI)(CI)F', // Administrators
+    ],
+    { windowsHide: true, timeout: 10000, env: getSanitizedChildEnv() },
+    (err) => {
+      if (err) {
+        console.warn('[Melo Security] Failed to tighten data directory ACL:', err?.message || err);
+        return;
+      }
+      try {
+        fs.writeFileSync(markerPath, username, 'utf8');
+      } catch {}
+    }
+  );
 }
 
 export function initDataDir() {

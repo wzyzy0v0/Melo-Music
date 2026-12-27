@@ -19,8 +19,8 @@ import { resolveQualityBadge } from '../utils/quality';
 import type { Track } from '../types/music';
 import { formatMs } from './PlayerBar';
 
-const VIRTUALIZE_THRESHOLD = 80;
-const OVERSCAN = 12;
+const VIRTUALIZE_THRESHOLD = 60;
+const OVERSCAN = 10;
 
 interface TrackRowProps {
   track: Track;
@@ -396,12 +396,23 @@ export const TrackTable: React.FC<TrackTableProps> = ({
     }
   }, [shouldVirtualize, tracks.length, rowHeight]);
 
-  // Windowed virtualization tied to nearest scrollable ancestor (.win-content-layer)
+  // Windowed virtualization tied to nearest actual scrollable ancestor
   useEffect(() => {
     if (!shouldVirtualize) return;
     const el = listRef.current;
     if (!el) return;
-    const scroller = el.closest('.win-content-layer') as HTMLElement | null;
+    let scroller = el.closest('.win-content-layer') as HTMLElement | null;
+    if (!scroller) {
+      let cur: HTMLElement | null = el.parentElement;
+      while (cur) {
+        const oy = window.getComputedStyle(cur).overflowY;
+        if (oy === 'auto' || oy === 'scroll') {
+          scroller = cur;
+          break;
+        }
+        cur = cur.parentElement;
+      }
+    }
     const target: HTMLElement | Window = scroller || window;
     let rafId = 0;
 
@@ -438,7 +449,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
       window.removeEventListener('resize', onScroll);
       ro?.disconnect();
     };
-  }, [shouldVirtualize, tracks.length, rowHeight]);
+  }, [shouldVirtualize, tracks, rowHeight]);
 
   if (tracks.length === 0) {
     return (

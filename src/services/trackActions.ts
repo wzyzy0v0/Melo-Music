@@ -1,11 +1,15 @@
 import { listen } from '@tauri-apps/api/event';
 import {
+  cacheApi,
   downloadAudioFile,
+  extraLyricsApi,
   isTauri,
   lxApi,
   neteaseApi,
+  qqApi,
   revealInExplorer,
 } from './api';
+import { resolveQualityBadge } from '../utils/quality';
 import { usePlayerStore } from '../store/playerStore';
 import type { Track } from '../types/music';
 
@@ -163,4 +167,84 @@ export async function downloadTrackToLocal(track: Track) {
     });
     store.showToast(msg);
   }
+}
+
+export async function cacheTracksOffline(
+  tracks: Track[],
+  onProgress?: (done: number, total: number) => void,
+  signal?: AbortSignal
+): Promise<{ total: number; cached: number; skipped: number }> {
+  const store = usePlayerStore.getState();
+  const targets = tracks.filter((t) => t.source !== 'local' && t.source !== 'apple');
+  const total = targets.length;
+  if (total === 0) return { total: 0, cached: 0, skipped: tracks.length };
+
+  let done = 0;
+  let cached = 0;
+  let idx = 0;
+  const concurrency = 2;
+
+  const runWorker = async () => {
+    while (idx < targets.length) {
+      if (signal?.aborted) break;
+      const track = targets[idx++];
+      try {
+        let url = '';
+        let levelTag = '';
+        if (track.source === 'netease' && track.rawId) {
+          const res = await neteaseApi.songUrl(track.rawId, store.neteaseQuality);
+          if (res.url && !res.isTrial) {
+            url = res.url;
+            const badge = resolveQualityBadge({
+              level: res.level,
+              format: res.type,
+              bitrateKbps: res.bitrate,
+              url: res.url,
+            });
+            levelTag = res.level || badge.label;
+          } else if (store.activeLxSourceId) {
+            const lxRes = await lxApi.resolveMusicUrl({
+              platform: 'wy',
+              quality: store.lxQuality,
+              musicInfo: {
+                songmid: track.rawId,
+                id: track.rawId,
+                name: track.title,
+                singer: track.artist,
+                albumName: track.album,
+                interval: track.durationMs,
+              },
+            });
+            url = lxRes.url;
+            levelTag = lxRes.quality;
+          }
+          if (/^\d+$/.test(track.rawId)) {
+            extraLyricsApi.ttml('ncm', track.rawId).catch(() => {});
+          }
+        } else if (track.source === 'qq' && track.rawId) {
+          const res = await qqApi.songUrl(track.rawId, store.lxQuality === 'flac' ? 'flac' : '320k');
+          if (res.url) {
+            url = res.url;
+            levelTag = res.quality || '320k';
+          }
+        } else if (track.source === 'cloud' && track.audioUrl) {
+          url = track.audioUrl;
+          levelTag = track.format || 'cloud';
+        }
+        if (url) {
+          const cacheKey = `${track.source}:${track.rawId || track.id}:${levelTag}`;
+          await cacheApi.prefetch(cacheKey, url);
+          cached++;
+        }
+      } catch {
+        // continue with remaining tracks
+      } finally {
+        done++;
+        onProgress?.(done, total);
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, total) }, runWorker));
+  return { total, cached, skipped: tracks.length - total };
 }

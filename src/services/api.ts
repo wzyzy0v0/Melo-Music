@@ -738,6 +738,23 @@ export interface SongCommentsResponse {
   comments: SongCommentItem[];
 }
 
+export interface SongWikiCreator {
+  role: string;
+  id?: string;
+  name: string;
+  avatarUrl?: string;
+  signature?: string;
+}
+
+export interface SongWikiPlaylist {
+  id: string;
+  name: string;
+  coverUrl: string;
+  playCount: number;
+  trackCount: number;
+  creator?: string;
+}
+
 export interface SongWikiResponse {
   songId: string;
   title: string;
@@ -747,6 +764,18 @@ export interface SongWikiResponse {
   publishTime: number;
   company: string;
   albumDesc: string;
+  redCount?: number;
+  redCountDesc?: string;
+  bpm?: number;
+  language?: string;
+  genres?: string[];
+  moodTags?: string[];
+  maxQualityLabel?: string;
+  availableTiers?: string[];
+  creators?: SongWikiCreator[];
+  awards?: string[];
+  similarSongs?: Track[];
+  relatedPlaylists?: SongWikiPlaylist[];
   tags: Array<{ label: string; value: string }>;
   blocks: Array<{ title: string; items: string[] }>;
 }
@@ -836,6 +865,9 @@ export const neteaseApi = {
         id: string;
         name: string;
         avatarUrl: string;
+        bannerUrl?: string;
+        alias?: string[];
+        identities?: string[];
         briefDesc: string;
         introduction?: Array<{ title: string; text: string }>;
         musicSize: number;
@@ -848,7 +880,16 @@ export const neteaseApi = {
         coverUrl: string;
         publishTime: number;
         size: number;
+        type?: string;
+        subType?: string;
         artistName: string;
+      }>;
+      similarArtists?: Array<{
+        id: string;
+        name: string;
+        avatarUrl: string;
+        albumSize: number;
+        musicSize: number;
       }>;
     }>(`/api/netease/artist/detail?${qs.toString()}`);
   },
@@ -863,13 +904,54 @@ export const neteaseApi = {
         coverUrl: string;
         artistName: string;
         artistId?: string;
+        artistAvatar?: string;
         publishTime: number;
         company: string;
         subType?: string;
         description: string;
+        commentCount?: number;
       };
       songs: Track[];
+      moreAlbums?: Array<{
+        id: string;
+        name: string;
+        coverUrl: string;
+        publishTime: number;
+        size: number;
+        type?: string;
+        subType?: string;
+        artistName: string;
+      }>;
     }>(`/api/netease/album/detail?${qs.toString()}`);
+  },
+  resourceComments: (params: {
+    type: 'album' | 'playlist';
+    id: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    qs.set('type', params.type);
+    qs.set('id', params.id);
+    qs.set('limit', String(params.limit ?? 20));
+    qs.set('offset', String(params.offset ?? 0));
+    return sidecarFetch<{
+      total: number;
+      more: boolean;
+      hotComments: SongCommentItem[];
+      comments: SongCommentItem[];
+    }>(`/api/netease/resource/comments?${qs.toString()}`);
+  },
+  userRecord: (params?: { uid?: number; type?: 0 | 1 }) => {
+    const qs = new URLSearchParams();
+    if (params?.uid) qs.set('uid', String(params.uid));
+    qs.set('type', String(params?.type ?? 1));
+    return sidecarFetch<{
+      loggedIn: boolean;
+      uid?: string;
+      type: 0 | 1;
+      items: Array<{ playCount: number; score: number; track: Track }>;
+    }>(`/api/netease/user/record?${qs.toString()}`);
   },
   songComments: (params: { id?: string; keyword?: string; limit?: number; offset?: number }) => {
     const qs = new URLSearchParams();
@@ -1018,6 +1100,21 @@ export const qqApi = {
 /* ==================== Extra Lyrics (LRCLIB / Kugou) & Last.fm ==================== */
 
 export const extraLyricsApi = {
+  getCached: (key: string) =>
+    sidecarFetch<{ hit: boolean; lines?: unknown[]; label?: string; savedAt?: number }>(
+      `/api/lyrics/cache?key=${encodeURIComponent(key)}`
+    ),
+  saveCached: (key: string, lines: unknown[], label: string) =>
+    sidecarFetch<{ ok: boolean }>('/api/lyrics/cache', {
+      method: 'POST',
+      body: JSON.stringify({ key, lines, label }),
+    }),
+  ttml: (platform: 'ncm' | 'qq' | 'am', id: string) => {
+    const qs = new URLSearchParams({ platform, id });
+    return sidecarFetch<{ ttml: string; mirror?: string }>(
+      `/api/lyrics/ttml?${qs.toString()}`
+    );
+  },
   lrclib: (params: { title: string; artist?: string; album?: string; duration?: number }) => {
     const qs = new URLSearchParams({ title: params.title });
     if (params.artist) qs.set('artist', params.artist);
@@ -1066,6 +1163,16 @@ export const cacheApi = {
     sidecarFetch<{ ok: boolean }>('/api/cache/clear', { method: 'POST' }),
   hasAudioCache: (key: string) =>
     sidecarFetch<{ cached: boolean }>(`/api/cache/has?key=${encodeURIComponent(key)}`),
+  checkKeys: (keys: string[]) =>
+    sidecarFetch<{ ok: boolean; cachedKeys: string[] }>('/api/cache/check', {
+      method: 'POST',
+      body: JSON.stringify({ keys }),
+    }),
+  prefetch: (cacheKey: string, url: string) =>
+    sidecarFetch<{ ok: boolean; cached: boolean }>('/api/cache/prefetch', {
+      method: 'POST',
+      body: JSON.stringify({ cacheKey, url }),
+    }),
 };
 
 /* ==================== Private Cloud (WebDAV / Navidrome / Subsonic) ==================== */

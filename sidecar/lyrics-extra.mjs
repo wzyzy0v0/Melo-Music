@@ -1,4 +1,104 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { LYRICS_CACHE_DIR, ensureDir } from './paths.mjs';
+
+const LYRICS_CACHE_MAX_FILES = 800;
+const LYRICS_CACHE_MAX_BYTES = 512 * 1024;
+
+function pruneLyricsDiskCache() {
+  try {
+    if (!fs.existsSync(LYRICS_CACHE_DIR)) return;
+    const files = fs
+      .readdirSync(LYRICS_CACHE_DIR, { withFileTypes: true })
+      .filter((e) => e.isFile() && e.name.endsWith('.json'))
+      .map((e) => {
+        const full = path.join(LYRICS_CACHE_DIR, e.name);
+        try {
+          return { full, mtime: fs.statSync(full).mtimeMs };
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean);
+    if (files.length <= LYRICS_CACHE_MAX_FILES) return;
+    files.sort((a, b) => a.mtime - b.mtime);
+    const removeCount = files.length - LYRICS_CACHE_MAX_FILES;
+    for (let i = 0; i < removeCount; i++) {
+      try {
+        fs.unlinkSync(files[i].full);
+      } catch {}
+    }
+  } catch {}
+}
+
+function getLyricsDiskFile(key) {
+  const hash = crypto.createHash('sha1').update(String(key)).digest('hex');
+  return path.join(LYRICS_CACHE_DIR, `${hash}.json`);
+}
+
+const TTML_DB_MIRRORS = [
+  'https://amlldb.bikonoo.com',
+  'https://amll-ttml-db.gbclstudio.cn',
+  'https://fastly.jsdelivr.net/gh/amll-dev/amll-ttml-db@main',
+  'https://cdn.jsdelivr.net/gh/amll-dev/amll-ttml-db@main',
+];
+
+const TTML_PLATFORM_DIRS = {
+  ncm: 'ncm-lyrics',
+  qq: 'qq-lyrics',
+  am: 'am-lyrics',
+};
+
+const TTML_CACHE_MAX = 300;
+const TTML_HIT_TTL_MS = 20 * 60 * 1000;
+const TTML_MISS_TTL_MS = 5 * 60 * 1000;
+const ttmlCache = new Map();
+
+function setTtmlCache(key, value, ttlMs) {
+  if (ttmlCache.has(key)) ttmlCache.delete(key);
+  ttmlCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+  if (ttmlCache.size > TTML_CACHE_MAX) {
+    const oldest = ttmlCache.keys().next().value;
+    if (oldest) ttmlCache.delete(oldest);
+  }
+}
+
+async function fetchTtmlFromDb(platform, id) {
+  const dir = TTML_PLATFORM_DIRS[platform];
+  if (!dir || !/^[a-zA-Z0-9_-]{1,64}$/.test(id)) {
+    return { ttml: '', mirror: '' };
+  }
+  const cacheKey = `${platform}:${id}`;
+  const cached = ttmlCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
+  try {
+    const hit = await Promise.any(
+      TTML_DB_MIRRORS.map(async (base) => {
+        const url = `${base}/${dir}/${encodeURIComponent(id)}.ttml`;
+        const res = await fetch(url, {
+          headers: { 'User-Agent': 'Melo/2.0 (https://github.com/wzyzy0v0/Melo-Music)' },
+          signal: AbortSignal.timeout(2200),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = (await res.text()).replace(/^\uFEFF/, '').trim();
+        if (!text.includes('<tt') || !text.includes('</tt>')) {
+          throw new Error('Invalid TTML payload');
+        }
+        return { ttml: text, mirror: base };
+      })
+    );
+    setTtmlCache(cacheKey, hit, TTML_HIT_TTL_MS);
+    return hit;
+  } catch {
+    const miss = { ttml: '', mirror: '' };
+    setTtmlCache(cacheKey, miss, TTML_MISS_TTL_MS);
+    return miss;
+  }
+}
 
 async function fetchLrclibExact(title, artist, album, durationSec) {
   const qs = new URLSearchParams();
@@ -136,6 +236,66 @@ function signLastFm(params, secret) {
 }
 
 export function registerExtraLyricsRoutes(app) {
+  app.get('/api/lyrics/cache', (req, res) => {
+    try {
+      const key = String(req.query.key || '').trim();
+      if (!key) return res.json({ hit: false });
+      const file = getLyricsDiskFile(key);
+      if (!fs.existsSync(file)) return res.json({ hit: false });
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!Array.isArray(parsed?.lines) || parsed.lines.length === 0) {
+        return res.json({ hit: false });
+      }
+      try {
+        const now = new Date();
+        fs.utimesSync(file, now, now);
+      } catch {}
+      res.json({
+        hit: true,
+        lines: parsed.lines,
+        label: String(parsed.label || ''),
+        savedAt: Number(parsed.savedAt || 0),
+      });
+    } catch {
+      res.json({ hit: false });
+    }
+  });
+
+  app.post('/api/lyrics/cache', (req, res) => {
+    try {
+      const key = String(req.body?.key || '').trim();
+      const lines = req.body?.lines;
+      const label = String(req.body?.label || '').trim();
+      if (!key || !Array.isArray(lines) || lines.length === 0) {
+        return res.json({ ok: false });
+      }
+      const payload = JSON.stringify({ lines, label, savedAt: Date.now() });
+      if (Buffer.byteLength(payload, 'utf8') > LYRICS_CACHE_MAX_BYTES) {
+        return res.json({ ok: false });
+      }
+      ensureDir(LYRICS_CACHE_DIR);
+      fs.writeFileSync(getLyricsDiskFile(key), payload, 'utf8');
+      pruneLyricsDiskCache();
+      res.json({ ok: true });
+    } catch {
+      res.json({ ok: false });
+    }
+  });
+
+  app.get('/api/lyrics/ttml', async (req, res) => {
+    try {
+      const platform = String(req.query.platform || 'ncm').trim().toLowerCase();
+      const id = String(req.query.id || '').trim();
+      if (!id || !TTML_PLATFORM_DIRS[platform]) {
+        return res.json({ ttml: '', mirror: '' });
+      }
+      const hit = await fetchTtmlFromDb(platform, id);
+      res.json(hit);
+    } catch (err) {
+      res.json({ ttml: '', mirror: '', error: err.message });
+    }
+  });
+
   app.get('/api/lyrics/lrclib', async (req, res) => {
     try {
       const title = String(req.query.title || '').trim();

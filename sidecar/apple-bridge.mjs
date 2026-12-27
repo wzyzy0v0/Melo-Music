@@ -76,9 +76,6 @@ async function ensureWebDeveloperToken() {
   return scrapingPromise;
 }
 
-// Pre-warm Apple Music web developer token on sidecar startup
-ensureWebDeveloperToken().catch(() => {});
-
 const pendingCommands = [];
 
 function getActiveTokens() {
