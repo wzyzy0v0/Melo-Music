@@ -1,7 +1,7 @@
 [package]
 name = "melo-music"
 version = "1.5.0"
-description = "Melo - WinUI 3 Immersive Multi-Source Music Player"
+description = "Melo - Windows 11 Fluent Design Multi-Source Music Player"
 authors = ["Melo"]
 license = "AGPL-3.0-or-later"
 edition = "2021"

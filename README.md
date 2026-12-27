@@ -1,7 +1,7 @@
 <div align="center">
   <img src="./src/assets/melo-logo.png" width="96" height="96" alt="Melo" />
   <h1>Melo</h1>
-  <p>Windows 11 原生 WinUI 3 多源音乐播放器 —— 本地无损 + 私有云 NAS + 多平台在线曲库 + 原生任务栏逐字歌词 + FlowMix 智能过渡。</p>
+  <p>基于 Tauri v2 + React + Rust 构建的 Windows 11 现代风格多源音乐播放器（Fluent Design + 原生 Mica 材质）—— 本地无损 + 私有云 NAS + 多平台在线曲库 + 原生 Direct2D 任务栏逐字歌词 + FlowMix 智能过渡。</p>
   <p>
     <a href="https://github.com/wzyzy0v0/Melo-Music/releases/latest"><img src="https://img.shields.io/github/v/release/wzyzy0v0/Melo-Music?style=flat-square" alt="Release" /></a>
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square" alt="Windows" />
@@ -17,13 +17,13 @@
   <img src="./docs/screenshots/04-player.png" alt="Melo 沉浸式流光播放页" width="92%" />
 </p>
 
-| WinUI 3 浅色主页 | WinUI 3 深色 Mica |
+| 浅色主页（Fluent Design） | 深色 Mica 主页 |
 | :---: | :---: |
-| <img src="./docs/screenshots/01-home.png" alt="主页发现" width="100%" /> | <img src="./docs/screenshots/05-dark.png" alt="深色 Mica 主页" width="100%" /> |
+| <img src="./docs/screenshots/01-home.png" alt="浅色主页" width="100%" /> | <img src="./docs/screenshots/05-dark.png" alt="深色 Mica 主页" width="100%" /> |
 
-| 本地无损曲库 | 设置与强调色定制 |
-| :---: | :---: |
-| <img src="./docs/screenshots/02-local.png" alt="本地无损曲库" width="100%" /> | <img src="./docs/screenshots/03-settings.png" alt="WinUI 3 设置页" width="100%" /> |
+<p align="center">
+  <img src="./docs/screenshots/03-settings.png" alt="设置与强调色定制" width="82%" />
+</p>
 
 ## 下载安装
 
@@ -38,18 +38,21 @@
 ## 做了什么
 
 ### 界面与系统习惯
-- 基于 Fluent UI + Windows 11 原生 Mica / Acrylic 材质，支持深浅色切换与 `DWMWA_USE_IMMERSIVE_DARK_MODE` 深度同步。
+- 基于 **Tauri v2（WebView2）+ Fluent UI + Windows 11 原生 Mica / Acrylic 材质**（桌面与任务栏歌词由 **Rust + Direct2D** 原生绘制），支持深浅色切换与 `DWMWA_USE_IMMERSIVE_DARK_MODE` 深度同步。
 - **三种强调色模式**：支持**专辑取色**（Oklab K-Means++ 感知均匀取色）、**跟随系统**（Windows 主题色）与**自定义色板/取色器**，双层动态 Logo 和任务栏图标同步联动。
 - **主音源与补充音源体系**：可指定单一主音源驱动主页与推荐，其余音源归入可折叠的「补充音源」用于无版权曲目自动补位；侧边栏内置「我喜欢的音乐」一键心动模式、「精选」「最近播放」「我的音乐网盘」与「我的歌单」管理入口，并支持**主音源歌单与跨源歌单混排自由拖拽排序**。
+- **三套独立详情页**：歌手页、专辑页、歌单页采用无边框整页封面氛围洗色（浅/深色自适应），各自独立排版——歌手页支持大圆头像、前 5 首热门歌曲与 5 列平铺专辑/相似艺人网格；专辑页支持实体唱片感头图、多盘曲目自动分组、版权注脚与同歌手更多专辑平铺；歌单页支持创建者信息、标签、即时搜索、多维排序以及专辑/歌单评论区。
+- **融合听歌报告**：合并本地行为统计与网易云听歌排行，采用 Bento 便当盒布局，提供听歌人格画像、里程碑进度条、24 小时圆形听歌时钟、平滑趋势折线图与 16 周日历热力图、每周节律、口味 DNA 三环仪表盘以及竖版报告海报 PNG 导出。
 - 支持最小化到系统托盘后台播放、记住上次播放进度、`Ctrl+K` 全局模糊搜索与快捷面板、迷你悬浮小窗模式，以及缩到托盘也能盲操的全局自定义快捷键。
-- 接入了 Windows 系统媒体控制（SMTC）与任务栏悬停 4 键播控，并支持直接切换本机扬声器、耳机、蓝牙与 DAC 音频输出设备。
+- 接入了 Windows 系统媒体控制（SMTC）与任务栏悬停 4 键播控，并支持直接切换本机扬声器、耳机、蓝牙与 DAC 音频输出设备与热插拔自动恢复。
 
 ### 播放页与歌词
-- **播放页**：6 款原生 WebGL 背景动效与 60fps 逐字歌词（Oklab 感知均匀混合 + 静态无闪烁防色带抖动，零噪点颗粒），支持圆角/黑胶封面、`F11` 全屏、歌词景深模糊、可选柔和底部音频频谱、按歌曲独立记忆的歌词时间轴微调（±0.1s/±0.5s）、睡眠定时淡出暂停，以及歌词卡片导出。
-- **评论与百科**：支持随时打开右侧 Acrylic 抽屉浏览网易云热评、最新评论与歌曲百科；歌手与专辑详情页支持查看完整简介与分段经历。
-- **桌面与任务栏歌词**：用原生窗口绘制，不额外开浏览器进程，占内存很小。支持嵌进任务栏、桌面悬浮、屏幕四边停靠和桌面壁纸几种模式；鼠标移到任务栏歌词上会浮出上一首/暂停/下一首小按钮，点封面或歌词可以直接拉起主窗口。
+- **播放页**：全屏 Oklab 动态流光背景与静态模式切换 + 60fps 逐字歌词（感知均匀混合 + 静态无闪烁防色带抖动），支持圆角/黑胶封面、`F11` 全屏、歌词景深模糊、精准音质规格展示、按歌曲独立记忆的歌词时间轴微调（±0.1s/±0.5s）、睡眠定时淡出暂停，以及歌词卡片导出。
+- **精校逐字歌词与离线缓存**：接入多镜像竞速的精校逐字歌词源（TTML），并提供本地磁盘持久化歌词缓存与歌单/专辑一键离线缓存。
+- **评论与百科**：播放页点击评论气泡默认优先打开评论区，支持右侧 Acrylic 抽屉浏览网易云热评、最新评论与歌曲百科；歌手与专辑详情页支持查看完整简介与分段经历。
+- **桌面与任务栏歌词**：由 Rust + Direct2D 原生窗口绘制，不额外开浏览器进程，占内存很小。支持嵌进任务栏、桌面悬浮、屏幕四边停靠和桌面壁纸几种模式；鼠标移到任务栏歌词上会浮出上一首/暂停/下一首小按钮，点封面或歌词可以直接拉起主窗口。
 - **智能切歌与音频体验**：支持等功率 Crossfade 与 **FlowMix（Lite / Pro / Ultra）** 三档智能过渡、自动响度均衡（避免不同曲目忽大忽小）、在线听歌自动本地缓存与统一缓存上限管理。
-- **歌单、下载与换机备份**：支持跨平台歌单导入、按规则自动更新的智能动态歌单、歌单 `.m3u8` 导出、下载管理实时百分比与删除文件，以及一键导出/导入全部歌单与配置的 JSON 换机备份。
+- **歌单、下载与换机备份**：支持跨平台歌单导入、按规则自动更新的智能动态歌单、歌单 `.m3u8` 导出、下载管理实时百分比与删除文件，应用内静默更新提醒，以及一键导出/导入全部歌单与配置的 JSON 换机备份。
 
 ### 支持的音乐来源
 - **本地音乐**：支持 FLAC、WAV、ALAC、MP3、M4A、OGG 等格式，提供文件夹树浏览、黑名单目录与最短时长过滤、本地曲库去重扫描（安全移入回收站）、智能补全专辑与封面，以及支持直接写回音频文件的标签编辑器。
@@ -85,6 +88,7 @@ Melo 用到了下面这些开源项目，也参考了不少前辈的设计思路
 - [Tauri](https://github.com/tauri-apps/tauri) / [window-vibrancy](https://github.com/tauri-apps/window-vibrancy) — 桌面端壳子与 Mica / Acrylic 材质
 - [Fluent UI](https://github.com/microsoft/fluentui) / [React](https://github.com/facebook/react) / [Vite](https://github.com/vitejs/vite) / [Zustand](https://github.com/pmndrs/zustand) — 前端界面与状态管理
 - [Apple Music-like Lyrics (AMLL)](https://github.com/amll-dev/applemusic-like-lyrics) — 播放页流体背景、逐字歌词动画与歌词解析
+- [AMLL TTML Database](https://github.com/amll-dev/amll-ttml-db) — 精校逐字歌词库
 - [BetterLyrics](https://github.com/jayfunc/BetterLyrics) — 任务栏与桌面歌词交互思路参考
 - [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) — 网易云音乐接口
 - [LX Music](https://github.com/lyswhut/lx-music-desktop) — 自定义音源脚本协议参考
