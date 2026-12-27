@@ -113,7 +113,7 @@ fn winrt_watch_loop(app: AppHandle, enabled: Arc<AtomicBool>) {
                 .map(|h| h.to_string_lossy())
                 .unwrap_or_default();
             let lower = app_id.to_lowercase();
-            if lower.contains("aura-music") || lower.contains("melo") {
+            if lower.contains("melo") {
                 continue;
             }
             let playing = s

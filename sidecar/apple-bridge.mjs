@@ -159,7 +159,7 @@ export function registerAppleRoutes(app) {
     res.json({ commands });
   });
 
-  // Endpoints called by Aura Music Main UI
+  // Endpoints called by Melo Main UI
   app.get('/api/apple/status', (_req, res) => {
     const alive = Date.now() - bridgeState.updatedAt < 12000;
     const tokens = getActiveTokens();

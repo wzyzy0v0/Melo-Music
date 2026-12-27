@@ -450,7 +450,7 @@ export const App: React.FC = () => {
       style={{ height: '100%', background: 'transparent' }}
     >
       <div
-        className={`aura-shell ${!isTauri() || backdrop === 'none' ? 'no-native-mica' : ''}`}
+        className={`melo-shell ${!isTauri() || backdrop === 'none' ? 'no-native-mica' : ''}`}
         data-theme={darkMode ? 'dark' : 'light'}
       >
         <div className="win-ambient-bleed" aria-hidden="true" />

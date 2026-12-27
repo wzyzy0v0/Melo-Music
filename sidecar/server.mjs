@@ -30,7 +30,7 @@ import { registerExtrasRoutes } from './extras.mjs';
 
 initDataDir();
 
-const PORT = Number(process.env.MELO_SIDECAR_PORT || process.env.AURA_SIDECAR_PORT || 41920);
+const PORT = Number(process.env.MELO_SIDECAR_PORT || 41920);
 const app = express();
 
 function resolveAppVersion() {

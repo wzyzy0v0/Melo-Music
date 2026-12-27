@@ -9,7 +9,7 @@ importers:
   .:
     dependencies:
       '@neteasecloudmusicapienhanced/api':
-        specifier: latest
+        specifier: 4.42.0
         version: 4.42.0(debug@4.4.3(supports-color@5.5.0))(supports-color@5.5.0)
       cors:
         specifier: ^2.8.5

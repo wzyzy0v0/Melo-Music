@@ -120,20 +120,16 @@ describe('child process env sanitization and URL token stripping', () => {
   it('strips sensitive sidecar secrets from child process env', () => {
     const prevVault = process.env.MELO_VAULT_KEY;
     const prevToken = process.env.MELO_SIDECAR_TOKEN;
-    const prevAura = process.env.AURA_SIDECAR_TOKEN;
     try {
       process.env.MELO_VAULT_KEY = 'deadbeef'.repeat(8);
       process.env.MELO_SIDECAR_TOKEN = 'secret-token-123';
-      process.env.AURA_SIDECAR_TOKEN = 'legacy-token-456';
       const childEnv = getSanitizedChildEnv({ CUSTOM_FLAG: '1' });
       expect(childEnv.MELO_VAULT_KEY).toBeUndefined();
       expect(childEnv.MELO_SIDECAR_TOKEN).toBeUndefined();
-      expect(childEnv.AURA_SIDECAR_TOKEN).toBeUndefined();
       expect(childEnv.CUSTOM_FLAG).toBe('1');
     } finally {
       if (prevVault === undefined) delete process.env.MELO_VAULT_KEY; else process.env.MELO_VAULT_KEY = prevVault;
       if (prevToken === undefined) delete process.env.MELO_SIDECAR_TOKEN; else process.env.MELO_SIDECAR_TOKEN = prevToken;
-      if (prevAura === undefined) delete process.env.AURA_SIDECAR_TOKEN; else process.env.AURA_SIDECAR_TOKEN = prevAura;
     }
   });
 

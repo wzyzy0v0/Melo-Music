@@ -1184,5 +1184,5 @@ pub fn run() {
             set_window_backdrop,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Aura Music");
+        .expect("error while running Melo");
 }

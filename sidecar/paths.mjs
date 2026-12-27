@@ -14,17 +14,14 @@ export const CACHE_CONFIG_PATH = path.join(MELO_DATA_DIR, 'cache-config.json');
 export const STEM_CACHE_DIR = path.join(MELO_DATA_DIR, 'stems-cache');
 export const LX_SOURCES_DIR = path.join(MELO_DATA_DIR, 'lx_sources');
 
-/** Legacy directories from pre-rename versions (newest first so newer files take precedence) */
+/** Legacy directory from pre-rename version */
 const LEGACY_DATA_DIRS = [
   path.join(LOCAL_APP_DATA, 'MeloSidecar'),
-  path.join(LOCAL_APP_DATA, 'AuraMusic'),
-  path.join(os.homedir(), '.aura-music', 'AuraMusic'),
 ];
 
 const SENSITIVE_ENV_KEYS = [
   'MELO_VAULT_KEY',
   'MELO_SIDECAR_TOKEN',
-  'AURA_SIDECAR_TOKEN',
 ];
 
 let initialized = false;

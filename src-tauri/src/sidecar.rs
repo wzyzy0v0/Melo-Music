@@ -232,7 +232,6 @@ impl SidecarManager {
         cmd.arg("--max-old-space-size=96")
             .arg(&script)
             .env("MELO_SIDECAR_PORT", SIDECAR_PORT.to_string())
-            .env("AURA_SIDECAR_PORT", SIDECAR_PORT.to_string())
             .env("MELO_SIDECAR_TOKEN", &token)
             .env("MELO_APP_VERSION", env!("CARGO_PKG_VERSION"))
             .env("MELO_VAULT_KEY", &vault_key)

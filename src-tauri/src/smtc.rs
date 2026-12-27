@@ -71,7 +71,7 @@ impl SmtcManager {
             let seq_clone = cover_seq.clone();
             let last_bytes_clone = last_cover_bytes.clone();
             std::thread::Builder::new()
-                .name("aura-smtc-winrt".to_string())
+                .name("melo-smtc-winrt".to_string())
                 .spawn(move || {
                     win_impl::run_smtc_loop(app, rx, seq_clone, last_bytes_clone);
                 })
