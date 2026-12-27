@@ -1,4 +1,3 @@
-mod apple_music;
 mod audio_devices;
 mod desktop_lyrics;
 mod discord_rpc;
@@ -7,7 +6,6 @@ mod external_smtc;
 mod global_hotkeys;
 mod local_library;
 mod lyrics_fx;
-mod qq_music;
 mod flow_palette;
 mod sidecar;
 mod smtc;
@@ -15,7 +13,6 @@ mod taskbar_thumb;
 mod theme;
 mod wasapi_exclusive;
 
-use apple_music::AppleBridgeStore;
 use audio_devices::AudioOutputDevice;
 use desktop_lyrics::{DesktopLyricsConfig, DesktopLyricsManager, SyncLyricLine};
 use discord_rpc::DiscordRpcManager;
@@ -39,7 +36,6 @@ struct AppState {
     external_smtc: ExternalSmtcWatcher,
     discord_rpc: DiscordRpcManager,
     global_hotkeys: GlobalHotkeyManager,
-    apple: AppleBridgeStore,
     cover_cache_dir: PathBuf,
     sidecar: SidecarManager,
     close_to_tray: AtomicBool,
@@ -753,48 +749,6 @@ fn set_mini_mode(app: AppHandle, state: State<'_, AppState>, enabled: bool) -> R
 }
 
 #[tauri::command]
-async fn open_qq_music_login(app: AppHandle) -> Result<String, String> {
-    qq_music::open_qq_login_window(&app)
-}
-
-#[tauri::command]
-fn close_qq_music_login(app: AppHandle) -> Result<(), String> {
-    qq_music::close_qq_login_window(&app)
-}
-
-#[tauri::command]
-async fn open_apple_music_window(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    show: bool,
-) -> Result<String, String> {
-    apple_music::open_or_focus_apple_music(&app, &state.apple, show)
-}
-
-#[tauri::command]
-fn hide_apple_music_window(app: AppHandle) -> Result<(), String> {
-    apple_music::hide_apple_music(&app)
-}
-
-#[tauri::command]
-async fn reset_apple_music_window(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<String, String> {
-    apple_music::reset_apple_music(&app, &state.apple)
-}
-
-#[tauri::command]
-fn apple_music_exec(app: AppHandle, command: serde_json::Value) -> Result<(), String> {
-    apple_music::eval_apple_command(&app, &command.to_string())
-}
-
-#[tauri::command]
-fn get_apple_music_window_open(app: AppHandle) -> bool {
-    apple_music::is_apple_music_window_open(&app)
-}
-
-#[tauri::command]
 fn set_window_backdrop(app: AppHandle, mode: String, dark: bool) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
@@ -1052,7 +1006,6 @@ pub fn run() {
                 external_smtc,
                 discord_rpc,
                 global_hotkeys,
-                apple: AppleBridgeStore::default(),
                 cover_cache_dir: local_cover_cache,
                 sidecar,
                 close_to_tray: AtomicBool::new(true),
@@ -1174,13 +1127,6 @@ pub fn run() {
             move_file_to_trash,
             write_text_file,
             read_text_file,
-            open_apple_music_window,
-            hide_apple_music_window,
-            reset_apple_music_window,
-            apple_music_exec,
-            get_apple_music_window_open,
-            open_qq_music_login,
-            close_qq_music_login,
             set_window_backdrop,
         ])
         .run(tauri::generate_context!())

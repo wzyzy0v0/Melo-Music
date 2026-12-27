@@ -5,7 +5,7 @@ export interface QualityBadge {
   tier: QualityBadgeTier;
 }
 
-export interface AppleQualityPill {
+export interface QualityPill {
   text: string;
   isLossless: boolean;
   tier: string;
@@ -104,10 +104,10 @@ export function resolveQualityBadge(params: {
   return { label: '标准', tier: 'std' };
 }
 
-export function formatAppleQualityPill(
+export function formatQualityPill(
   meta: { badgeLabel: string; badgeTier: string; detailText?: string } | null | undefined,
   _track?: { sampleRate?: number; sampleRateHz?: number; bitrateKbps?: number } | null | undefined
-): AppleQualityPill | null {
+): QualityPill | null {
   if (!meta || !meta.badgeLabel) return null;
   const tier = meta.badgeTier || '';
   if (tier === 'master') {

@@ -1,13 +1,11 @@
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import type {
-  AppleMusicStatus,
   BackdropMode,
   CloudServerInfo,
   LxSourceInfo,
   LyricBundle,
   NeteaseProfile,
   PlaylistSummary,
-  QqProfile,
   SmtcStatus,
   Track,
 } from '../types/music';
@@ -681,36 +679,6 @@ export async function quitApp() {
   } catch {}
 }
 
-export async function openAppleMusicWindow(show = true): Promise<string> {
-  if (!isTauri()) return 'browser';
-  return invoke<string>('open_apple_music_window', { show });
-}
-
-export async function hideAppleMusicWindow(): Promise<void> {
-  if (!isTauri()) return;
-  await invoke('hide_apple_music_window');
-}
-
-export async function resetAppleMusicWindow(): Promise<string> {
-  if (!isTauri()) return 'browser';
-  return invoke<string>('reset_apple_music_window');
-}
-
-export async function appleMusicExec(command: Record<string, unknown>): Promise<void> {
-  if (!isTauri()) return;
-  await invoke('apple_music_exec', { command });
-}
-
-export async function openQqMusicLogin(): Promise<string> {
-  if (!isTauri()) return 'browser';
-  return invoke<string>('open_qq_music_login');
-}
-
-export async function closeQqMusicLogin(): Promise<void> {
-  if (!isTauri()) return;
-  await invoke('close_qq_music_login');
-}
-
 /* ==================== NetEase Cloud Music API ==================== */
 
 export interface SongCommentItem {
@@ -1061,37 +1029,12 @@ export const lxApi = {
     ),
 };
 
-/* ==================== QQ Music API ==================== */
+/* ==================== QQ Music Lyrics API ==================== */
 
-export const qqApi = {
-  getAccount: () =>
-    sidecarFetch<{ loggedIn: boolean; profile: QqProfile | null; playlists: PlaylistSummary[] }>(
-      '/api/qq/account'
-    ),
-  loginCookie: (cookie: string) =>
-    sidecarFetch<{ ok: boolean; loggedIn: boolean; profile: QqProfile | null; playlists: PlaylistSummary[] }>(
-      '/api/qq/login/cookie',
-      {
-        method: 'POST',
-        body: JSON.stringify({ cookie }),
-      }
-    ),
-  logout: () => sidecarFetch<{ ok: boolean }>('/api/qq/logout', { method: 'POST' }),
+export const qqLyricsApi = {
   search: (keywords: string, limit = 30) =>
     sidecarFetch<{ songs: Track[] }>(
       `/api/qq/search?keywords=${encodeURIComponent(keywords)}&limit=${limit}`
-    ),
-  toplists: async (): Promise<PlaylistSummary[]> => {
-    const res = await sidecarFetch<{ playlists: PlaylistSummary[] }>('/api/qq/toplists');
-    return (res.playlists || []).map((p) => ({ ...p, source: 'qq' }));
-  },
-  playlistTracks: (id: string) =>
-    sidecarFetch<{ playlist: PlaylistSummary | null; songs: Track[] }>(
-      `/api/qq/playlist/tracks?id=${encodeURIComponent(id)}`
-    ),
-  songUrl: (mid: string, quality = '320k') =>
-    sidecarFetch<{ url: string | null; quality: string | null; bitrate: number; type: string }>(
-      `/api/qq/song/url?mid=${encodeURIComponent(mid)}&quality=${encodeURIComponent(quality)}`
     ),
   lyric: (mid: string) =>
     sidecarFetch<LyricBundle>(`/api/qq/lyric?mid=${encodeURIComponent(mid)}`),
@@ -1109,7 +1052,7 @@ export const extraLyricsApi = {
       method: 'POST',
       body: JSON.stringify({ key, lines, label }),
     }),
-  ttml: (platform: 'ncm' | 'qq' | 'am', id: string) => {
+  ttml: (platform: 'ncm' | 'qq', id: string) => {
     const qs = new URLSearchParams({ platform, id });
     return sidecarFetch<{ ttml: string; mirror?: string }>(
       `/api/lyrics/ttml?${qs.toString()}`
@@ -1239,43 +1182,6 @@ export const lastFmApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-};
-
-/* ==================== Apple Music Bridge & API ==================== */
-
-export const appleApi = {
-  status: () => sidecarFetch<AppleMusicStatus>('/api/apple/status'),
-  sendCommand: (cmd: Record<string, unknown>) =>
-    sidecarFetch<{ ok: boolean }>('/api/apple/command', {
-      method: 'POST',
-      body: JSON.stringify(cmd),
-    }),
-  getConfig: () =>
-    sidecarFetch<{
-      developerToken: string;
-      musicUserToken: string;
-      storefront: string;
-      configured: boolean;
-    }>('/api/apple/config'),
-  saveConfig: (payload: {
-    developerToken?: string;
-    musicUserToken?: string;
-    storefront?: string;
-  }) =>
-    sidecarFetch<{ ok: boolean }>('/api/apple/config', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  librarySongs: () => sidecarFetch<{ songs: Track[] }>('/api/apple/library/songs?limit=60'),
-  recentSongs: () => sidecarFetch<{ songs: Track[] }>('/api/apple/library/recent'),
-  libraryPlaylists: async (): Promise<PlaylistSummary[]> => {
-    const res = await sidecarFetch<{ playlists: Array<Omit<PlaylistSummary, 'source'>> }>(
-      '/api/apple/library/playlists'
-    );
-    return (res.playlists || []).map((p) => ({ ...p, source: 'apple' }));
-  },
-  search: (term: string) =>
-    sidecarFetch<{ songs: Track[] }>(`/api/apple/search?term=${encodeURIComponent(term)}`),
 };
 
 /* ==================== Cross-Platform Playlist Import ==================== */

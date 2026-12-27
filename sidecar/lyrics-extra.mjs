@@ -47,7 +47,6 @@ const TTML_DB_MIRRORS = [
 const TTML_PLATFORM_DIRS = {
   ncm: 'ncm-lyrics',
   qq: 'qq-lyrics',
-  am: 'am-lyrics',
 };
 
 const TTML_CACHE_MAX = 300;

@@ -32,7 +32,6 @@ export const CommandPalette: React.FC = () => {
   const localTracks = usePlayerStore((s) => s.localTracks);
   const localPlaylists = usePlayerStore((s) => s.localPlaylists);
   const neteasePlaylists = usePlayerStore((s) => s.neteasePlaylists);
-  const qqPlaylists = usePlayerStore((s) => s.qqPlaylists);
   const sidecarOnline = usePlayerStore((s) => s.sidecarOnline);
   const darkMode = usePlayerStore((s) => s.darkMode);
   const backdrop = usePlayerStore((s) => s.backdrop);
@@ -119,12 +118,12 @@ export const CommandPalette: React.FC = () => {
       });
     }
 
-    // 2. Playlists (cross-source + NetEase + QQ)
+    // 2. Playlists (cross-source + NetEase)
     const allPlaylists: Array<{
       id: string;
       name: string;
       coverUrl?: string;
-      source: 'local' | 'netease' | 'qq';
+      source: 'local' | 'netease';
       label: string;
     }> = [
       ...localPlaylists.map((p) => ({
@@ -140,13 +139,6 @@ export const CommandPalette: React.FC = () => {
         coverUrl: p.coverUrl,
         source: 'netease' as const,
         label: '网易云歌单',
-      })),
-      ...qqPlaylists.map((p) => ({
-        id: p.id,
-        name: p.name,
-        coverUrl: p.coverUrl,
-        source: 'qq' as const,
-        label: 'QQ 音乐歌单',
       })),
     ];
 
@@ -266,7 +258,6 @@ export const CommandPalette: React.FC = () => {
     localTracks,
     localPlaylists,
     neteasePlaylists,
-    qqPlaylists,
     onlineHits,
     desktopLyrics.enabled,
     darkMode,

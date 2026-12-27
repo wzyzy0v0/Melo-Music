@@ -19,7 +19,7 @@ import {
   Sparkle16Regular,
 } from '@fluentui/react-icons';
 import { save } from '@tauri-apps/plugin-dialog';
-import { isTauri, neteaseApi, playlistImportApi, qqApi, writeTextFileNative } from '../../services/api';
+import { isTauri, neteaseApi, playlistImportApi, writeTextFileNative } from '../../services/api';
 import { audioEngine } from '../../services/audioEngine';
 import { usePlayerStore } from '../../store/playerStore';
 import type { CrossPlaylist, SmartPlaylistRule, Track } from '../../types/music';
@@ -32,8 +32,6 @@ import { FilterPlaylistIcon } from '../icons/CustomIcons';
 const SOURCE_LABELS: Record<string, string> = {
   local: '本地',
   netease: '网易云',
-  qq: 'QQ 音乐',
-  apple: 'Apple',
   lx: '跨源',
 };
 
@@ -42,7 +40,6 @@ export const CrossPlaylistsView: React.FC = () => {
   const smartPlaylists = usePlayerStore((s) => s.smartPlaylists);
   const primarySource = usePlayerStore((s) => s.primarySource);
   const neteasePlaylists = usePlayerStore((s) => s.neteasePlaylists);
-  const qqPlaylists = usePlayerStore((s) => s.qqPlaylists);
   const openDetail = usePlayerStore((s) => s.openDetail);
   const setActiveTab = usePlayerStore((s) => s.setActiveTab);
   const addSmartPlaylist = usePlayerStore((s) => s.addSmartPlaylist);
@@ -167,19 +164,10 @@ export const CrossPlaylistsView: React.FC = () => {
 
   // Keep all Hooks unconditionally above early returns to prevent React Rules-of-Hooks crash
   const primarySourcePlaylists = useMemo(() => {
-    if (primarySource === 'netease') return neteasePlaylists;
-    if (primarySource === 'qq') return qqPlaylists;
-    return neteasePlaylists.length > 0 ? neteasePlaylists : qqPlaylists;
-  }, [primarySource, neteasePlaylists, qqPlaylists]);
+    return primarySource === 'netease' ? neteasePlaylists : [];
+  }, [primarySource, neteasePlaylists]);
 
-  const primarySourceLabel =
-    primarySource === 'netease'
-      ? '网易云音乐'
-      : primarySource === 'qq'
-      ? 'QQ 音乐'
-      : primarySource === 'apple'
-      ? 'Apple Music'
-      : '本地音乐';
+  const primarySourceLabel = primarySource === 'netease' ? '网易云音乐' : '本地音乐';
 
   const handleQuickPlayPrimary = async (
     e: React.MouseEvent,
@@ -187,10 +175,7 @@ export const CrossPlaylistsView: React.FC = () => {
   ) => {
     e.stopPropagation();
     try {
-      const data =
-        pl.source === 'qq'
-          ? await qqApi.playlistTracks(pl.id)
-          : await neteaseApi.playlistTracks(pl.id);
+      const data = await neteaseApi.playlistTracks(pl.id);
       if (data.songs?.length) {
         await audioEngine.playTrack(data.songs[0], data.songs);
       } else {
@@ -696,7 +681,7 @@ export const CrossPlaylistsView: React.FC = () => {
         <div className="win-card" style={{ marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ fontWeight: 600, fontSize: 14 }}>导入其他平台歌单</div>
           <Textarea
-            placeholder="粘贴网易云、QQ 音乐、酷狗、酷我、Apple Music 的歌单链接或分享文案；也可以直接粘贴多行「歌名 - 歌手」文本"
+            placeholder="粘贴网易云、酷狗、酷我的歌单链接或分享文案；也可以直接粘贴多行「歌名 - 歌手」文本"
             rows={3}
             value={importInput}
             onChange={(_, d) => setImportInput(d.value)}
@@ -754,7 +739,7 @@ export const CrossPlaylistsView: React.FC = () => {
             <Button
               appearance="primary"
               onClick={() =>
-                setActiveTab(primarySource === 'qq' ? 'qq' : primarySource === 'apple' ? 'apple' : 'netease')
+                setActiveTab('netease')
               }
             >
               前往{primarySourceLabel}
@@ -775,7 +760,7 @@ export const CrossPlaylistsView: React.FC = () => {
                       id: pl.id,
                       name: pl.name,
                       coverUrl: pl.coverUrl,
-                      source: pl.source === 'qq' ? 'qq' : 'netease',
+                      source: 'netease',
                     })
                   }
                 >
@@ -807,7 +792,7 @@ export const CrossPlaylistsView: React.FC = () => {
                           id: pl.id,
                           name: pl.name,
                           coverUrl: pl.coverUrl,
-                          source: pl.source === 'qq' ? 'qq' : 'netease',
+                          source: 'netease',
                         });
                         showToast(nowPinned ? `已固定「${pl.name}」` : `已取消固定「${pl.name}」`);
                       }}
@@ -840,7 +825,7 @@ export const CrossPlaylistsView: React.FC = () => {
           <div className="win-card" style={{ textAlign: 'center', padding: 44 }}>
             <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>还没有跨源歌单</div>
             <div style={{ fontSize: 13, color: 'var(--win-text-secondary)', marginBottom: 16 }}>
-              支持把网易云、QQ 音乐、酷狗、酷我、Apple Music 歌单一键导进来，也能混合收藏本地和各平台歌曲。
+              支持把网易云、酷狗、酷我歌单一键导进来，也能混合收藏本地和各平台歌曲。
             </div>
             <Button
               appearance="primary"

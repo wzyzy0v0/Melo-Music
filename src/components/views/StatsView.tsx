@@ -30,8 +30,6 @@ import {
 const SOURCE_LABELS: Record<string, string> = {
   local: '本地音乐',
   netease: '网易云音乐',
-  qq: 'QQ 音乐',
-  apple: 'Apple Music',
   lx: 'LX 音源',
 };
 

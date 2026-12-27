@@ -4,7 +4,7 @@ import {
   MusicNote220Filled,
   Play16Filled,
 } from '@fluentui/react-icons';
-import { neteaseApi, qqApi } from '../../services/api';
+import { neteaseApi } from '../../services/api';
 import { audioEngine } from '../../services/audioEngine';
 import { usePlayerStore } from '../../store/playerStore';
 import type { PlaylistSummary } from '../../types/music';
@@ -18,13 +18,11 @@ function formatPlayCount(count?: number): string {
 }
 
 export const ExploreView: React.FC = () => {
-  const primarySource = usePlayerStore((s) => s.primarySource);
   const sidecarOnline = usePlayerStore((s) => s.sidecarOnline);
   const openDetail = usePlayerStore((s) => s.openDetail);
   const showToast = usePlayerStore((s) => s.showToast);
   const neteaseRecommendPlaylists = usePlayerStore((s) => s.neteaseRecommendPlaylists);
   const setNeteaseRecommendPlaylists = usePlayerStore((s) => s.setNeteaseRecommendPlaylists);
-  const qqPlaylists = usePlayerStore((s) => s.qqPlaylists);
 
   const [toplists, setToplists] = useState<PlaylistSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -62,10 +60,7 @@ export const ExploreView: React.FC = () => {
   const handleQuickPlayPlaylist = async (e: React.MouseEvent, pl: PlaylistSummary) => {
     e.stopPropagation();
     try {
-      const data =
-        pl.source === 'qq'
-          ? await qqApi.playlistTracks(pl.id)
-          : await neteaseApi.playlistTracks(pl.id);
+      const data = await neteaseApi.playlistTracks(pl.id);
       if (data.songs?.length) {
         await audioEngine.playTrack(data.songs[0], data.songs);
       } else {
@@ -76,10 +71,7 @@ export const ExploreView: React.FC = () => {
     }
   };
 
-  const featuredPlaylists =
-    primarySource === 'qq' && qqPlaylists.length > 0
-      ? qqPlaylists
-      : neteaseRecommendPlaylists;
+  const featuredPlaylists = neteaseRecommendPlaylists;
 
   const renderCard = (pl: PlaylistSummary) => {
     const playLabel = formatPlayCount(pl.playCount);
@@ -94,7 +86,7 @@ export const ExploreView: React.FC = () => {
             id: pl.id,
             name: pl.name,
             coverUrl: pl.coverUrl,
-            source: pl.source === 'qq' ? 'qq' : 'netease',
+            source: 'netease',
           })
         }
       >
@@ -147,7 +139,7 @@ export const ExploreView: React.FC = () => {
         <div>
           <h1 className="win-page-title">精选</h1>
           <div className="win-page-subtitle">
-            {primarySource === 'qq' ? 'QQ 音乐精选歌单与热门榜单' : '为你挑选的歌单与实时榜单'}
+            为你挑选的歌单与实时榜单
           </div>
         </div>
       </div>

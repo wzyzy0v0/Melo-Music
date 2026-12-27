@@ -2,10 +2,8 @@
  * Cross-platform playlist importer for Melo Sidecar.
  * Supports:
  * - NetEase Cloud Music (web / mobile / 163cn.tv shortlink)
- * - QQ Music (web / mobile / c6.y.qq.com shortlink)
  * - Kugou Music (kugou.com / t1.kugou.com shortlink)
  * - Kuwo Music (kuwo.cn / m.kuwo.cn)
- * - Apple Music (music.apple.com share link)
  * - Plain text lines ("Title - Artist")
  */
 
@@ -86,26 +84,6 @@ async function importNetease(id, localPort) {
   };
 }
 
-async function importQq(id, localPort) {
-  const token = getSidecarToken();
-  const res = await fetchWithTimeout(
-    `http://127.0.0.1:${localPort}/api/qq/playlist/tracks?id=${encodeURIComponent(id)}`,
-    token ? { headers: { 'X-Melo-Token': token } } : {}
-  );
-  const data = await res.json();
-  if (!res.ok || !Array.isArray(data?.tracks) || data.tracks.length === 0) {
-    throw new Error(data?.error || '未获取到 QQ 音乐歌单曲目，请确认歌单为公开状态');
-  }
-  return {
-    platform: 'qq',
-    platformLabel: 'QQ 音乐',
-    sourcePlaylistId: String(id),
-    name: data.playlist?.name || `QQ 音乐歌单 ${id}`,
-    coverUrl: data.playlist?.coverUrl || data.tracks[0]?.coverUrl || '',
-    description: data.playlist?.description || '',
-    tracks: data.tracks,
-  };
-}
 
 async function importKugou(url, html) {
   let specialId =
@@ -244,89 +222,6 @@ async function importKuwo(url) {
   };
 }
 
-async function importAppleMusic(url, html) {
-  const pageHtml =
-    html ||
-    (await (
-      await fetchWithTimeout(url, {
-        headers: {
-          'User-Agent': UA_DESKTOP,
-          'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-        },
-      })
-    ).text());
-
-  const playlistId = url.match(/(pl\.[a-zA-Z0-9._-]+)/)?.[1] || String(Date.now());
-  let name = '';
-  let coverUrl = '';
-  const tracks = [];
-
-  // Extract from JSON-LD schema.org MusicPlaylist
-  const ldMatches = [...pageHtml.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)];
-  for (const m of ldMatches) {
-    try {
-      const parsed = JSON.parse(m[1].trim());
-      const nodes = Array.isArray(parsed) ? parsed : [parsed];
-      for (const node of nodes) {
-        if (node?.['@type'] === 'MusicPlaylist' || Array.isArray(node?.track)) {
-          if (node.name && !name) name = String(node.name);
-          if (node.image && !coverUrl) {
-            coverUrl = typeof node.image === 'string' ? node.image : node.image?.url || '';
-          }
-          const arr = Array.isArray(node.track) ? node.track : [];
-          for (let i = 0; i < arr.length; i++) {
-            const t = arr[i];
-            const title = String(t?.name || '').trim();
-            if (!title) continue;
-            const by = Array.isArray(t?.byArtist)
-              ? t.byArtist.map((a) => a?.name).filter(Boolean).join(' / ')
-              : t?.byArtist?.name || '';
-            const album = t?.inAlbum?.name || '';
-            let durationMs = 0;
-            if (typeof t?.duration === 'string') {
-              const dm = t.duration.match(/PT(?:(\d+)M)?(?:(\d+)S)?/i);
-              if (dm) durationMs = (Number(dm[1] || 0) * 60 + Number(dm[2] || 0)) * 1000;
-            }
-            tracks.push({
-              id: `lx_am_${playlistId}_${i}`,
-              rawId: `${playlistId}_${i}`,
-              source: 'lx',
-              lxPlatform: 'wy',
-              title,
-              artist: by || '未知歌手',
-              album,
-              durationMs,
-              coverUrl,
-            });
-          }
-        }
-      }
-    } catch {}
-  }
-
-  if (!name) {
-    const ogTitle = pageHtml.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)?.[1];
-    if (ogTitle) name = ogTitle.replace(/\s*-\s*Apple Music.*$/i, '').trim();
-  }
-  if (!coverUrl) {
-    const ogImg = pageHtml.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)?.[1];
-    if (ogImg) coverUrl = ogImg;
-  }
-
-  if (tracks.length === 0) {
-    throw new Error('未能从该 Apple Music 链接提取到曲目，请确认歌单已公开分享');
-  }
-
-  return {
-    platform: 'apple',
-    platformLabel: 'Apple Music',
-    sourcePlaylistId: playlistId,
-    name: name || 'Apple Music 导入歌单',
-    coverUrl,
-    description: '',
-    tracks,
-  };
-}
 
 function importPlainText(rawText, customName) {
   const lines = String(rawText || '')
@@ -390,11 +285,11 @@ export function registerPlaylistImportRoutes(app, localPort) {
         return res.json(result);
       }
 
-      // Resolve shortlinks (163cn.tv / c6.y.qq.com / t1.kugou.com / etc.)
+      // Resolve shortlinks (163cn.tv / t1.kugou.com / etc.)
       let finalUrl = rawUrl;
       let html = '';
       if (
-        /163cn\.tv|c6\.y\.qq\.com|t1\.kugou\.com|music\.apple\.com|kugou\.com|dwz\./i.test(rawUrl)
+        /163cn\.tv|t1\.kugou\.com|kugou\.com|dwz\./i.test(rawUrl)
       ) {
         const resolved = await resolveFinalUrl(rawUrl);
         finalUrl = resolved.finalUrl || rawUrl;
@@ -411,27 +306,16 @@ export function registerPlaylistImportRoutes(app, localPort) {
         if (!id) throw new Error('未在网易云链接中找到歌单 ID');
         result = await importNetease(id, localPort);
       }
-      // 2. QQ Music
-      else if (/y\.qq\.com|qq\.com/i.test(finalUrl)) {
-        const id =
-          finalUrl.match(/playlist\/(\d+)/i)?.[1] ||
-          finalUrl.match(/[?&](?:id|disstid|tid)=(\d+)/i)?.[1];
-        if (!id) throw new Error('未在 QQ 音乐链接中找到歌单 ID');
-        result = await importQq(id, localPort);
-      }
-      // 3. Kugou Music
+      // 2. Kugou Music
       else if (/kugou\.com/i.test(finalUrl)) {
         result = await importKugou(finalUrl, html);
       }
-      // 4. Kuwo Music
+      // 3. Kuwo Music
       else if (/kuwo\.cn/i.test(finalUrl)) {
         result = await importKuwo(finalUrl);
       }
-      // 5. Apple Music
-      else if (/music\.apple\.com/i.test(finalUrl)) {
-        result = await importAppleMusic(finalUrl, html);
-      } else {
-        throw new Error('暂不支持该链接格式，目前支持网易云、QQ 音乐、酷狗、酷我、Apple Music 及「歌名 - 歌手」文本');
+      else {
+        throw new Error('暂不支持该链接格式，目前支持网易云、酷狗、酷我及「歌名 - 歌手」文本');
       }
 
       if (customName) {

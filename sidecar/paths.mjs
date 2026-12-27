@@ -147,8 +147,6 @@ export function initDataDir() {
 
   const migrationFiles = [
     'netease_session.json',
-    'qq-cookie.json',
-    'apple_music_config.json',
     'cloud-servers.json',
   ];
 

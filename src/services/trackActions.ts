@@ -6,7 +6,6 @@ import {
   isTauri,
   lxApi,
   neteaseApi,
-  qqApi,
   revealInExplorer,
 } from './api';
 import { resolveQualityBadge } from '../utils/quality';
@@ -175,7 +174,7 @@ export async function cacheTracksOffline(
   signal?: AbortSignal
 ): Promise<{ total: number; cached: number; skipped: number }> {
   const store = usePlayerStore.getState();
-  const targets = tracks.filter((t) => t.source !== 'local' && t.source !== 'apple');
+  const targets = tracks.filter((t) => t.source !== 'local');
   const total = targets.length;
   if (total === 0) return { total: 0, cached: 0, skipped: tracks.length };
 
@@ -220,12 +219,6 @@ export async function cacheTracksOffline(
           }
           if (/^\d+$/.test(track.rawId)) {
             extraLyricsApi.ttml('ncm', track.rawId).catch(() => {});
-          }
-        } else if (track.source === 'qq' && track.rawId) {
-          const res = await qqApi.songUrl(track.rawId, store.lxQuality === 'flac' ? 'flac' : '320k');
-          if (res.url) {
-            url = res.url;
-            levelTag = res.quality || '320k';
           }
         } else if (track.source === 'cloud' && track.audioUrl) {
           url = track.audioUrl;

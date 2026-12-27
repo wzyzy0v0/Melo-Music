@@ -148,7 +148,7 @@ export const ArtistDetailView: React.FC<ArtistDetailViewProps> = ({
           <span>返回</span>
         </button>
 
-        {/* Borderless Large Circle Portrait Hero (inspired by modern Apple Music / NetEase) */}
+        {/* Borderless Large Circle Portrait Hero  */}
         <div className="detail-open-hero">
           <div className="detail-open-artist-avatar">
             {coverUrl ? (

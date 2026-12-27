@@ -180,7 +180,7 @@ fn upgrade_cover_url_to_hd(url: &str) -> String {
             return format!("{base}?param=1080y1080");
         }
     }
-    // Apple Music artwork template URLs
+    // Artwork template URLs from external media sessions
     if url.contains("{w}x{h}") {
         return url.replace("{w}x{h}", "1200x1200");
     }

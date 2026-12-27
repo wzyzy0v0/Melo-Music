@@ -1,4 +1,4 @@
-export type MusicSource = 'local' | 'netease' | 'qq' | 'apple' | 'lx' | 'cloud';
+export type MusicSource = 'local' | 'netease' | 'lx' | 'cloud';
 
 export type NavTab =
   | 'home'
@@ -10,8 +10,6 @@ export type NavTab =
   | 'playlists'
   | 'cloud'
   | 'netease'
-  | 'qq'
-  | 'apple'
   | 'lx'
   | 'search'
   | 'stats'
@@ -126,12 +124,10 @@ export interface ExternalMediaState {
   durationMs: number;
 }
 
-export type PrimarySourceId = 'netease' | 'qq' | 'local' | 'apple';
+export type PrimarySourceId = 'netease' | 'local';
 
 export interface VisibleSources {
   netease: boolean;
-  qq: boolean;
-  apple: boolean;
   lx: boolean;
   cloud?: boolean;
 }
@@ -188,14 +184,14 @@ export type DetailTarget =
       id: string;
       name: string;
       coverUrl?: string;
-      source: 'netease' | 'qq' | 'apple' | 'local';
+      source: 'netease' | 'local';
     };
 
 export interface PinnedPlaylist {
   id: string;
   name: string;
   coverUrl?: string;
-  source: 'netease' | 'qq' | 'apple' | 'local';
+  source: 'netease' | 'local';
 }
 
 export interface PlaybackMetaBadge {
@@ -204,7 +200,7 @@ export interface PlaybackMetaBadge {
   badgeTier: 'master' | 'hires' | 'sq' | 'hq' | 'std';
   detailText: string;
   level?: string;
-  activeEngine: 'local' | 'netease' | 'qq' | 'lx' | 'apple' | 'cloud';
+  activeEngine: 'local' | 'netease' | 'lx' | 'cloud';
   lxSourceId?: string;
   lxPlatform?: string;
 }
@@ -259,8 +255,6 @@ export interface Track {
   cueStartMs?: number;
   cueEndMs?: number;
   cueSheetPath?: string;
-  /** Apple Music preview or catalog ID */
-  libraryId?: string;
   fee?: number;
   /** Cloud / NAS server metadata when source === 'cloud' */
   cloudServerId?: string;
@@ -275,12 +269,6 @@ export interface NeteaseProfile {
   vipType: number;
 }
 
-export interface QqProfile {
-  uin: string;
-  nickname: string;
-  avatarUrl: string;
-  isVip?: boolean;
-}
 
 export interface PlaylistSummary {
   id: string;
@@ -295,7 +283,7 @@ export interface PlaylistSummary {
   subscribedCount?: number;
   updateTime?: number;
   commentCount?: number;
-  source: 'netease' | 'qq' | 'apple';
+  source: 'netease';
 }
 
 export interface CrossPlaylist {
@@ -329,25 +317,6 @@ export interface LxSourceInfo {
   >;
 }
 
-export interface AppleMusicStatus {
-  bridgeConnected: boolean;
-  authorized: boolean;
-  isPlaying: boolean;
-  currentTimeMs: number;
-  durationMs: number;
-  nowPlaying: {
-    id: string;
-    title: string;
-    artist: string;
-    album: string;
-    durationMs: number;
-    coverUrl: string;
-  } | null;
-  hasDeveloperToken: boolean;
-  hasUserToken: boolean;
-  storefront: string;
-  hasManualConfig: boolean;
-}
 
 export interface SmtcStatus {
   enabled: boolean;

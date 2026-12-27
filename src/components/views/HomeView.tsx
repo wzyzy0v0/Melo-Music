@@ -192,7 +192,6 @@ export const HomeView: React.FC = () => {
   const setNeteaseDailySongs = usePlayerStore((s) => s.setNeteaseDailySongs);
   const neteaseRecommendPlaylists = usePlayerStore((s) => s.neteaseRecommendPlaylists);
   const setNeteaseRecommendPlaylists = usePlayerStore((s) => s.setNeteaseRecommendPlaylists);
-  const qqPlaylists = usePlayerStore((s) => s.qqPlaylists);
   const sidecarOnline = usePlayerStore((s) => s.sidecarOnline);
   const showToast = usePlayerStore((s) => s.showToast);
 
@@ -293,7 +292,7 @@ export const HomeView: React.FC = () => {
 
   const playPlaylistDirect = async (
     e: React.MouseEvent,
-    pl: { id: string; name: string; coverUrl?: string; source: 'netease' | 'qq' | 'apple' | 'local' }
+    pl: { id: string; name: string; coverUrl?: string; source: 'netease' | 'local' }
   ) => {
     e.stopPropagation();
     if (pl.source === 'local') {
@@ -492,7 +491,6 @@ export const HomeView: React.FC = () => {
   ];
 
   const displayPlaylists = useMemo(() => {
-    if (primarySource === 'qq' && qqPlaylists.length > 0) return qqPlaylists;
     if (primarySource === 'local' && localPlaylists.length > 0) {
       return localPlaylists.map((pl) => ({
         id: pl.id,
@@ -504,19 +502,15 @@ export const HomeView: React.FC = () => {
       }));
     }
     return neteaseRecommendPlaylists;
-  }, [primarySource, qqPlaylists, localPlaylists, neteaseRecommendPlaylists]);
+  }, [primarySource, localPlaylists, neteaseRecommendPlaylists]);
 
   const playlistSectionTitle =
-    primarySource === 'qq' && qqPlaylists.length > 0
-      ? 'QQ 音乐歌单'
-      : primarySource === 'local' && localPlaylists.length > 0
+    primarySource === 'local' && localPlaylists.length > 0
       ? '我的跨源歌单'
       : '推荐歌单';
 
   const playlistSectionTab =
-    primarySource === 'qq' && qqPlaylists.length > 0
-      ? 'qq'
-      : primarySource === 'local' && localPlaylists.length > 0
+    primarySource === 'local' && localPlaylists.length > 0
       ? 'playlists'
       : 'netease';
 

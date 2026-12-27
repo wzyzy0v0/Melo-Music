@@ -19,14 +19,14 @@ import {
 } from './security.mjs';
 import { registerNeteaseRoutes } from './netease.mjs';
 import { registerLxRoutes } from './lx-engine.mjs';
-import { registerAppleRoutes } from './apple-bridge.mjs';
-import { registerQqRoutes } from './qq.mjs';
 import { registerExtraLyricsRoutes } from './lyrics-extra.mjs';
 import { registerPlaylistImportRoutes } from './playlist-import.mjs';
 import { registerAiStemRoutes } from './ai-stem.mjs';
 import { registerCloudLibraryRoutes } from './cloud-library.mjs';
 import { registerRemoteControlRoutes } from './remote-control.mjs';
 import { registerExtrasRoutes } from './extras.mjs';
+import { registerQqLyricRoutes } from './qq-lyrics.mjs';
+import { registerLxSearchRoutes } from './lx-search.mjs';
 
 initDataDir();
 
@@ -559,14 +559,15 @@ app.get('/api/audio-proxy', async (req, res) => {
 
 registerNeteaseRoutes(app);
 registerLxRoutes(app);
-registerAppleRoutes(app);
-registerQqRoutes(app);
 registerExtraLyricsRoutes(app);
 registerPlaylistImportRoutes(app, PORT);
 registerAiStemRoutes(app, PORT);
 registerCloudLibraryRoutes(app, PORT);
 registerRemoteControlRoutes(app);
 registerExtrasRoutes(app);
+
+registerQqLyricRoutes(app);
+registerLxSearchRoutes(app);
 
 app.listen(PORT, '127.0.0.1', () => {
   console.log(`[Melo Sidecar] listening on http://127.0.0.1:${PORT}`);

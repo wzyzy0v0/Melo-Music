@@ -427,10 +427,6 @@ body,
   background: var(--win-nav-hover);
 }
 
-.win-source-tag.qq {
-  background: rgba(16, 185, 129, 0.16);
-  color: #10b981;
-}
 
 .win-nav-item {
   position: relative;
@@ -888,17 +884,7 @@ body,
   border-color: rgba(190, 62, 62, 0.14);
 }
 
-.win-source-tag.qq {
-  background: rgba(24, 134, 96, 0.08);
-  color: #1f7a5a;
-  border-color: rgba(24, 134, 96, 0.14);
-}
 
-.win-source-tag.apple {
-  background: rgba(185, 58, 82, 0.08);
-  color: #b03a52;
-  border-color: rgba(185, 58, 82, 0.14);
-}
 
 .win-source-tag.local {
   background: var(--win-accent-soft);
@@ -913,9 +899,7 @@ body,
 }
 
 [data-theme='dark'] .win-source-tag.netease { color: #e28d8d; background: rgba(226, 141, 141, 0.11); }
-[data-theme='dark'] .win-source-tag.qq { color: #7ac9a6; background: rgba(122, 201, 166, 0.11); }
-[data-theme='dark'] .win-source-tag.apple { color: #e593a3; background: rgba(229, 147, 163, 0.11); }
-[data-theme='dark'] .win-source-tag.lx { color: #78c8b1; background: rgba(120, 200, 177, 0.11); }
+[data-theme='dark'] [data-theme='dark'] [data-theme='dark'] .win-source-tag.lx { color: #78c8b1; background: rgba(120, 200, 177, 0.11); }
 
 /* Floating WinUI 3 Acrylic Capsule Player Dock */
 .win-playerbar-wrap {
@@ -1256,7 +1240,7 @@ body,
   text-align: left;
 }
 
-/* Thumb-less hover-expanding capsule slider (Apple Music / WinUI 3 refined style) */
+/* Thumb-less hover-expanding capsule slider (WinUI 3 refined style) */
 .win-capsule-slider {
   position: relative;
   flex: 1;

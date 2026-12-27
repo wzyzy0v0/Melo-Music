@@ -597,7 +597,7 @@
   color: #fff;
 }
 
-/* Apple Music Native Control Stack */
+/* Native Control Stack */
 .melo-am-controls-cluster {
   display: flex;
   flex-direction: column;
@@ -681,7 +681,7 @@
   cursor: default;
 }
 
-/* Native Apple Music Horizontal Volume Bar */
+/* Native Horizontal Volume Bar */
 .melo-am-volume-bar {
   display: flex;
   align-items: center;

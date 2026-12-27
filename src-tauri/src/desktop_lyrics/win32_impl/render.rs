@@ -428,7 +428,7 @@ impl WindowState {
         }
     }
 
-    /// Draw Apple Music / BetterLyrics exact 3-dot breathing gap indicator.
+    /// Draw BetterLyrics-style 3-dot breathing gap indicator.
     fn draw_gap_dots(
         rt: &ID2D1RenderTarget,
         gap: &GapInfo,

@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Search16Regular } from '@fluentui/react-icons';
-import { appleApi, lxApi, neteaseApi, qqApi } from '../../services/api';
+import { lxApi, neteaseApi } from '../../services/api';
 import { usePlayerStore } from '../../store/playerStore';
 import type { Track } from '../../types/music';
 import { TrackTable } from '../TrackTable';
 
-type SearchScope = 'netease' | 'qq' | 'lx' | 'apple' | 'local';
+type SearchScope = 'netease' | 'lx' | 'local';
 type LxPlatform = 'tx' | 'kw' | 'kg';
 
 export const SearchView: React.FC = () => {
@@ -22,9 +22,7 @@ export const SearchView: React.FC = () => {
     orderedScopes.push({ id, label, isPrimary: id === primarySource });
   };
   addScope('netease', '网易云', visibleSources.netease);
-  addScope('qq', 'QQ 音乐', visibleSources.qq);
   addScope('local', '本地音乐', true);
-  addScope('apple', 'Apple Music', visibleSources.apple);
   addScope('lx', 'LX 补充源', visibleSources.lx);
   orderedScopes.sort((a, b) => (a.isPrimary ? -1 : b.isPrimary ? 1 : 0));
 
@@ -32,33 +30,23 @@ export const SearchView: React.FC = () => {
   const [lxPlatform, setLxPlatform] = useState<LxPlatform>('tx');
   const [loading, setLoading] = useState(false);
   const [neteaseResults, setNeteaseResults] = useState<Track[]>([]);
-  const [qqResults, setQqResults] = useState<Track[]>([]);
   const [lxResults, setLxResults] = useState<Track[]>([]);
-  const [appleResults, setAppleResults] = useState<Track[]>([]);
 
   const executeSearch = async (q = searchQuery, platform = lxPlatform) => {
     const keyword = q.trim();
     if (!keyword) return;
     setLoading(true);
     try {
-      const [ncmRes, qqRes, lxRes, amRes] = await Promise.all([
+      const [ncmRes, lxRes] = await Promise.all([
         visibleSources.netease
           ? neteaseApi.search(keyword, 30).catch(() => ({ songs: [] }))
-          : Promise.resolve({ songs: [] }),
-        visibleSources.qq
-          ? qqApi.search(keyword, 30).catch(() => ({ songs: [] }))
           : Promise.resolve({ songs: [] }),
         visibleSources.lx
           ? lxApi.search(keyword, platform, 30).catch(() => ({ songs: [] }))
           : Promise.resolve({ songs: [] }),
-        visibleSources.apple
-          ? appleApi.search(keyword).catch(() => ({ songs: [] }))
-          : Promise.resolve({ songs: [] }),
       ]);
       setNeteaseResults(ncmRes.songs || []);
-      setQqResults(qqRes.songs || []);
       setLxResults(lxRes.songs || []);
-      setAppleResults(amRes.songs || []);
     } catch (err: any) {
       showToast(err?.message || '搜索失败');
     } finally {
@@ -95,21 +83,15 @@ export const SearchView: React.FC = () => {
 
   const counts: Record<SearchScope, number> = {
     netease: neteaseResults.length,
-    qq: qqResults.length,
     lx: lxResults.length,
-    apple: appleResults.length,
     local: localResults.length,
   };
 
   const currentList =
     scope === 'netease'
       ? neteaseResults
-      : scope === 'qq'
-      ? qqResults
       : scope === 'lx'
       ? lxResults
-      : scope === 'apple'
-      ? appleResults
       : localResults;
 
   return (

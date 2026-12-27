@@ -16,7 +16,6 @@ import {
   isTauri,
   lxApi,
   neteaseApi,
-  qqApi,
   remoteApi,
   registerLocalDirs,
   scanLocalMusicDirs,
@@ -89,12 +88,6 @@ const ExploreView = lazy(() =>
 );
 const RecentView = lazy(() =>
   import('./components/views/RecentView').then((m) => ({ default: m.RecentView }))
-);
-const QqMusicView = lazy(() =>
-  import('./components/views/QqMusicView').then((m) => ({ default: m.QqMusicView }))
-);
-const AppleMusicView = lazy(() =>
-  import('./components/views/AppleMusicView').then((m) => ({ default: m.AppleMusicView }))
 );
 const LxSourceView = lazy(() =>
   import('./components/views/LxSourceView').then((m) => ({ default: m.LxSourceView }))
@@ -179,8 +172,6 @@ export const App: React.FC = () => {
   const toastMessage = usePlayerStore((s) => s.toastMessage);
   const setSidecarOnline = usePlayerStore((s) => s.setSidecarOnline);
   const setNeteaseProfile = usePlayerStore((s) => s.setNeteaseProfile);
-  const setQqProfile = usePlayerStore((s) => s.setQqProfile);
-  const setQqPlaylists = usePlayerStore((s) => s.setQqPlaylists);
   const mergeNeteaseLikes = usePlayerStore((s) => s.mergeNeteaseLikes);
   const setLxState = usePlayerStore((s) => s.setLxState);
   const setLocalTracks = usePlayerStore((s) => s.setLocalTracks);
@@ -335,15 +326,6 @@ export const App: React.FC = () => {
             .listSources()
             .then((res) => setLxState(res.activeId, res.sources))
             .catch(() => {});
-          qqApi
-            .getAccount()
-            .then((acc) => {
-              if (acc.loggedIn && acc.profile) {
-                setQqProfile(acc.profile);
-                setQqPlaylists(acc.playlists || []);
-              }
-            })
-            .catch(() => {});
           cloudLibraryApi
             .listServers()
             .then((res) => usePlayerStore.getState().setCloudServers(res.servers || []))
@@ -423,10 +405,6 @@ export const App: React.FC = () => {
         return <CloudLibraryView />;
       case 'netease':
         return <NeteaseView />;
-      case 'qq':
-        return <QqMusicView />;
-      case 'apple':
-        return <AppleMusicView />;
       case 'lx':
         return <LxSourceView />;
       case 'search':

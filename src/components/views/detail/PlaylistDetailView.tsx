@@ -25,7 +25,7 @@ type PlaylistSortKey = 'default' | 'title' | 'artist' | 'dur-asc' | 'dur-desc';
 export interface PlaylistDetailViewProps {
   loading: boolean;
   id: string;
-  source: 'netease' | 'qq' | 'local' | 'apple';
+  source: 'netease' | 'local';
   title: string;
   coverUrl: string;
   creator?: string;
@@ -95,14 +95,7 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
 
   const isPinned = pinnedPlaylists.some((p) => p.id === id && p.source === source);
   const displayCommentCount = liveCommentTotal || commentCount;
-  const sourceLabel =
-    source === 'netease'
-      ? '网易云'
-      : source === 'qq'
-      ? 'QQ 音乐'
-      : source === 'apple'
-      ? 'Apple Music'
-      : '跨源歌单';
+  const sourceLabel = source === 'netease' ? '网易云' : '跨源歌单';
 
   const displaySongs = useMemo(() => {
     const q = query.trim().toLowerCase();

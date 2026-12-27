@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { neteaseApi, qqApi } from '../../services/api';
+import { neteaseApi } from '../../services/api';
 import { usePlayerStore } from '../../store/playerStore';
 import type { Track } from '../../types/music';
 import { AlbumDetailView } from './detail/AlbumDetailView';
@@ -136,10 +136,7 @@ export const DetailView: React.FC = () => {
             return;
           }
 
-          const res =
-            detailTarget.source === 'qq'
-              ? await qqApi.playlistTracks(detailTarget.id)
-              : await neteaseApi.playlistTracks(detailTarget.id);
+          const res = await neteaseApi.playlistTracks(detailTarget.id);
           if (cancelled) return;
           const pl = res.playlist;
           const nextEntry: Omit<DetailCacheEntry, 'ts'> = {

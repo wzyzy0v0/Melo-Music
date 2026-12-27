@@ -29,7 +29,7 @@ impl SpringState {
         self.target = target;
     }
 
-    /// Critically-to-slightly-underdamped spring step tuned to BetterLyrics / Apple Music lyric scrolling.
+    /// Critically-to-slightly-underdamped spring step tuned to BetterLyrics-style lyric scrolling.
     pub fn step(&mut self, dt_sec: f32, duration_ms: i32) -> bool {
         let dt = dt_sec.clamp(0.001, 0.05);
         let dur = (duration_ms as f32 / 1000.0).clamp(0.18, 1.2);

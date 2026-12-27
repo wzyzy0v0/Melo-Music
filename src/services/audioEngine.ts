@@ -1,7 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
 import {
-  appleApi,
-  appleMusicExec,
   automixAiApi,
   cacheApi,
   clearSmtc,
@@ -14,9 +12,7 @@ import {
   listNativeAudioOutputDevices,
   lxApi,
   neteaseApi,
-  openAppleMusicWindow,
   pruneCoverCache,
-  qqApi,
   setDesktopLyricsAccent,
   setDesktopLyricsCover,
   setDiscordRpcConfig,
@@ -112,15 +108,12 @@ class MeloAudioEngine {
   private fadeTimerId: number | null = null;
   private autoCrossfadeTriggeredFor = '';
   private smtcTickAt = 0;
-  private applePollTimer: number | null = null;
   private sleepTimerTickId: number | null = null;
   private loudnessTickId: number | null = null;
   private sleepFadeBaseVolume: number | null = null;
   private currentLoudnessGain = 1;
   private localAutoMatchedIds = new Set<string>();
   private initialized = false;
-  private lastAppleTrackId = '';
-  private lastApplePollAt = 0;
   private idleSuspendTimer: number | null = null;
   private playSeq = 0;
   private skyFallbackKey = '';
@@ -146,15 +139,11 @@ class MeloAudioEngine {
    * (avoids 250ms timeupdate jitter for 60fps word-by-word lyric animations).
    */
   getPreciseTimeMs(): number {
-    const store = usePlayerStore.getState();
-    if (store.currentTrack?.source === 'apple') {
-      return store.currentTimeMs;
-    }
     const t = this.audio.currentTime;
     if (Number.isFinite(t) && t >= 0 && (this.audio.src || t > 0)) {
       return t * 1000;
     }
-    return store.currentTimeMs;
+    return usePlayerStore.getState().currentTimeMs;
   }
 
   private createDeck(enableCors = false): HTMLAudioElement {
@@ -813,7 +802,7 @@ class MeloAudioEngine {
               }
             } catch {}
           }
-          if (st.isPlaying && st.currentTrack?.source !== 'apple') {
+          if (st.isPlaying) {
             if (this.audioCtx?.state === 'suspended') {
               this.audioCtx.resume().catch(() => {});
             }
@@ -925,20 +914,6 @@ class MeloAudioEngine {
         }
       }).catch(() => {});
 
-      listen('qq-login-updated', () => {
-        qqApi
-          .getAccount()
-          .then((acc) => {
-            const st = usePlayerStore.getState();
-            if (acc.loggedIn && acc.profile) {
-              st.setQqProfile(acc.profile);
-              st.setQqPlaylists(acc.playlists || []);
-              st.showToast(`QQ 音乐已登录：${acc.profile.nickname}`);
-            }
-          })
-          .catch(() => {});
-      }).catch(() => {});
-
       listen<{ action: string }>('global-hotkey', (event) => {
         const action = event.payload?.action;
         const st = usePlayerStore.getState();
@@ -967,7 +942,6 @@ class MeloAudioEngine {
       this.syncGlobalHotkeys();
     }
 
-    this.applePollTimer = window.setInterval(() => this.pollAppleBridge(), 1000);
     this.sleepTimerTickId = window.setInterval(() => this.tickSleepTimer(), 500);
     this.loudnessTickId = window.setInterval(() => this.updateLoudnessNormalization(), 650);
 
@@ -1007,7 +981,6 @@ class MeloAudioEngine {
         this.audioCtx.resume().catch(() => {});
       }
       const store = usePlayerStore.getState();
-      if (store.currentTrack?.source === 'apple') return;
       store.setIsPlaying(true);
       syncSmtcPlayback(
         true,
@@ -1030,7 +1003,6 @@ class MeloAudioEngine {
         }
       }, 15000);
       const store = usePlayerStore.getState();
-      if (store.currentTrack?.source === 'apple') return;
       store.setIsPlaying(false);
       syncSmtcPlayback(
         false,
@@ -1051,7 +1023,6 @@ class MeloAudioEngine {
     el.addEventListener('timeupdate', () => {
       if (el !== this.audio) return;
       const store = usePlayerStore.getState();
-      if (store.currentTrack?.source === 'apple') return;
       const curTrack = store.currentTrack;
       const cueStartMs = curTrack?.cueStartMs || 0;
       const cueEndMs = curTrack?.cueEndMs || 0;
@@ -1262,71 +1233,6 @@ class MeloAudioEngine {
     });
   }
 
-  private async pollAppleBridge() {
-    const store = usePlayerStore.getState();
-    if (!store.sidecarOnline) return;
-    const isAppleActive =
-      store.currentTrack?.source === 'apple' || Boolean(store.appleStatus?.bridgeConnected);
-    if (!store.visibleSources.apple && !isAppleActive) return;
-
-    const now = Date.now();
-    const minIntervalMs =
-      isAppleActive || store.activeTab === 'apple' ? 1000 : 10000;
-    if (now - this.lastApplePollAt < minIntervalMs - 50) return;
-    this.lastApplePollAt = now;
-
-    try {
-      const st = await appleApi.status();
-      const prev = store.appleStatus;
-      const statusChanged =
-        !prev ||
-        prev.bridgeConnected !== st.bridgeConnected ||
-        prev.isPlaying !== st.isPlaying ||
-        prev.authorized !== st.authorized ||
-        prev.nowPlaying?.id !== st.nowPlaying?.id ||
-        Math.abs((prev.currentTimeMs || 0) - (st.currentTimeMs || 0)) >= 250;
-      if (statusChanged) {
-        store.setAppleStatus(st);
-      }
-
-      if (st.bridgeConnected && st.nowPlaying && (st.isPlaying || store.currentTrack?.source === 'apple')) {
-        if (st.isPlaying && !this.audio.paused) {
-          this.audio.pause();
-        }
-        const np = st.nowPlaying;
-        const appleTrack: Track = {
-          id: `am_${np.id}`,
-          rawId: np.id,
-          source: 'apple',
-          title: np.title,
-          artist: np.artist,
-          album: np.album,
-          durationMs: np.durationMs || st.durationMs,
-          coverUrl: np.coverUrl,
-          format: 'Apple Music',
-        };
-        if (this.lastAppleTrackId !== appleTrack.id) {
-          this.lastAppleTrackId = appleTrack.id;
-          store.setCurrentTrack(appleTrack);
-          store.setActivePlaybackLabel('Apple Music');
-          store.setActivePlaybackMeta({
-            sourceName: 'Apple Music',
-            badgeLabel: 'HQ',
-            badgeTier: 'hq',
-            detailText: 'AAC 256kbps',
-            activeEngine: 'apple',
-          });
-          store.pushRecentTrack(appleTrack);
-          this.pushSmtc(appleTrack, st.isPlaying, st.currentTimeMs);
-          this.loadLyricsForTrack(appleTrack).catch(() => {});
-        }
-        store.setIsPlaying(st.isPlaying);
-        store.setProgress(st.currentTimeMs, st.durationMs || np.durationMs);
-        syncSmtcPlayback(st.isPlaying, st.currentTimeMs, st.durationMs || np.durationMs);
-      }
-    } catch {}
-  }
-
   private async pushSmtc(track: Track, isPlaying: boolean, positionMs = 0) {
     await syncSmtcMetadata({
       title: track.title,
@@ -1395,7 +1301,7 @@ class MeloAudioEngine {
   }
 
   /**
-   * Smartly match missing album & cover art for a local track from NetEase / QQ.
+   * Smartly match missing album & cover art for a local track from online sources.
    * When writeToFile is true, embeds matched metadata & cover back into the audio file via Rust lofty.
    */
   async smartMatchLocalTrackMeta(
@@ -1890,7 +1796,7 @@ class MeloAudioEngine {
         })
         .catch(() => {});
     }
-    if (store.transitionMode === 'off' || resumeSec > 0 || track.source === 'apple') {
+    if (store.transitionMode === 'off' || resumeSec > 0) {
       this.stopOutgoingFade();
       this.audio.pause();
     }
@@ -1899,30 +1805,6 @@ class MeloAudioEngine {
     this.loadLyricsForTrack(track).catch(() => {});
 
     try {
-      if (track.source === 'apple') {
-        this.lastAppleTrackId = track.id;
-        await openAppleMusicWindow(false);
-        await appleMusicExec({
-          type: 'playSong',
-          songId: track.rawId || track.libraryId,
-        });
-        store.setActivePlaybackMeta({
-          sourceName: 'Apple Music',
-          badgeLabel: 'HQ',
-          badgeTier: 'hq',
-          detailText: 'AAC',
-          activeEngine: 'apple',
-        });
-        store.setActivePlaybackLabel('Apple Music');
-        store.setIsLoadingTrack(false);
-        store.setIsPlaying(true);
-        return;
-      }
-
-      if (store.appleStatus?.isPlaying) {
-        appleMusicExec({ type: 'pause' }).catch(() => {});
-      }
-
       if (track.source === 'local' && track.localPath) {
         // Auto-match missing cover/album metadata in background for local tracks
         if (
@@ -2029,68 +1911,6 @@ class MeloAudioEngine {
           fadeMs
         );
         return;
-      }
-
-      if (track.source === 'qq' && track.rawId) {
-        const res = await qqApi.songUrl(track.rawId, store.lxQuality === 'flac' ? 'flac' : '320k');
-        if (res.url) {
-          const badge = resolveQualityBadge({
-            level: res.quality || '320k',
-            format: res.type,
-            bitrateKbps: res.bitrate,
-            url: res.url,
-          });
-          await this.startStreamAt(
-            res.url,
-            {
-              sourceName: 'QQ 音乐',
-              badgeLabel: badge.label,
-              badgeTier: badge.tier,
-              detailText: [res.type ? res.type.toUpperCase() : '', res.bitrate ? `${res.bitrate} kbps` : '']
-                .filter(Boolean)
-                .join(' · '),
-              level: res.quality || inferLevelFromTier(badge.tier),
-              activeEngine: 'qq',
-            },
-            seq,
-            resumeSec,
-            fadeMs
-          );
-          return;
-        }
-        if (store.autoLxFallback && store.activeLxSourceId) {
-          const lxRes = await lxApi.resolveMusicUrl({
-            platform: 'tx',
-            quality: store.lxQuality,
-            musicInfo: {
-              songmid: track.rawId,
-              id: track.rawId,
-              name: track.title,
-              singer: track.artist,
-              albumName: track.album,
-              interval: track.durationMs,
-            },
-          });
-          const badge = resolveQualityBadge({ level: lxRes.quality, url: lxRes.url });
-          await this.startStreamAt(
-            lxRes.url,
-            {
-              sourceName: `LX·${lxRes.sourceName}`,
-              badgeLabel: badge.label,
-              badgeTier: badge.tier,
-              detailText: lxRes.quality.toUpperCase(),
-              level: lxRes.quality,
-              activeEngine: 'lx',
-              lxSourceId: store.activeLxSourceId,
-              lxPlatform: 'tx',
-            },
-            seq,
-            resumeSec,
-            fadeMs
-          );
-          return;
-        }
-        throw new Error('该 QQ 音乐曲目需要登录绿钻账号或启用 LX 音源换源');
       }
 
       if (track.source === 'netease' && track.rawId) {
@@ -2414,11 +2234,6 @@ class MeloAudioEngine {
   async play() {
     const store = usePlayerStore.getState();
     if (!store.currentTrack) return;
-    if (store.currentTrack.source === 'apple') {
-      await appleMusicExec({ type: 'play' }).catch(() => {});
-      store.setIsPlaying(true);
-      return;
-    }
     if (!this.audio.src) {
       const resumeSec = this.pendingResumeSec;
       this.pendingResumeSec = 0;
@@ -2434,11 +2249,6 @@ class MeloAudioEngine {
   async pause() {
     const store = usePlayerStore.getState();
     store.persistPlaybackSnapshot();
-    if (store.currentTrack?.source === 'apple') {
-      await appleMusicExec({ type: 'pause' }).catch(() => {});
-      store.setIsPlaying(false);
-      return;
-    }
     this.audio.pause();
     store.setIsPlaying(false);
   }
@@ -2456,10 +2266,6 @@ class MeloAudioEngine {
     const clamped = Math.max(0, Math.min(store.durationMs || positionMs, positionMs));
     store.setProgress(clamped);
     store.persistPlaybackSnapshot(clamped);
-    if (store.currentTrack?.source === 'apple') {
-      appleMusicExec({ type: 'seek', positionSec: clamped / 1000 }).catch(() => {});
-      return;
-    }
     if (!this.audio.src) {
       this.pendingResumeSec = clamped / 1000;
       return;
@@ -2475,9 +2281,6 @@ class MeloAudioEngine {
     const store = usePlayerStore.getState();
     store.setVolume(vol);
     this.audio.volume = Math.max(0, Math.min(1, vol));
-    if (store.currentTrack?.source === 'apple') {
-      appleMusicExec({ type: 'volume', volume: vol }).catch(() => {});
-    }
   }
 
   toggleMute() {
@@ -2504,10 +2307,6 @@ class MeloAudioEngine {
 
   next(autoCrossfade = false) {
     const store = usePlayerStore.getState();
-    if (store.currentTrack?.source === 'apple' && store.queue.length <= 1) {
-      appleMusicExec({ type: 'next' }).catch(() => {});
-      return;
-    }
     if (store.queue.length === 0) return;
 
     // Guest DJ: auto-extend queue when reaching the last track
@@ -2681,10 +2480,6 @@ class MeloAudioEngine {
 
   previous() {
     const store = usePlayerStore.getState();
-    if (store.currentTrack?.source === 'apple' && store.queue.length <= 1) {
-      appleMusicExec({ type: 'previous' }).catch(() => {});
-      return;
-    }
     if (store.currentTimeMs > 4000) {
       this.seek(0);
       return;

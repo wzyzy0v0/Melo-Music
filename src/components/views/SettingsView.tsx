@@ -12,7 +12,6 @@ import {
   FolderOpen16Regular,
   Heart20Regular,
   Info20Regular,
-  Key20Regular,
   Keyboard20Regular,
   Open16Regular,
   PlugConnected20Regular,
@@ -24,7 +23,6 @@ import {
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {
-  appleApi,
   automixAiApi,
   cacheApi,
   clearCoverCache,
@@ -261,9 +259,6 @@ export const SettingsView: React.FC = () => {
 
   const [settingsTab, setSettingsTab] = useState<'general' | 'lyrics' | 'about'>('general');
   const [transitionOpen, setTransitionOpen] = useState(transitionMode !== 'off');
-  const [devToken, setDevToken] = useState('');
-  const [userToken, setUserToken] = useState('');
-  const [storefront, setStorefront] = useState('cn');
   const [cacheInfo, setCacheInfo] = useState({
     cacheBytes: 0,
     cacheFiles: 0,
@@ -408,14 +403,6 @@ export const SettingsView: React.FC = () => {
     refreshCache();
     refreshAiStatus();
     audioEngine.listAudioOutputDevices().then(setOutputDevices).catch(() => {});
-    appleApi
-      .getConfig()
-      .then((cfg) => {
-        setDevToken(cfg.developerToken || '');
-        setUserToken(cfg.musicUserToken || '');
-        setStorefront(cfg.storefront || 'cn');
-      })
-      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -454,19 +441,6 @@ export const SettingsView: React.FC = () => {
   const handleThemeToggle = (checked: boolean) => {
     setDarkMode(checked);
     setWindowBackdrop(backdrop, checked);
-  };
-
-  const handleSaveAppleConfig = async () => {
-    try {
-      await appleApi.saveConfig({
-        developerToken: devToken,
-        musicUserToken: userToken,
-        storefront,
-      });
-      showToast('已保存 Apple Music 配置');
-    } catch (err: any) {
-      showToast(err?.message || '保存失败');
-    }
   };
 
   const handleTestHdSmtc = async () => {
@@ -868,9 +842,7 @@ export const SettingsView: React.FC = () => {
                     {(
                       [
                         { id: 'netease', label: '网易云音乐', desc: '推荐 / 心动 / 云盘' },
-                        { id: 'qq', label: 'QQ 音乐', desc: '绿钻歌单与榜单' },
                         { id: 'local', label: '本地音乐', desc: '无损 FLAC 与专辑墙' },
-                        { id: 'apple', label: 'Apple Music', desc: '资料库与同步播放' },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -905,24 +877,6 @@ export const SettingsView: React.FC = () => {
                     <Switch
                       checked={visibleSources.netease}
                       onChange={(_, d) => setSourceVisible('netease', d.checked)}
-                    />
-                  }
-                />
-                <SettingsSubRow
-                  title="显示 QQ 音乐"
-                  control={
-                    <Switch
-                      checked={visibleSources.qq}
-                      onChange={(_, d) => setSourceVisible('qq', d.checked)}
-                    />
-                  }
-                />
-                <SettingsSubRow
-                  title="显示 Apple Music"
-                  control={
-                    <Switch
-                      checked={visibleSources.apple}
-                      onChange={(_, d) => setSourceVisible('apple', d.checked)}
                     />
                   }
                 />
@@ -1728,35 +1682,6 @@ export const SettingsView: React.FC = () => {
                 )}
               </SettingsExpander>
 
-              <SettingsExpander
-                icon={<Key20Regular />}
-                title="Apple Music Token（高级）"
-                defaultOpen={false}
-              >
-                <div style={{ padding: '12px 18px 14px 52px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <Input
-                    placeholder="Developer Token (JWT)"
-                    value={devToken}
-                    onChange={(_, d) => setDevToken(d.value)}
-                  />
-                  <Input
-                    placeholder="Music-User-Token"
-                    value={userToken}
-                    onChange={(_, d) => setUserToken(d.value)}
-                  />
-                  <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                    <Input
-                      style={{ width: 130 }}
-                      placeholder="地区 (cn/us)"
-                      value={storefront}
-                      onChange={(_, d) => setStorefront(d.value)}
-                    />
-                    <Button appearance="primary" size="small" onClick={handleSaveAppleConfig}>
-                      保存配置
-                    </Button>
-                  </div>
-                </div>
-              </SettingsExpander>
             </div>
           </section>
         </div>

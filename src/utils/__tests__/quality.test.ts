@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   resolveQualityBadge,
   formatQualityWithKhz,
-  formatAppleQualityPill,
+  formatQualityPill,
   isSkyLevel,
   isDecodeFailure,
   NETEASE_SKY_DOWNGRADE_LEVELS,
@@ -57,28 +57,28 @@ describe('quality badge resolver', () => {
     });
   });
 
-  it('maps quality tiers to Apple Music pill labels', () => {
-    expect(formatAppleQualityPill({ badgeLabel: '母带', badgeTier: 'master' })).toEqual({
+  it('maps quality tiers to quality pill labels', () => {
+    expect(formatQualityPill({ badgeLabel: '母带', badgeTier: 'master' })).toEqual({
       text: '母带',
       isLossless: true,
       tier: 'master',
     });
-    expect(formatAppleQualityPill({ badgeLabel: 'Hi-Res', badgeTier: 'hires' })).toEqual({
+    expect(formatQualityPill({ badgeLabel: 'Hi-Res', badgeTier: 'hires' })).toEqual({
       text: '高解析度无损',
       isLossless: true,
       tier: 'hires',
     });
-    expect(formatAppleQualityPill({ badgeLabel: 'SQ', badgeTier: 'sq' })).toEqual({
+    expect(formatQualityPill({ badgeLabel: 'SQ', badgeTier: 'sq' })).toEqual({
       text: '无损',
       isLossless: true,
       tier: 'sq',
     });
-    expect(formatAppleQualityPill({ badgeLabel: 'HQ', badgeTier: 'hq' })).toEqual({
+    expect(formatQualityPill({ badgeLabel: 'HQ', badgeTier: 'hq' })).toEqual({
       text: '极高音质',
       isLossless: false,
       tier: 'hq',
     });
-    expect(formatAppleQualityPill({ badgeLabel: '标准', badgeTier: 'std' })).toEqual({
+    expect(formatQualityPill({ badgeLabel: '标准', badgeTier: 'std' })).toEqual({
       text: '标准音质',
       isLossless: false,
       tier: 'std',

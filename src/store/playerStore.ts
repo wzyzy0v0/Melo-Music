@@ -11,7 +11,6 @@ import {
 import type {
   AccentColorMode,
   AiPlaylistConfig,
-  AppleMusicStatus,
   BackdropMode,
   CloudServerInfo,
   CrossPlaylist,
@@ -33,7 +32,6 @@ import type {
   PlaybackMetaBadge,
   PlaylistSummary,
   PrimarySourceId,
-  QqProfile,
   SmartPlaylistRule,
   SmtcStatus,
   SpectrumStyle,
@@ -150,8 +148,6 @@ interface PersistedPrefs {
 
 const DEFAULT_VISIBLE_SOURCES: VisibleSources = {
   netease: true,
-  qq: true,
-  apple: true,
   lx: true,
   cloud: true,
 };
@@ -448,11 +444,94 @@ if (typeof window !== 'undefined') {
   window.addEventListener('beforeunload', flushPrefsNow);
 }
 
+
+const REMOVED_TRACK_SOURCES = new Set(['qq', 'apple']);
+
+function isRemovedSourceTrack(track: unknown): boolean {
+  if (!track || typeof track !== 'object') return false;
+  const source = (track as { source?: unknown }).source;
+  return typeof source === 'string' && REMOVED_TRACK_SOURCES.has(source);
+}
+
+function filterRemovedSourceTracks<T>(tracks: T[] | undefined): T[] | undefined {
+  if (!Array.isArray(tracks)) return tracks;
+  return tracks.filter((track) => !isRemovedSourceTrack(track));
+}
+
+/** Drop Apple/QQ playback data saved by older versions; QQ lyrics remain available. */
+function migrateLegacyPrefs(parsed: Partial<PersistedPrefs>): Partial<PersistedPrefs> {
+  const prefs = parsed as Partial<PersistedPrefs> & Record<string, any>;
+  if (prefs.primarySource !== 'netease' && prefs.primarySource !== 'local') {
+    prefs.primarySource = 'netease';
+  }
+  if (prefs.visibleSources && typeof prefs.visibleSources === 'object') {
+    const visible = prefs.visibleSources as unknown as Record<string, unknown>;
+    prefs.visibleSources = {
+      netease: visible.netease !== false,
+      lx: visible.lx !== false,
+      cloud: visible.cloud !== false,
+    };
+  }
+  prefs.recentTracks = filterRemovedSourceTracks(prefs.recentTracks);
+  if (Array.isArray(prefs.localPlaylists)) {
+    prefs.localPlaylists = prefs.localPlaylists.map((playlist: any) => ({
+      ...playlist,
+      tracks: filterRemovedSourceTracks(playlist?.tracks) ?? [],
+    }));
+  }
+  if (Array.isArray(prefs.downloadTasks)) {
+    prefs.downloadTasks = prefs.downloadTasks.filter(
+      (task: any) => !isRemovedSourceTrack(task?.track)
+    );
+  }
+  if (Array.isArray(prefs.pinnedPlaylists)) {
+    prefs.pinnedPlaylists = prefs.pinnedPlaylists.filter(
+      (playlist: any) => playlist?.source !== 'qq' && playlist?.source !== 'apple'
+    );
+  }
+  if (Array.isArray(prefs.likedTrackIds)) {
+    prefs.likedTrackIds = prefs.likedTrackIds.filter(
+      (id: unknown) => typeof id !== 'string' || !/^(qq_|am_)/.test(id)
+    );
+  }
+  if (prefs.lastPlayback) {
+    if (isRemovedSourceTrack(prefs.lastPlayback.currentTrack)) {
+      prefs.lastPlayback = null;
+    } else if (Array.isArray(prefs.lastPlayback.queue)) {
+      prefs.lastPlayback = {
+        ...prefs.lastPlayback,
+        queue: filterRemovedSourceTracks(prefs.lastPlayback.queue) ?? [],
+      };
+    }
+  }
+  if (prefs.listeningStats && typeof prefs.listeningStats === 'object') {
+    const stats = prefs.listeningStats as Record<string, any>;
+    if (stats.sources && typeof stats.sources === 'object') {
+      delete stats.sources.qq;
+      delete stats.sources.apple;
+    }
+    if (stats.tracks && typeof stats.tracks === 'object') {
+      for (const [key, entry] of Object.entries(stats.tracks)) {
+        if (isRemovedSourceTrack(entry)) delete stats.tracks[key];
+      }
+    }
+    if (stats.albums && typeof stats.albums === 'object') {
+      for (const [key, entry] of Object.entries(stats.albums)) {
+        if (isRemovedSourceTrack(entry)) delete stats.albums[key];
+      }
+    }
+    if (Array.isArray(stats.events)) {
+      stats.events = stats.events.filter((event: unknown) => !isRemovedSourceTrack(event));
+    }
+  }
+  return prefs;
+}
+
 function loadPrefs(): Partial<PersistedPrefs> {
   if (prefsCache) return prefsCache;
   try {
     const raw = readPersistedRaw();
-    const parsed = raw ? (JSON.parse(raw) as Partial<PersistedPrefs>) : {};
+    const parsed = migrateLegacyPrefs(raw ? (JSON.parse(raw) as Partial<PersistedPrefs>) : {});
     prefsCache = parsed;
     return parsed;
   } catch {
@@ -643,13 +722,10 @@ export interface PlayerStore {
   neteaseRecommendPlaylists: PlaylistSummary[];
   neteaseDailySongs: Track[];
   neteaseQuality: string;
-  qqProfile: QqProfile | null;
-  qqPlaylists: PlaylistSummary[];
   lxSources: LxSourceInfo[];
   activeLxSourceId: string | null;
   lxQuality: string;
   autoLxFallback: boolean;
-  appleStatus: AppleMusicStatus | null;
   smtcStatus: SmtcStatus | null;
 
   // Actions
@@ -819,12 +895,9 @@ export interface PlayerStore {
   setNeteaseRecommendPlaylists: (playlists: PlaylistSummary[]) => void;
   setNeteaseDailySongs: (songs: Track[]) => void;
   setNeteaseQuality: (q: string) => void;
-  setQqProfile: (profile: QqProfile | null) => void;
-  setQqPlaylists: (playlists: PlaylistSummary[]) => void;
   setLxState: (activeId: string | null, sources: LxSourceInfo[]) => void;
   setLxQuality: (q: string) => void;
   setAutoLxFallback: (v: boolean) => void;
-  setAppleStatus: (status: AppleMusicStatus | null) => void;
   setSmtcStatus: (status: SmtcStatus | null) => void;
 }
 
@@ -994,13 +1067,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   neteaseRecommendPlaylists: [],
   neteaseDailySongs: [],
   neteaseQuality: initialPrefs.neteaseQuality ?? 'exhigh',
-  qqProfile: null,
-  qqPlaylists: [],
   lxSources: [],
   activeLxSourceId: null,
   lxQuality: initialPrefs.lxQuality ?? 'flac',
   autoLxFallback: initialPrefs.autoLxFallback ?? true,
-  appleStatus: null,
   smtcStatus: null,
 
   setActiveTab: (activeTab) =>
@@ -1957,8 +2027,6 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     savePrefs({ neteaseQuality });
     set({ neteaseQuality });
   },
-  setQqProfile: (qqProfile) => set({ qqProfile }),
-  setQqPlaylists: (qqPlaylists) => set({ qqPlaylists }),
   setLxState: (activeLxSourceId, lxSources) => set({ activeLxSourceId, lxSources }),
   setLxQuality: (lxQuality) => {
     savePrefs({ lxQuality });
@@ -1968,6 +2036,5 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     savePrefs({ autoLxFallback });
     set({ autoLxFallback });
   },
-  setAppleStatus: (appleStatus) => set({ appleStatus }),
   setSmtcStatus: (smtcStatus) => set({ smtcStatus }),
 }));

@@ -44,7 +44,7 @@ interface UnifiedPlaylistItem {
   id: string;
   name: string;
   coverUrl?: string;
-  source: 'netease' | 'qq' | 'local' | 'apple';
+  source: 'netease' | 'local';
   isCross?: boolean;
   unpin?: boolean;
 }
@@ -84,9 +84,6 @@ export const Sidebar: React.FC = () => {
   const likedTrackIds = usePlayerStore((s) => s.likedTrackIds);
   const neteaseProfile = usePlayerStore((s) => s.neteaseProfile);
   const neteasePlaylists = usePlayerStore((s) => s.neteasePlaylists);
-  const qqProfile = usePlayerStore((s) => s.qqProfile);
-  const qqPlaylists = usePlayerStore((s) => s.qqPlaylists);
-  const appleStatus = usePlayerStore((s) => s.appleStatus);
   const activeLxSourceId = usePlayerStore((s) => s.activeLxSourceId);
   const lxSources = usePlayerStore((s) => s.lxSources);
   const localTracks = usePlayerStore((s) => s.localTracks);
@@ -112,22 +109,6 @@ export const Sidebar: React.FC = () => {
       status: neteaseProfile ? 'online' : 'offline',
     },
     {
-      sourceKey: 'qq',
-      primaryId: 'qq',
-      id: 'qq',
-      label: qqProfile ? `QQ · ${qqProfile.nickname}` : 'QQ 音乐',
-      icon: <MusicNote120Regular />,
-      status: qqProfile ? 'online' : 'offline',
-    },
-    {
-      sourceKey: 'apple',
-      primaryId: 'apple',
-      id: 'apple',
-      label: 'Apple Music',
-      icon: <MusicNote220Regular />,
-      status: appleStatus?.authorized ? 'online' : 'offline',
-    },
-    {
       sourceKey: 'lx',
       id: 'lx',
       label: 'LX 自定义音源',
@@ -145,11 +126,7 @@ export const Sidebar: React.FC = () => {
 
   // Primary source playlists
   const rawPrimaryPlaylists: PlaylistSummary[] =
-    primarySource === 'netease'
-      ? neteasePlaylists
-      : primarySource === 'qq'
-      ? qqPlaylists
-      : [];
+    primarySource === 'netease' ? neteasePlaylists : [];
 
   // Identify primary "Liked Music" playlist so it's pinned cleanly under "我的" without duplication
   const likedPlaylist =
@@ -174,7 +151,7 @@ export const Sidebar: React.FC = () => {
         id: pl.id,
         name: pl.name,
         coverUrl: pl.coverUrl,
-        source: pl.source as 'netease' | 'qq',
+        source: pl.source,
       });
     }
 
@@ -242,13 +219,8 @@ export const Sidebar: React.FC = () => {
         id: likedPlaylist.id,
         name: likedPlaylist.name,
         coverUrl: likedPlaylist.coverUrl,
-        source: likedPlaylist.source as 'netease' | 'qq',
+        source: likedPlaylist.source,
       });
-      return;
-    }
-    if (primarySource === 'qq') {
-      setActiveTab('qq');
-      showToast('请先登录 QQ 音乐以查看我喜欢的音乐');
       return;
     }
     if (primarySource === 'netease') {
@@ -489,7 +461,7 @@ export const Sidebar: React.FC = () => {
                     id: pl.id,
                     name: pl.name,
                     coverUrl: pl.coverUrl,
-                    source: pl.source as 'netease' | 'qq',
+                    source: pl.source,
                   });
                   showToast(`已取消固定「${pl.name}」`);
                 }}

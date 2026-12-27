@@ -58,8 +58,7 @@
 - **本地音乐**：支持 FLAC、WAV、ALAC、MP3、M4A、OGG 等格式，提供文件夹树浏览、黑名单目录与最短时长过滤、本地曲库去重扫描（安全移入回收站）、智能补全专辑与封面，以及支持直接写回音频文件的标签编辑器。
 - **私有云 / NAS**：原生支持挂载多台 Navidrome / OpenSubsonic 服务器以及 Alist / NAS 的 WebDAV 音乐目录，流式播放无损曲库。
 - **网易云音乐**：扫码或 Cookie 登录，支持每日推荐、个人歌单、**私人漫游无限续播**、心动模式、音乐云盘、榜单、评论区、歌曲百科和逐字歌词。
-- **QQ 音乐**：网页登录，同步个人歌单、收藏歌单、榜单、搜索和歌词。
-- **Apple Music**：内置网页登录，同步资料库、歌单和搜索。
+- **QQ 音乐歌词源**：仅用于歌词候选搜索与取词，不提供 QQ 音乐账号、曲库或播放。
 - **LX 自定义音源**：兼容洛雪音源脚本协议，支持导入本地 `.js`、填在线链接或直接粘贴，支持**单条导出与一键批量导出全部脚本**，音质不可用时会自动往下降一档重试。
 
 ## 从源码构建
@@ -93,14 +92,14 @@ Melo 用到了下面这些开源项目，也参考了不少前辈的设计思路
 - [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) — 网易云音乐接口
 - [LX Music](https://github.com/lyswhut/lx-music-desktop) — 自定义音源脚本协议参考
 - [LRCLIB](https://github.com/tranxuanthang/lrclib) — 开放歌词库
-- [Folia](https://github.com/chthollyphile/folia-major) — Apple Music 网页凭证获取方式与过渡交互参考
+- [Folia](https://github.com/chthollyphile/folia-major) — 过渡交互参考
 - [YumaPlayer](https://github.com/MuwMx/YumaPlayer) / [Mixxx](https://github.com/mixxxdj/mixxx) — 自动混音、BPM 节拍同步与低频错峰思路参考
 - [Demucs](https://github.com/facebookresearch/demucs) / [beat_this](https://github.com/CPJKU/beat_this) / [uv](https://github.com/astral-sh/uv) — Ultra 档位 4 轨音轨分离、重拍检测与免装 Python 便携运行时
 - [windows-rs](https://github.com/microsoft/windows-rs) / [lofty-rs](https://github.com/Serial-ATA/lofty-rs) / [Tokio](https://github.com/tokio-rs/tokio) / [Reqwest](https://github.com/seanmonstar/reqwest) / [Serde](https://github.com/serde-rs/serde) / [walkdir](https://github.com/BurntSushi/walkdir) / [zip-rs](https://github.com/zip-rs/zip2) / [Express](https://github.com/expressjs/express)
 
 ## 免责声明与隐私说明
 
-Melo 是个人开发的非官方开源音乐播放器，与网易云音乐、QQ 音乐、Apple Music 等平台无隶属、合作或授权关系。本项目不设开发者服务器，不收集、不上传个人信息；平台登录凭证、歌单、播放记录、听歌统计、缓存与 LX 音源脚本仅存本机。本项目不提供音乐文件与解锁服务，LX 脚本由使用者自行导入并负责其合法性；请仅播放有权收听的内容。**本项目按「现状」提供，不保证无故障或适用于特定用途**，不排除法律规定不得排除的责任。未满 14 周岁请在监护人指导下使用。
+Melo 是个人开发的非官方开源音乐播放器，与网易云音乐、QQ 音乐等平台无隶属、合作或授权关系。本项目不设开发者服务器，不收集、不上传个人信息；平台登录凭证、歌单、播放记录、听歌统计、缓存与 LX 音源脚本仅存本机。本项目不提供音乐文件与解锁服务，LX 脚本由使用者自行导入并负责其合法性；请仅播放有权收听的内容。**本项目按「现状」提供，不保证无故障或适用于特定用途**，不排除法律规定不得排除的责任。未满 14 周岁请在监护人指导下使用。
 
 详细免责声明与隐私说明见 [DISCLAIMER.md](./DISCLAIMER.md)。
 

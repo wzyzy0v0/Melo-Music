@@ -54,9 +54,9 @@ import { formatCommentBadge, useTrackCommentCount } from '../services/commentCou
 import { downloadTrackToLocal, toggleLikeTrack } from '../services/trackActions';
 import { usePlayerStore } from '../store/playerStore';
 import {
-  formatAppleQualityPill,
+  formatQualityPill,
   formatQualityWithKhz,
-  type AppleQualityPill,
+  type QualityPill,
 } from '../utils/quality';
 import { formatMs } from './PlayerBar';
 import { SongInfoContent, type SongInfoTab } from './SongInfoContent';
@@ -142,7 +142,7 @@ const CommentBubbleIcon: React.FC<{ hasBadge?: boolean }> = ({ hasBadge }) => (
 
 const FramelessSeekbar: React.FC<{
   hasTrack: boolean;
-  qualityPill?: AppleQualityPill | null;
+  qualityPill?: QualityPill | null;
   qualityTooltip?: string;
   onQualityClick?: () => void;
 }> = React.memo(({ hasTrack, qualityPill, qualityTooltip, onQualityClick }) => {
@@ -691,7 +691,7 @@ export const ImmersivePlayer: React.FC = () => {
       <ArrowRepeatAllOff20Regular />
     );
 
-  const qualityPill = formatAppleQualityPill(activePlaybackMeta, currentTrack);
+  const qualityPill = formatQualityPill(activePlaybackMeta, currentTrack);
   const fullQualityText = activePlaybackMeta
     ? formatQualityWithKhz(activePlaybackMeta, currentTrack)
     : '';
@@ -1059,7 +1059,7 @@ export const ImmersivePlayer: React.FC = () => {
                 onQualityClick={() => openFlyout('track')}
               />
 
-              {/* Apple Music Native Control Stack */}
+              {/* Native Control Stack */}
               <div className="melo-am-controls-cluster">
                 <div className="melo-am-transport">
                   <button
