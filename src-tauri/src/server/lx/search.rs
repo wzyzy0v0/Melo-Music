@@ -160,7 +160,7 @@ async fn search_kugou(client: &reqwest::Client, keywords: &str, limit: u32) -> R
         .collect())
 }
 
-async fn search_tx(client: &reqwest::Client, keywords: &str, limit: u32) -> Result<Vec<Value>, String> {
+pub(crate) async fn search_tx(client: &reqwest::Client, keywords: &str, limit: u32) -> Result<Vec<Value>, String> {
     let payload = json!({
         "comm": {
             "ct": 19,

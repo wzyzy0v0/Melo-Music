@@ -1,8 +1,10 @@
 pub mod cache;
 pub mod lx;
+pub mod lyrics;
 pub mod media;
 pub mod netease;
 pub mod paths;
+pub mod playlist_import;
 pub mod vault;
 
 use axum::{
@@ -17,6 +19,7 @@ use axum::{
 use cache::AudioCacheService;
 use futures_util::TryStreamExt;
 use lx::LxManager;
+use lyrics::LyricsService;
 use media::MediaService;
 use netease::client::NeteaseClient;
 use paths::MeloPaths;
@@ -63,6 +66,7 @@ struct GatewayState {
     media: MediaService,
     netease: NeteaseClient,
     lx: LxManager,
+    lyrics: LyricsService,
 }
 
 pub struct GatewayHandle {
@@ -395,6 +399,8 @@ fn build_router(state: GatewayState) -> Router {
         .with_state(state.clone())
         .merge(netease::router(state.netease.clone()))
         .merge(lx::router(state.lx.clone()))
+        .merge(lyrics::router(state.lyrics.clone()))
+        .merge(playlist_import::router(state.netease.clone()))
         .layer(middleware::from_fn_with_state(state, security_middleware))
 }
 
@@ -419,6 +425,7 @@ pub fn spawn_gateway(config: GatewayConfig) -> Result<GatewayHandle, String> {
         .and_then(|hex_str| vault::parse_vault_key_hex(&hex_str));
     let netease = NeteaseClient::new(&paths, vault_key);
     let lx = LxManager::new(&paths);
+    let lyrics = LyricsService::new(&paths);
 
     let state = GatewayState {
         bound_port,
@@ -429,6 +436,7 @@ pub fn spawn_gateway(config: GatewayConfig) -> Result<GatewayHandle, String> {
         media,
         netease,
         lx,
+        lyrics,
     };
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
@@ -471,6 +479,7 @@ mod tests {
         let media = MediaService::new(audio_cache.clone());
         let netease = NeteaseClient::new(&paths, None);
         let lx = LxManager::new(&paths);
+        let lyrics = LyricsService::new(&paths);
         let state = GatewayState {
             bound_port: port,
             legacy_upstream_port: legacy_port,
@@ -480,6 +489,7 @@ mod tests {
             media,
             netease,
             lx,
+            lyrics,
         };
         let (tx, rx) = oneshot::channel();
         tokio::spawn(async move {
