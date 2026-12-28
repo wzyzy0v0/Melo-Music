@@ -78,9 +78,6 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "stage\Melo.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "stage\Melo.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "stage\runtime\node.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion
-Source: "stage\sidecar\index.cjs"; DestDir: "{app}\sidecar"; Flags: ignoreversion
-Source: "stage\sidecar\security.mjs"; DestDir: "{app}\sidecar"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\Melo.ico"
@@ -198,6 +195,9 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopMeloNodeSidecar();
+  { Clean legacy 1.x bundled Node runtime and sidecar files on upgrade to Melo 2.0 }
+  DelTree(ExpandConstant('{app}\runtime'), True, True, True);
+  DelTree(ExpandConstant('{app}\sidecar'), True, True, True);
   Result := '';
 end;
 

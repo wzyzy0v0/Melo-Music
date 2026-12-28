@@ -1,3 +1,4 @@
+pub mod ai_stem;
 pub mod cache;
 pub mod cloud;
 pub mod extras;
@@ -10,32 +11,28 @@ pub mod playlist_import;
 pub mod remote;
 pub mod vault;
 
+use ai_stem::AiStemService;
 use axum::{
-    body::Body,
     extract::{Request, State},
-    http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::get,
     Json, Router,
 };
 use cache::AudioCacheService;
 use cloud::CloudLibraryService;
-use futures_util::TryStreamExt;
 use lx::LxManager;
 use lyrics::LyricsService;
 use media::MediaService;
 use netease::client::NeteaseClient;
 use paths::MeloPaths;
 use remote::RemoteControlService;
-use reqwest::redirect::Policy;
 use serde_json::json;
-use std::net::{SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use tokio::sync::oneshot;
 
-/// 合法的桌面端/开发期 Origin 白名单，与 `sidecar/security.mjs` 保持一致
+/// 合法的桌面端/开发期 Origin 白名单
 const ALLOWED_ORIGINS: &[&str] = &[
     "http://tauri.localhost",
     "https://tauri.localhost",
@@ -57,16 +54,13 @@ const QUERY_TOKEN_ROUTES: &[&str] = &[
 #[derive(Debug, Clone)]
 pub struct GatewayConfig {
     pub listen_port: u16,
-    pub legacy_upstream_port: u16,
     pub auth_token: String,
 }
 
 #[derive(Clone)]
 struct GatewayState {
     bound_port: u16,
-    legacy_upstream_port: u16,
     auth_token: Arc<str>,
-    client: reqwest::Client,
     audio_cache: AudioCacheService,
     media: MediaService,
     netease: NeteaseClient,
@@ -74,6 +68,7 @@ struct GatewayState {
     lyrics: LyricsService,
     cloud: CloudLibraryService,
     remote: RemoteControlService,
+    ai_stem: AiStemService,
 }
 
 pub struct GatewayHandle {
@@ -96,14 +91,6 @@ impl Drop for GatewayHandle {
     fn drop(&mut self) {
         self.shutdown();
     }
-}
-
-fn build_proxy_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .redirect(Policy::none())
-        .connect_timeout(Duration::from_millis(800))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -146,33 +133,6 @@ fn extract_query_token(query: Option<&str>) -> Option<&str> {
     None
 }
 
-fn is_hop_by_hop_header(name: &HeaderName) -> bool {
-    matches!(
-        name.as_str(),
-        "connection"
-            | "keep-alive"
-            | "proxy-authenticate"
-            | "proxy-authorization"
-            | "proxy-connection"
-            | "te"
-            | "trailer"
-            | "transfer-encoding"
-            | "upgrade"
-    )
-}
-
-fn is_cors_header(name: &HeaderName) -> bool {
-    matches!(
-        name.as_str(),
-        "access-control-allow-origin"
-            | "access-control-allow-credentials"
-            | "access-control-expose-headers"
-            | "access-control-allow-methods"
-            | "access-control-allow-headers"
-            | "vary"
-    )
-}
-
 fn apply_cors_headers(headers: &mut HeaderMap, origin: Option<&str>) {
     if let Some(orig) = origin {
         if is_allowed_origin(orig) {
@@ -208,11 +168,6 @@ fn forbidden_json(msg: &str) -> Response {
         .into_response()
 }
 
-fn is_tcp_reachable(port: u16) -> bool {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    TcpStream::connect_timeout(&addr, Duration::from_millis(50)).is_ok()
-}
-
 async fn security_middleware(
     State(state): State<GatewayState>,
     req: Request,
@@ -241,14 +196,13 @@ async fn security_middleware(
         }
     }
 
-    // 处理 CORS 预检请求
     if req.method() == Method::OPTIONS {
         let mut resp = StatusCode::NO_CONTENT.into_response();
         apply_cors_headers(resp.headers_mut(), origin.as_deref());
         return resp;
     }
 
-    // 3. Token 鉴权（fail-closed：未配置 token 时也拒绝一切非健康检查请求）
+    // 3. Token 鉴权（fail-closed）
     let path = req.uri().path();
     let is_health = req.method() == Method::GET && path == "/api/health";
     if !is_health {
@@ -281,118 +235,35 @@ async fn security_middleware(
     resp
 }
 
-async fn health_handler(State(state): State<GatewayState>) -> impl IntoResponse {
-    let legacy_online = is_tcp_reachable(state.legacy_upstream_port);
+async fn health_handler() -> impl IntoResponse {
     Json(json!({
         "ok": true,
         "service": "melo-rust-gateway",
         "version": env!("CARGO_PKG_VERSION"),
         "rustGateway": true,
-        "legacySidecarPort": state.legacy_upstream_port,
-        "legacySidecarOnline": legacy_online,
+        "mode": "native-rust",
     }))
 }
 
-async fn proxy_to_legacy(State(state): State<GatewayState>, req: Request) -> Response {
-    let (parts, body) = req.into_parts();
-    let path_and_query = parts
-        .uri
-        .path_and_query()
-        .map(|pq| pq.as_str())
-        .unwrap_or("/");
-    let target_url = format!("http://127.0.0.1:{}{}", state.legacy_upstream_port, path_and_query);
-
-    let body_bytes = match axum::body::to_bytes(body, 64 * 1024 * 1024).await {
-        Ok(b) => b,
-        Err(e) => {
-            return (
-                StatusCode::PAYLOAD_TOO_LARGE,
-                Json(json!({ "ok": false, "error": format!("Request body error: {e}") })),
-            )
-                .into_response();
-        }
-    };
-
-    let mut fwd_headers = HeaderMap::new();
-    for (name, val) in &parts.headers {
-        if name == header::HOST || name == header::CONTENT_LENGTH || is_hop_by_hop_header(name) {
-            continue;
-        }
-        fwd_headers.append(name.clone(), val.clone());
-    }
-    if let Ok(hv) = HeaderValue::from_str(&state.auth_token) {
-        fwd_headers.insert(HeaderName::from_static("x-melo-token"), hv);
-    }
-
-    let mut last_err: Option<reqwest::Error> = None;
-    let mut upstream_resp: Option<reqwest::Response> = None;
-
-    for attempt in 0..15 {
-        let mut req_builder = state
-            .client
-            .request(parts.method.clone(), &target_url)
-            .headers(fwd_headers.clone());
-        if !body_bytes.is_empty() {
-            req_builder = req_builder.body(body_bytes.clone());
-        }
-        match req_builder.send().await {
-            Ok(resp) => {
-                upstream_resp = Some(resp);
-                break;
-            }
-            Err(err) => {
-                let retryable = err.is_connect();
-                last_err = Some(err);
-                if retryable && attempt < 14 {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                    continue;
-                }
-                break;
-            }
-        }
-    }
-
-    let Some(resp) = upstream_resp else {
-        let msg = last_err
-            .map(|e| e.to_string())
-            .unwrap_or_else(|| "unknown upstream error".to_string());
-        return (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "ok": false, "error": format!("Legacy sidecar unavailable: {msg}") })),
-        )
-            .into_response();
-    };
-
-    let status = resp.status();
-    let mut resp_headers = HeaderMap::new();
-    for (name, val) in resp.headers() {
-        if is_hop_by_hop_header(name) || is_cors_header(name) {
-            continue;
-        }
-        resp_headers.append(name.clone(), val.clone());
-    }
-
-    let stream = resp
-        .bytes_stream()
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e));
-    let mut out = Response::new(Body::from_stream(stream));
-    *out.status_mut() = status;
-    *out.headers_mut() = resp_headers;
-    out
+async fn not_found_handler() -> impl IntoResponse {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "ok": false, "error": "API route not found" })),
+    )
 }
 
 fn build_router(state: GatewayState) -> Router {
     let cache_router = Router::new()
         .route("/api/cache/stats", get(cache::stats_handler))
-        .route("/api/cache/config", post(cache::config_handler))
-        .route("/api/cache/clear", post(cache::clear_handler))
+        .route("/api/cache/config", axum::routing::post(cache::config_handler))
+        .route("/api/cache/clear", axum::routing::post(cache::clear_handler))
         .route("/api/cache/has", get(cache::has_handler))
-        .route("/api/cache/check", post(cache::check_handler))
-        .route("/api/cache/prefetch", post(cache::prefetch_handler))
+        .route("/api/cache/check", axum::routing::post(cache::check_handler))
+        .route("/api/cache/prefetch", axum::routing::post(cache::prefetch_handler))
         .with_state(state.audio_cache.clone());
 
     let media_router = Router::new()
-        .route("/api/local-dirs", post(media::local_dirs_handler))
+        .route("/api/local-dirs", axum::routing::post(media::local_dirs_handler))
         .route("/api/local-audio", get(media::local_audio_handler))
         .route("/api/cover-proxy", get(media::cover_proxy_handler))
         .route("/api/audio-proxy", get(media::audio_proxy_handler))
@@ -402,7 +273,7 @@ fn build_router(state: GatewayState) -> Router {
         .route("/api/health", get(health_handler))
         .merge(cache_router)
         .merge(media_router)
-        .fallback(proxy_to_legacy)
+        .fallback(not_found_handler)
         .with_state(state.clone())
         .merge(netease::router(state.netease.clone()))
         .merge(lx::router(state.lx.clone()))
@@ -410,11 +281,12 @@ fn build_router(state: GatewayState) -> Router {
         .merge(playlist_import::router(state.netease.clone()))
         .merge(cloud::router(state.cloud.clone()))
         .merge(remote::router(state.remote.clone()))
+        .merge(ai_stem::router(state.ai_stem.clone()))
         .merge(extras::router())
         .layer(middleware::from_fn_with_state(state, security_middleware))
 }
 
-/// 同步绑定 `127.0.0.1:<listen_port>` 后在独立异步任务中启动 axum 网关
+/// 同步绑定 `127.0.0.1:<listen_port>` 并启动纯 Rust 内嵌 axum 后端（无 Node sidecar）
 pub fn spawn_gateway(config: GatewayConfig) -> Result<GatewayHandle, String> {
     let std_listener = std::net::TcpListener::bind(("127.0.0.1", config.listen_port))
         .map_err(|e| format!("无法绑定本地网关端口 {}: {}", config.listen_port, e))?;
@@ -438,12 +310,11 @@ pub fn spawn_gateway(config: GatewayConfig) -> Result<GatewayHandle, String> {
     let lyrics = LyricsService::new(&paths);
     let cloud = CloudLibraryService::new(&paths, vault_key, bound_port, config.auth_token.clone());
     let remote = RemoteControlService::default();
+    let ai_stem = AiStemService::new(&paths, bound_port, config.auth_token.clone());
 
     let state = GatewayState {
         bound_port,
-        legacy_upstream_port: config.legacy_upstream_port,
         auth_token: Arc::<str>::from(config.auth_token),
-        client: build_proxy_client(),
         audio_cache,
         media,
         netease,
@@ -451,6 +322,7 @@ pub fn spawn_gateway(config: GatewayConfig) -> Result<GatewayHandle, String> {
         lyrics,
         cloud,
         remote,
+        ai_stem,
     };
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
@@ -476,10 +348,9 @@ pub fn spawn_gateway(config: GatewayConfig) -> Result<GatewayHandle, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::routing::post;
     use tokio::net::TcpListener;
 
-    async fn spawn_test_gateway(legacy_port: u16, token: &str) -> (u16, oneshot::Sender<()>, std::path::PathBuf) {
+    async fn spawn_test_gateway(token: &str) -> (u16, oneshot::Sender<()>, std::path::PathBuf) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let nanos = std::time::SystemTime::now()
@@ -496,11 +367,10 @@ mod tests {
         let lyrics = LyricsService::new(&paths);
         let cloud = CloudLibraryService::new(&paths, None, port, token.to_string());
         let remote = RemoteControlService::default();
+        let ai_stem = AiStemService::new(&paths, port, token.to_string());
         let state = GatewayState {
             bound_port: port,
-            legacy_upstream_port: legacy_port,
             auth_token: Arc::<str>::from(token),
-            client: build_proxy_client(),
             audio_cache,
             media,
             netease,
@@ -508,6 +378,7 @@ mod tests {
             lyrics,
             cloud,
             remote,
+            ai_stem,
         };
         let (tx, rx) = oneshot::channel();
         tokio::spawn(async move {
@@ -520,61 +391,9 @@ mod tests {
         (port, tx, root)
     }
 
-    async fn spawn_mock_legacy(expected_token: String) -> (u16, oneshot::Sender<()>) {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let app = Router::new()
-            .route(
-                "/api/automix/stem-file",
-                get(move |headers: HeaderMap| {
-                    let expected = expected_token.clone();
-                    async move {
-                        let got = headers
-                            .get("x-melo-token")
-                            .and_then(|v| v.to_str().ok())
-                            .unwrap_or("");
-                        if got != expected {
-                            return StatusCode::FORBIDDEN.into_response();
-                        }
-                        let data = b"0123456789abcdef";
-                        if headers.get(header::RANGE).and_then(|v| v.to_str().ok())
-                            == Some("bytes=0-3")
-                        {
-                            return (
-                                StatusCode::PARTIAL_CONTENT,
-                                [
-                                    (header::CONTENT_RANGE, "bytes 0-3/16"),
-                                    (header::ACCEPT_RANGES, "bytes"),
-                                    (header::CONTENT_TYPE, "audio/mpeg"),
-                                ],
-                                &data[0..4],
-                            )
-                                .into_response();
-                        }
-                        (StatusCode::OK, data.as_slice()).into_response()
-                    }
-                }),
-            )
-            .route(
-                "/api/echo",
-                post(|Json(payload): Json<serde_json::Value>| async move {
-                    Json(json!({ "echoed": payload }))
-                }),
-            );
-        let (tx, rx) = oneshot::channel();
-        tokio::spawn(async move {
-            let _ = axum::serve(listener, app)
-                .with_graceful_shutdown(async move {
-                    let _ = rx.await;
-                })
-                .await;
-        });
-        (port, tx)
-    }
-
     #[tokio::test]
-    async fn health_endpoint_works_without_token_and_rejects_bad_host() {
-        let (port, shutdown, root) = spawn_test_gateway(59999, "secret-token").await;
+    async fn health_endpoint_reports_native_rust_and_rejects_bad_host() {
+        let (port, shutdown, root) = spawn_test_gateway("secret-token").await;
         let client = reqwest::Client::new();
 
         let ok_resp = client
@@ -586,9 +405,8 @@ mod tests {
         let body: serde_json::Value = ok_resp.json().await.unwrap();
         assert_eq!(body["ok"], true);
         assert_eq!(body["rustGateway"], true);
-        assert_eq!(body["legacySidecarPort"], 59999);
+        assert_eq!(body["mode"], "native-rust");
 
-        // DNS rebinding Host 校验拦截
         let bad_host = client
             .get(format!("http://127.0.0.1:{port}/api/health"))
             .header("Host", "evil.example:41920")
@@ -603,11 +421,10 @@ mod tests {
 
     #[tokio::test]
     async fn auth_is_fail_closed_and_restricts_query_token_to_media_routes() {
-        // 1. 空 token 配置下严格 fail-closed
-        let (empty_port, empty_sd, empty_root) = spawn_test_gateway(59998, "").await;
+        let (empty_port, empty_sd, empty_root) = spawn_test_gateway("").await;
         let client = reqwest::Client::new();
         let r = client
-            .get(format!("http://127.0.0.1:{empty_port}/api/echo"))
+            .get(format!("http://127.0.0.1:{empty_port}/api/cache/stats"))
             .send()
             .await
             .unwrap();
@@ -615,13 +432,11 @@ mod tests {
         let _ = empty_sd.send(());
         let _ = std::fs::remove_dir_all(&empty_root);
 
-        // 2. 非空 token 校验：错误 token 拒绝、非媒体路由 query token 拒绝、媒体路由 query token 放行
         let token = "valid-test-token-123456";
-        let (legacy_port, legacy_sd) = spawn_mock_legacy(token.to_string()).await;
-        let (port, sd, root) = spawn_test_gateway(legacy_port, token).await;
+        let (port, sd, root) = spawn_test_gateway(token).await;
 
         let bad_hdr = client
-            .get(format!("http://127.0.0.1:{port}/api/automix/stem-file"))
+            .get(format!("http://127.0.0.1:{port}/api/cache/stats"))
             .header("X-Melo-Token", "wrong")
             .send()
             .await
@@ -629,12 +444,13 @@ mod tests {
         assert_eq!(bad_hdr.status(), StatusCode::FORBIDDEN);
 
         let query_on_api = client
-            .get(format!("http://127.0.0.1:{port}/api/echo?token={token}"))
+            .get(format!("http://127.0.0.1:{port}/api/cache/stats?token={token}"))
             .send()
             .await
             .unwrap();
         assert_eq!(query_on_api.status(), StatusCode::FORBIDDEN);
 
+        // Native media route allows query token (returns 400 missing key instead of 403)
         let query_on_media = client
             .get(format!(
                 "http://127.0.0.1:{port}/api/automix/stem-file?token={token}"
@@ -642,16 +458,24 @@ mod tests {
             .send()
             .await
             .unwrap();
-        assert_eq!(query_on_media.status(), StatusCode::OK);
+        assert_eq!(query_on_media.status(), StatusCode::BAD_REQUEST);
+
+        // Unknown routes return clean 404 JSON
+        let not_found = client
+            .get(format!("http://127.0.0.1:{port}/api/does-not-exist"))
+            .header("X-Melo-Token", token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(not_found.status(), StatusCode::NOT_FOUND);
 
         let _ = sd.send(());
-        let _ = legacy_sd.send(());
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
     async fn cors_rejects_untrusted_origin_and_allows_tauri_origin() {
-        let (port, shutdown, root) = spawn_test_gateway(59997, "secret-token").await;
+        let (port, shutdown, root) = spawn_test_gateway("secret-token").await;
         let client = reqwest::Client::new();
 
         let bad_origin = client
@@ -682,56 +506,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn proxies_post_json_and_range_206_streaming_to_legacy_upstream() {
-        let token = "proxy-secret-token";
-        let (legacy_port, legacy_sd) = spawn_mock_legacy(token.to_string()).await;
-        let (port, sd, root) = spawn_test_gateway(legacy_port, token).await;
-        let client = reqwest::Client::new();
-
-        // POST JSON 透传
-        let echo = client
-            .post(format!("http://127.0.0.1:{port}/api/echo"))
-            .header("X-Melo-Token", token)
-            .json(&json!({ "hello": "melo-2.0" }))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(echo.status(), StatusCode::OK);
-        let echo_json: serde_json::Value = echo.json().await.unwrap();
-        assert_eq!(echo_json["echoed"]["hello"], "melo-2.0");
-
-        // GET Range 206 流式透传（通过尚未迁移的媒体路由 /api/automix/stem-file）
-        let range_resp = client
-            .get(format!(
-                "http://127.0.0.1:{port}/api/automix/stem-file?token={token}"
-            ))
-            .header("Range", "bytes=0-3")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(range_resp.status(), StatusCode::PARTIAL_CONTENT);
-        assert_eq!(
-            range_resp
-                .headers()
-                .get("content-range")
-                .and_then(|v| v.to_str().ok()),
-            Some("bytes 0-3/16")
-        );
-        let chunk = range_resp.bytes().await.unwrap();
-        assert_eq!(&chunk[..], b"0123");
-
-        let _ = sd.send(());
-        let _ = legacy_sd.send(());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[tokio::test]
     async fn native_local_audio_range_cover_ssrf_and_cache_routes_work() {
         let token = "native-route-token";
-        let (port, sd, root) = spawn_test_gateway(59996, token).await;
+        let (port, sd, root) = spawn_test_gateway(token).await;
         let client = reqwest::Client::new();
 
-        // 准备受控曲库文件与越界文件
         let lib_dir = root.join("music");
         let outside_dir = root.join("outside");
         std::fs::create_dir_all(&lib_dir).unwrap();
@@ -741,7 +520,6 @@ mod tests {
         std::fs::write(&allowed_file, b"ID3-0123456789abcdef").unwrap();
         std::fs::write(&outside_file, b"ID3-secret").unwrap();
 
-        // 注册曲库白名单
         let reg = client
             .post(format!("http://127.0.0.1:{port}/api/local-dirs"))
             .header("X-Melo-Token", token)
@@ -751,7 +529,6 @@ mod tests {
             .unwrap();
         assert_eq!(reg.status(), StatusCode::OK);
 
-        // 合法文件 Range 206 原生直出
         let ok_range = client
             .get(format!("http://127.0.0.1:{port}/api/local-audio"))
             .query(&[("path", allowed_file.to_string_lossy().as_ref()), ("token", token)])
@@ -766,7 +543,6 @@ mod tests {
         );
         assert_eq!(&ok_range.bytes().await.unwrap()[..], b"0123");
 
-        // 越界文件严格拒绝 403
         let blocked = client
             .get(format!("http://127.0.0.1:{port}/api/local-audio"))
             .query(&[("path", outside_file.to_string_lossy().as_ref()), ("token", token)])
@@ -775,7 +551,6 @@ mod tests {
             .unwrap();
         assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
 
-        // cover-proxy 拦截非白名单域名 / 私网 IP
         let bad_cover = client
             .get(format!("http://127.0.0.1:{port}/api/cover-proxy"))
             .query(&[("url", "http://127.0.0.1:80/a.jpg"), ("token", token)])
@@ -784,7 +559,6 @@ mod tests {
             .unwrap();
         assert_eq!(bad_cover.status(), StatusCode::FORBIDDEN);
 
-        // cache stats 与 prefetch 失败不虚高
         let stats = client
             .get(format!("http://127.0.0.1:{port}/api/cache/stats"))
             .header("X-Melo-Token", token)

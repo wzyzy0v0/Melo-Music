@@ -87,9 +87,13 @@ jobs:
           }
 
       - name: Install dependencies
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm --dir sidecar install --ignore-workspace --frozen-lockfile
+        run: pnpm install --frozen-lockfile
+
+      - name: Run Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Run frontend tests
+        run: pnpm test -- --run
 
       - name: Build Melo Setup EXE & Portable ZIP
         shell: pwsh

@@ -191,7 +191,7 @@ impl MediaService {
         Some((start, end))
     }
 
-    async fn stream_file_with_range(
+    pub(crate) async fn stream_file_with_range(
         path: &Path,
         content_type: &str,
         req_headers: &HeaderMap,
