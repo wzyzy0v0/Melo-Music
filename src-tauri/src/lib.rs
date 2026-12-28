@@ -7,6 +7,7 @@ mod global_hotkeys;
 mod local_library;
 mod lyrics_fx;
 mod flow_palette;
+mod security;
 mod sidecar;
 mod smtc;
 mod taskbar_thumb;
@@ -19,6 +20,7 @@ use discord_rpc::DiscordRpcManager;
 use external_smtc::ExternalSmtcWatcher;
 use global_hotkeys::{GlobalHotkeyManager, HotkeyApplyResult, HotkeyBinding};
 use local_library::LocalTrack;
+use security::AccessRegistry;
 use sidecar::{SidecarManager, SidecarStatus};
 use smtc::{SmtcManager, SmtcStatus, SmtcTrackMetadata};
 use theme::{build_tinted_logo_icon, get_system_theme_colors, SystemThemeColors};
@@ -37,6 +39,7 @@ struct AppState {
     discord_rpc: DiscordRpcManager,
     global_hotkeys: GlobalHotkeyManager,
     cover_cache_dir: PathBuf,
+    access: AccessRegistry,
     sidecar: SidecarManager,
     close_to_tray: AtomicBool,
     is_quitting: AtomicBool,
@@ -389,21 +392,35 @@ async fn scan_local_music(
     directories: Vec<String>,
 ) -> Result<Vec<LocalTrack>, String> {
     let scope = app.asset_protocol_scope();
-    for dir in &directories {
-        let p = PathBuf::from(dir);
-        if p.is_dir() {
-            let _ = scope.allow_directory(&p, true);
+    let (added, removed) = state.access.replace_library_dirs(&directories);
+    for old_dir in removed {
+        let _ = scope.forbid_directory(&old_dir, true);
+    }
+    for new_dir in added {
+        let _ = scope.allow_directory(&new_dir, true);
+    }
+    // Ensure current canonical library dirs remain allowed
+    if let Ok(guard) = state.access.library_dirs.read() {
+        for dir in guard.iter() {
+            let _ = scope.allow_directory(dir, true);
         }
     }
     let cache_dir = state.cover_cache_dir.clone();
-    tokio::task::spawn_blocking(move || local_library::scan_directories(&directories, &cache_dir))
-        .await
-        .map_err(|e| e.to_string())
+    let tracks = tokio::task::spawn_blocking(move || {
+        local_library::scan_directories(&directories, &cache_dir)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    state.access.replace_library_files(
+        tracks.iter().map(|t| PathBuf::from(&t.path)),
+    );
+    Ok(tracks)
 }
 
 #[tauri::command]
-fn get_local_lyrics(audio_path: String) -> Option<String> {
-    local_library::read_local_lyrics(&audio_path)
+fn get_local_lyrics(state: State<'_, AppState>, audio_path: String) -> Option<String> {
+    let valid = state.access.validate_library_audio(&audio_path).ok()?;
+    local_library::read_local_lyrics(&valid.to_string_lossy())
 }
 
 #[tauri::command]
@@ -415,29 +432,41 @@ async fn write_local_track_tags(
     album: Option<String>,
     cover_source: Option<String>,
 ) -> Result<LocalTrack, String> {
+    let valid_audio = state.access.validate_library_audio(&audio_path)?;
+
     let cover_bytes = if let Some(src) = cover_source.filter(|s| !s.trim().is_empty()) {
         let trimmed = src.trim().to_string();
         if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-            let client = reqwest::Client::builder()
-                .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-                .timeout(std::time::Duration::from_secs(15))
-                .build()
-                .map_err(|e| e.to_string())?;
-            let resp = client.get(&trimmed).send().await.map_err(|e| e.to_string())?;
-            if !resp.status().is_success() {
-                return Err(format!("下载封面失败: HTTP {}", resp.status()));
+            Some(security::safe_fetch_cover_image(&trimmed).await?)
+        } else if trimmed.starts_with("data:") && trimmed.contains("base64,") {
+            let bytes = local_library::decode_cover_base64(&trimmed)?;
+            if bytes.len() > security::MAX_COVER_BYTES {
+                return Err("封面大小超出 15 MB 上限".to_string());
             }
-            Some(resp.bytes().await.map_err(|e| e.to_string())?.to_vec())
+            if security::sniff_image_mime(&bytes).is_none() {
+                return Err("封面数据不是有效的图片格式".to_string());
+            }
+            Some(bytes)
         } else {
-            Some(local_library::decode_cover_base64_or_file(&trimmed)?)
+            let valid_cover = state.access.validate_local_cover(&trimmed)?;
+            let bytes =
+                std::fs::read(&valid_cover).map_err(|e| format!("读取本地封面失败: {}", e))?;
+            if bytes.len() > security::MAX_COVER_BYTES {
+                return Err("封面大小超出 15 MB 上限".to_string());
+            }
+            if security::sniff_image_mime(&bytes).is_none() {
+                return Err("所选本地文件不是有效的图片格式".to_string());
+            }
+            Some(bytes)
         }
     } else {
         None
     };
 
     let cache_dir = state.cover_cache_dir.clone();
+    let audio_str = valid_audio.to_string_lossy().to_string();
     tokio::task::spawn_blocking(move || {
-        local_library::write_local_tags(&audio_path, title, artist, album, cover_bytes, &cache_dir)
+        local_library::write_local_tags(&audio_str, title, artist, album, cover_bytes, &cache_dir)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -446,15 +475,14 @@ async fn write_local_track_tags(
 #[tauri::command]
 async fn download_audio_file(
     app: AppHandle,
+    state: State<'_, AppState>,
     task_id: Option<String>,
     url: String,
     filename: String,
 ) -> Result<String, String> {
     use tokio::io::AsyncWriteExt;
 
-    let music_dir = std::env::var("USERPROFILE")
-        .map(|p| PathBuf::from(p).join("Music").join("MeloMusic"))
-        .unwrap_or_else(|_| std::env::temp_dir().join("MeloMusic"));
+    let music_dir = state.access.canonical_download_dir();
     tokio::fs::create_dir_all(&music_dir)
         .await
         .map_err(|e| e.to_string())?;
@@ -466,53 +494,118 @@ async fn download_audio_file(
             _ => c,
         })
         .collect();
-    let target = music_dir.join(if safe_name.trim().is_empty() {
+    let safe_name = safe_name.trim().trim_matches('.').to_string();
+    let final_name = if safe_name.is_empty() {
         "track.mp3".to_string()
     } else {
         safe_name
-    });
+    };
 
-    let client = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-        .timeout(std::time::Duration::from_secs(180))
-        .build()
-        .map_err(|e| e.to_string())?;
+    // Strict audio extension allowlist (reject .exe, .bat, .ps1, etc.)
+    let ext = PathBuf::from(&final_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !security::is_allowed_audio_ext(&ext) {
+        return Err(format!("安全限制：拒绝下载非音频扩展名 (.{})", ext));
+    }
 
-    let mut resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
+    let target = security::unique_non_overwriting_path(&music_dir, &final_name);
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let part_path = music_dir.join(format!(".melo-dl-{}.part", nonce));
+
+    let mut resp = security::safe_get_following_redirects(
+        &url,
+        false,
+        std::time::Duration::from_secs(180),
+    )
+    .await?;
     if !resp.status().is_success() {
         return Err(format!("下载失败: HTTP {}", resp.status()));
     }
+
+    if let Some(ct) = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+    {
+        let low = ct.to_ascii_lowercase();
+        let ok_ct = low.starts_with("audio/")
+            || low.starts_with("application/octet-stream")
+            || low.starts_with("binary/octet-stream")
+            || low.starts_with("video/mp4");
+        if !ok_ct {
+            return Err(format!("响应类型与音频文件不符，已拒绝落盘 ({})", ct));
+        }
+    }
+
     let total_bytes = resp.content_length().unwrap_or(0);
-    let mut file = tokio::fs::File::create(&target)
+    if total_bytes > security::MAX_AUDIO_DOWNLOAD_BYTES {
+        return Err("音频文件超出单文件大小上限 (500 MB)".to_string());
+    }
+
+    let mut file = tokio::fs::File::create(&part_path)
         .await
         .map_err(|e| e.to_string())?;
     let mut downloaded: u64 = 0;
+    let mut first_chunk_checked = false;
     let mut last_emit = std::time::Instant::now() - std::time::Duration::from_millis(200);
 
-    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
-        file.write_all(&chunk).await.map_err(|e| e.to_string())?;
-        downloaded += chunk.len() as u64;
-        if let Some(ref tid) = task_id {
-            if last_emit.elapsed() >= std::time::Duration::from_millis(80) {
-                last_emit = std::time::Instant::now();
-                let percent = if total_bytes > 0 {
-                    ((downloaded as f64 / total_bytes as f64) * 100.0).min(99.0) as u32
-                } else {
-                    0
-                };
-                let _ = app.emit(
-                    "download-progress",
-                    serde_json::json!({
-                        "taskId": tid,
-                        "downloadedBytes": downloaded,
-                        "totalBytes": total_bytes,
-                        "percent": percent,
-                    }),
-                );
+    let download_result: Result<(), String> = async {
+        while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+            if !first_chunk_checked && !chunk.is_empty() {
+                first_chunk_checked = true;
+                if security::looks_like_html_or_executable(&chunk) {
+                    return Err("检测到非音频内容（HTML 或可执行文件头），已中止下载".to_string());
+                }
+            }
+            downloaded += chunk.len() as u64;
+            if downloaded > security::MAX_AUDIO_DOWNLOAD_BYTES {
+                return Err("下载体积超出上限 (500 MB)，已中止".to_string());
+            }
+            file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+            if let Some(ref tid) = task_id {
+                if last_emit.elapsed() >= std::time::Duration::from_millis(80) {
+                    last_emit = std::time::Instant::now();
+                    let percent = if total_bytes > 0 {
+                        ((downloaded as f64 / total_bytes as f64) * 100.0).min(99.0) as u32
+                    } else {
+                        0
+                    };
+                    let _ = app.emit(
+                        "download-progress",
+                        serde_json::json!({
+                            "taskId": tid,
+                            "downloadedBytes": downloaded,
+                            "totalBytes": total_bytes,
+                            "percent": percent,
+                        }),
+                    );
+                }
             }
         }
+        if downloaded == 0 {
+            return Err("下载响应为空".to_string());
+        }
+        file.flush().await.map_err(|e| e.to_string())?;
+        Ok(())
     }
-    file.flush().await.map_err(|e| e.to_string())?;
+    .await;
+
+    drop(file);
+    if let Err(err) = download_result {
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(err);
+    }
+
+    if let Err(e) = tokio::fs::rename(&part_path, &target).await {
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(format!("保存音频文件失败: {}", e));
+    }
 
     if let Some(ref tid) = task_id {
         let _ = app.emit(
@@ -525,6 +618,95 @@ async fn download_audio_file(
             }),
         );
     }
+
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn download_and_verify_installer(
+    url: String,
+    filename: String,
+    expected_sha256: String,
+) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use tokio::io::AsyncWriteExt;
+
+    let expected = expected_sha256.trim().to_ascii_lowercase();
+    if expected.len() != 64 || !expected.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("缺少有效的 SHA256 校验值，已拒绝下载安装包".to_string());
+    }
+
+    let parsed = security::validate_remote_url_ssrf(&url, true).await?;
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    if host != "github.com" || !parsed.path().starts_with("/wzyzy0v0/Melo-Music/releases/download/") {
+        return Err("安全限制：仅允许从官方 GitHub Releases 下载安装包".to_string());
+    }
+
+    let safe_name: String = filename
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    if !safe_name.to_ascii_lowercase().ends_with(".exe") {
+        return Err("安装包文件名不合法".to_string());
+    }
+
+    let update_dir = std::env::temp_dir().join("MeloUpdates");
+    tokio::fs::create_dir_all(&update_dir)
+        .await
+        .map_err(|e| e.to_string())?;
+    let target = update_dir.join(&safe_name);
+    let part = update_dir.join(format!("{}.part", safe_name));
+
+    let mut resp = security::safe_get_following_redirects(
+        &url,
+        true,
+        std::time::Duration::from_secs(300),
+    )
+    .await?;
+    if !resp.status().is_success() {
+        return Err(format!("下载安装包失败: HTTP {}", resp.status()));
+    }
+
+    let mut file = tokio::fs::File::create(&part)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut total: u64 = 0;
+
+    let res: Result<(), String> = async {
+        while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+            total += chunk.len() as u64;
+            if total > security::MAX_INSTALLER_DOWNLOAD_BYTES {
+                return Err("安装包体积超出预期上限".to_string());
+            }
+            hasher.update(&chunk);
+            file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+        }
+        file.flush().await.map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    .await;
+    drop(file);
+
+    if let Err(err) = res {
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err(err);
+    }
+
+    let actual = hex::encode(hasher.finalize());
+    if actual != expected {
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err(format!(
+            "安装包 SHA256 校验失败，已自动删除并阻止打开（预期 {}，实际 {}）",
+            &expected[..12],
+            &actual[..12]
+        ));
+    }
+
+    let _ = tokio::fs::remove_file(&target).await;
+    tokio::fs::rename(&part, &target)
+        .await
+        .map_err(|e| format!("保存校验后的安装包失败: {}", e))?;
 
     Ok(target.to_string_lossy().to_string())
 }
@@ -668,11 +850,8 @@ fn set_global_hotkeys(
 }
 
 #[tauri::command]
-fn move_file_to_trash(path: String) -> Result<(), String> {
-    let p = PathBuf::from(&path);
-    if !p.exists() {
-        return Err("文件不存在".to_string());
-    }
+fn move_file_to_trash(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let p = state.access.validate_trash_target(&path)?;
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -708,13 +887,142 @@ fn move_file_to_trash(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn write_text_file(path: String, content: String) -> Result<(), String> {
-    std::fs::write(&path, content.as_bytes()).map_err(|e| format!("写入文件失败: {}", e))
+fn write_text_file(state: State<'_, AppState>, path: String, content: String) -> Result<(), String> {
+    let valid = state.access.validate_text_write(&path, content.len())?;
+    std::fs::write(&valid, content.as_bytes()).map_err(|e| format!("写入文件失败: {}", e))
 }
 
 #[tauri::command]
-fn read_text_file(path: String) -> Result<String, String> {
-    std::fs::read_to_string(&path).map_err(|e| format!("读取文件失败: {}", e))
+fn write_text_file_in_dir(
+    state: State<'_, AppState>,
+    dir: String,
+    filename: String,
+    content: String,
+) -> Result<String, String> {
+    if content.len() > security::MAX_TEXT_FILE_BYTES {
+        return Err("写入内容超出大小上限 (20 MB)".to_string());
+    }
+    let valid = state.access.validate_batch_export_target(&dir, &filename)?;
+    std::fs::write(&valid, content.as_bytes()).map_err(|e| format!("写入文件失败: {}", e))?;
+    Ok(valid.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn read_text_file(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    let valid = state.access.validate_text_read(&path)?;
+    std::fs::read_to_string(&valid).map_err(|e| format!("读取文件失败: {}", e))
+}
+
+#[tauri::command]
+async fn pick_text_file_for_read(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    title: Option<String>,
+    extensions: Option<Vec<String>>,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let exts = extensions.unwrap_or_else(|| vec!["json".to_string()]);
+    let ext_refs: Vec<&str> = exts.iter().map(|s| s.as_str()).collect();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut builder = app.dialog().file();
+    if let Some(t) = title {
+        builder = builder.set_title(&t);
+    }
+    if !ext_refs.is_empty() {
+        builder = builder.add_filter("受支持文件", &ext_refs);
+    }
+    builder.pick_file(move |file_path| {
+        let _ = tx.send(file_path.and_then(|fp| fp.into_path().ok()));
+    });
+    match rx.await.map_err(|e| e.to_string())? {
+        Some(p) => {
+            let canon = state.access.approve_read_file(&p)?;
+            Ok(Some(canon.to_string_lossy().to_string()))
+        }
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+async fn pick_text_file_for_write(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    title: Option<String>,
+    default_name: Option<String>,
+    extensions: Option<Vec<String>>,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let exts = extensions.unwrap_or_else(|| vec!["json".to_string()]);
+    let ext_refs: Vec<&str> = exts.iter().map(|s| s.as_str()).collect();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut builder = app.dialog().file();
+    if let Some(t) = title {
+        builder = builder.set_title(&t);
+    }
+    if let Some(name) = default_name {
+        builder = builder.set_file_name(&name);
+    }
+    if !ext_refs.is_empty() {
+        builder = builder.add_filter("受支持文件", &ext_refs);
+    }
+    builder.save_file(move |file_path| {
+        let _ = tx.send(file_path.and_then(|fp| fp.into_path().ok()));
+    });
+    match rx.await.map_err(|e| e.to_string())? {
+        Some(p) => {
+            let canon = state.access.approve_write_file(&p)?;
+            Ok(Some(canon.to_string_lossy().to_string()))
+        }
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+async fn pick_dir_for_export(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    title: Option<String>,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut builder = app.dialog().file();
+    if let Some(t) = title {
+        builder = builder.set_title(&t);
+    }
+    builder.pick_folder(move |dir_path| {
+        let _ = tx.send(dir_path.and_then(|fp| fp.into_path().ok()));
+    });
+    match rx.await.map_err(|e| e.to_string())? {
+        Some(p) => {
+            let canon = state.access.approve_write_dir(&p)?;
+            Ok(Some(canon.to_string_lossy().to_string()))
+        }
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+async fn pick_cover_image_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("选择专辑封面图片")
+        .add_filter("图片文件", &["jpg", "jpeg", "png", "webp", "gif", "bmp"])
+        .pick_file(move |file_path| {
+            let _ = tx.send(file_path.and_then(|fp| fp.into_path().ok()));
+        });
+    match rx.await.map_err(|e| e.to_string())? {
+        Some(p) => {
+            let canon = state.access.approve_cover_file(&p)?;
+            let _ = app.asset_protocol_scope().allow_file(&canon);
+            Ok(Some(canon.to_string_lossy().to_string()))
+        }
+        None => Ok(None),
+    }
 }
 
 #[tauri::command]
@@ -906,6 +1214,20 @@ pub fn run() {
             let sidecar = SidecarManager::spawn(&app_data_dir);
             let smtc_cache = app_data_dir.join("smtc_covers");
             let local_cover_cache = app_data_dir.join("local_covers");
+            let download_dir = std::env::var("USERPROFILE")
+                .map(|p| PathBuf::from(p).join("Music").join("MeloMusic"))
+                .unwrap_or_else(|_| std::env::temp_dir().join("MeloMusic"));
+            let _ = std::fs::create_dir_all(&local_cover_cache);
+            let _ = std::fs::create_dir_all(&download_dir);
+            // Minimal assetProtocol grants: only cover cache & download folder (never app_data_dir credentials)
+            let asset_scope = app.asset_protocol_scope();
+            if let Ok(canon_covers) = std::fs::canonicalize(&local_cover_cache) {
+                let _ = asset_scope.allow_directory(&canon_covers, true);
+            }
+            if let Ok(canon_dl) = std::fs::canonicalize(&download_dir) {
+                let _ = asset_scope.allow_directory(&canon_dl, true);
+            }
+            let access = AccessRegistry::new(download_dir, local_cover_cache.clone());
 
             let smtc = SmtcManager::new(app.handle().clone(), smtc_cache);
             let desktop_lyrics = DesktopLyricsManager::new(app.handle().clone());
@@ -1007,6 +1329,7 @@ pub fn run() {
                 discord_rpc,
                 global_hotkeys,
                 cover_cache_dir: local_cover_cache,
+                access,
                 sidecar,
                 close_to_tray: AtomicBool::new(true),
                 is_quitting: AtomicBool::new(false),
@@ -1115,6 +1438,7 @@ pub fn run() {
             get_local_lyrics,
             write_local_track_tags,
             download_audio_file,
+            download_and_verify_installer,
             reveal_in_explorer,
             open_download_folder,
             get_cache_info,
@@ -1126,7 +1450,12 @@ pub fn run() {
             set_global_hotkeys,
             move_file_to_trash,
             write_text_file,
+            write_text_file_in_dir,
             read_text_file,
+            pick_text_file_for_read,
+            pick_text_file_for_write,
+            pick_dir_for_export,
+            pick_cover_image_file,
             set_window_backdrop,
         ])
         .run(tauri::generate_context!())

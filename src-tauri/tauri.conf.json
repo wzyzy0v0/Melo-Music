@@ -29,7 +29,7 @@
       "dangerousDisableAssetCspModification": ["style-src"],
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/**", "$LOCALDATA/**", "$TEMP/**", "$AUDIO/**", "$DOWNLOAD/**"]
+        "scope": ["$AUDIO/MeloMusic/**"]
       }
     }
   },

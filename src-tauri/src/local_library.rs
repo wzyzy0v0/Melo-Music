@@ -488,21 +488,55 @@ pub fn write_local_tags(
         }
     }
 
-    tagged
-        .save_to_path(path, WriteOptions::default())
-        .map_err(|e| format!("写入音频标签失败: {}", e))?;
+    // Atomic temp-copy write so any failure never corrupts the original audio file
+    let parent = path
+        .parent()
+        .ok_or_else(|| "无法定位音频父目录".to_string())?;
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("track");
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("bin");
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = parent.join(format!(".{}.melo-tag-{}.{}", file_name, nonce, ext));
+
+    std::fs::copy(path, &tmp_path).map_err(|e| format!("创建标签临时副本失败: {}", e))?;
+
+    let write_res = tagged
+        .save_to_path(&tmp_path, WriteOptions::default())
+        .map_err(|e| format!("写入音频标签失败: {}", e));
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        // On Windows, rename over an existing file can fail; fallback to copy + remove tmp
+        if let Err(copy_err) = std::fs::copy(&tmp_path, path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("替换音频文件失败: {} ({})", copy_err, err));
+        }
+        let _ = std::fs::remove_file(&tmp_path);
+    }
 
     let _ = std::fs::create_dir_all(cover_cache_dir);
     parse_audio_file(path, cover_cache_dir).ok_or_else(|| "重新解析音频失败".to_string())
 }
 
-pub fn decode_cover_base64_or_file(cover_input: &str) -> Result<Vec<u8>, String> {
+pub fn decode_cover_base64(cover_input: &str) -> Result<Vec<u8>, String> {
     let trimmed = cover_input.trim();
     if let Some(idx) = trimmed.find("base64,") {
         let b64 = &trimmed[idx + 7..];
-        return base64::engine::general_purpose::STANDARD
+        let bytes = base64::engine::general_purpose::STANDARD
             .decode(b64)
-            .map_err(|e| format!("封面 Base64 解码失败: {}", e));
+            .map_err(|e| format!("封面 Base64 解码失败: {}", e))?;
+        return Ok(bytes);
     }
-    std::fs::read(trimmed).map_err(|e| format!("读取封面文件失败: {}", e))
+    Err("无效的 Base64 封面数据".to_string())
 }

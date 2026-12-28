@@ -98,6 +98,74 @@ export function scoreSongCandidateMatch(
   return score;
 }
 
+export const STRICT_TTML_FALLBACK_THRESHOLD = 85;
+
+/**
+ * Strict scoring for cross-source AMLL TTML fallback (local / LX / cloud / non-numeric QQ).
+ * Enforces hard rejections on version tag mismatch, artist mismatch, and duration drift > 6.5s.
+ */
+export function scoreStrictCrossSourceTtmlMatch(
+  target: { title: string; artist: string; durationMs?: number },
+  cand: { title: string; artist: string; durationMs?: number }
+): number {
+  const tTags = extractVersionTags(target.title);
+  const cTags = extractVersionTags(cand.title);
+  const sameTags = tTags.length === cTags.length && tTags.every((t) => cTags.includes(t));
+  if (!sameTags && (tTags.length > 0 || cTags.length > 0)) {
+    return -1000;
+  }
+
+  const targetArtists = String(target.artist || '')
+    .split(/[/、,&，]+/)
+    .map((x) => normalizeMatchText(x))
+    .filter((x) => x.length > 0 && x !== '未知艺术家');
+  const candArtists = String(cand.artist || '')
+    .split(/[/、,&，]+/)
+    .map((x) => normalizeMatchText(x))
+    .filter(Boolean);
+  if (targetArtists.length > 0 && candArtists.length > 0) {
+    const matchedArtist = targetArtists.some((ta) =>
+      candArtists.some((ca) => ca === ta || ca.includes(ta) || ta.includes(ca))
+    );
+    if (!matchedArtist) {
+      return -1000;
+    }
+  }
+
+  const tDur = Number(target.durationMs || 0);
+  const cDur = Number(cand.durationMs || 0);
+  if (tDur > 15000 && cDur > 15000 && Math.abs(tDur - cDur) > 6500) {
+    return -1000;
+  }
+
+  return scoreSongCandidateMatch(target, cand);
+}
+
+export interface LyricCacheMeta {
+  source?: string;
+  platform?: string;
+  rawId?: string;
+  matchMode?: 'direct' | 'fallback' | 'manual';
+  matchScore?: number;
+}
+
+export function isLyricCacheEntryFresh(
+  savedAt: number | undefined,
+  meta: LyricCacheMeta | undefined,
+  nowMs = Date.now()
+): boolean {
+  if (!savedAt || savedAt <= 0) return false;
+  const ageMs = nowMs - savedAt;
+  if (ageMs < 0) return false;
+  // Legacy entries without meta expire aggressively (3 days) so stale bad matches self-heal
+  if (!meta || !meta.matchMode) {
+    return ageMs <= 3 * 86400 * 1000;
+  }
+  if (meta.matchMode === 'manual') return ageMs <= 30 * 86400 * 1000;
+  if (meta.matchMode === 'direct') return ageMs <= 14 * 86400 * 1000;
+  return ageMs <= 3 * 86400 * 1000;
+}
+
 export function scoreLyricLines(lines: LyricLine[]): {
   score: number;
   hasWordSync: boolean;

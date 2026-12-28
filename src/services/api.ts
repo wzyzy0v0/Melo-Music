@@ -395,9 +395,65 @@ export async function writeTextFileNative(path: string, content: string): Promis
   await invoke('write_text_file', { path, content });
 }
 
+export async function writeTextFileInDirNative(
+  dir: string,
+  filename: string,
+  content: string
+): Promise<string> {
+  if (!isTauri()) throw new Error('仅桌面端支持写入文件');
+  return invoke<string>('write_text_file_in_dir', { dir, filename, content });
+}
+
 export async function readTextFileNative(path: string): Promise<string> {
   if (!isTauri()) throw new Error('仅桌面端支持读取文件');
   return invoke<string>('read_text_file', { path });
+}
+
+export async function pickTextFileForReadNative(
+  title?: string,
+  extensions?: string[]
+): Promise<string | null> {
+  if (!isTauri()) return null;
+  return invoke<string | null>('pick_text_file_for_read', {
+    title: title || null,
+    extensions: extensions || null,
+  });
+}
+
+export async function pickTextFileForWriteNative(
+  title?: string,
+  defaultName?: string,
+  extensions?: string[]
+): Promise<string | null> {
+  if (!isTauri()) return null;
+  return invoke<string | null>('pick_text_file_for_write', {
+    title: title || null,
+    defaultName: defaultName || null,
+    extensions: extensions || null,
+  });
+}
+
+export async function pickDirForExportNative(title?: string): Promise<string | null> {
+  if (!isTauri()) return null;
+  return invoke<string | null>('pick_dir_for_export', { title: title || null });
+}
+
+export async function pickCoverImageFileNative(): Promise<string | null> {
+  if (!isTauri()) return null;
+  return invoke<string | null>('pick_cover_image_file');
+}
+
+export async function downloadAndVerifyInstallerNative(
+  url: string,
+  filename: string,
+  expectedSha256: string
+): Promise<string> {
+  if (!isTauri()) throw new Error('仅桌面端支持安装校验');
+  return invoke<string>('download_and_verify_installer', {
+    url,
+    filename,
+    expectedSha256,
+  });
 }
 
 export async function syncSmtcMetadata(payload: {
@@ -1044,13 +1100,38 @@ export const qqLyricsApi = {
 
 export const extraLyricsApi = {
   getCached: (key: string) =>
-    sidecarFetch<{ hit: boolean; lines?: unknown[]; label?: string; savedAt?: number }>(
-      `/api/lyrics/cache?key=${encodeURIComponent(key)}`
-    ),
-  saveCached: (key: string, lines: unknown[], label: string) =>
+    sidecarFetch<{
+      hit: boolean;
+      lines?: unknown[];
+      label?: string;
+      savedAt?: number;
+      meta?: {
+        source?: string;
+        platform?: string;
+        rawId?: string;
+        matchMode?: 'direct' | 'fallback' | 'manual';
+        matchScore?: number;
+      };
+    }>(`/api/lyrics/cache?key=${encodeURIComponent(key)}`),
+  saveCached: (
+    key: string,
+    lines: unknown[],
+    label: string,
+    meta?: {
+      source?: string;
+      platform?: string;
+      rawId?: string;
+      matchMode?: 'direct' | 'fallback' | 'manual';
+      matchScore?: number;
+    }
+  ) =>
     sidecarFetch<{ ok: boolean }>('/api/lyrics/cache', {
       method: 'POST',
-      body: JSON.stringify({ key, lines, label }),
+      body: JSON.stringify({ key, lines, label, meta }),
+    }),
+  deleteCached: (key: string) =>
+    sidecarFetch<{ ok: boolean }>(`/api/lyrics/cache?key=${encodeURIComponent(key)}`, {
+      method: 'DELETE',
     }),
   ttml: (platform: 'ncm' | 'qq', id: string) => {
     const qs = new URLSearchParams({ platform, id });

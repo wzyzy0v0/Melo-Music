@@ -1,17 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import { Button } from '@fluentui/react-components';
 import { ArrowDownload16Regular, Dismiss16Regular } from '@fluentui/react-icons';
-import { openUrl } from '@tauri-apps/plugin-opener';
+import { openPath, openUrl } from '@tauri-apps/plugin-opener';
 import { isTauri } from '../services/api';
 import {
+  DEFAULT_RELEASES_URL,
   checkLatestRelease,
   dismissUpdateVersion,
+  downloadVerifiedUpdate,
+  isTrustedReleaseUrl,
   isUpdateVersionDismissed,
   type ReleaseUpdateInfo,
 } from '../services/updater';
 
 export const UpdateBanner: React.FC = () => {
   const [info, setInfo] = useState<ReleaseUpdateInfo | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -32,11 +37,36 @@ export const UpdateBanner: React.FC = () => {
 
   if (!info) return null;
 
-  const openTarget = (url: string) => {
+  const safeReleaseUrl = isTrustedReleaseUrl(info.releaseUrl)
+    ? info.releaseUrl
+    : DEFAULT_RELEASES_URL;
+
+  const openReleasePage = () => {
     if (isTauri()) {
-      openUrl(url).catch(() => window.open(url, '_blank'));
+      openUrl(safeReleaseUrl).catch(() => window.open(safeReleaseUrl, '_blank'));
     } else {
-      window.open(url, '_blank');
+      window.open(safeReleaseUrl, '_blank');
+    }
+  };
+
+  const canDirectVerifiedDownload = Boolean(
+    isTauri() && info.downloadUrl && info.assetName && info.expectedSha256
+  );
+
+  const handlePrimaryAction = async () => {
+    if (!canDirectVerifiedDownload) {
+      openReleasePage();
+      return;
+    }
+    setDownloading(true);
+    setErrorMsg(null);
+    try {
+      const verifiedPath = await downloadVerifiedUpdate(info);
+      await openPath(verifiedPath);
+    } catch (err: any) {
+      setErrorMsg(String(err?.message || err || '下载或 SHA256 校验失败'));
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -60,18 +90,37 @@ export const UpdateBanner: React.FC = () => {
         </button>
       </div>
       {info.notes && <div className="win-update-banner-notes">{info.notes}</div>}
+      {errorMsg && (
+        <div
+          className="win-update-banner-notes"
+          style={{ color: '#ef4444', marginTop: 4 }}
+        >
+          {errorMsg}
+        </div>
+      )}
       <div className="win-update-banner-actions">
         <Button
           appearance="primary"
           size="small"
+          disabled={downloading}
           icon={<ArrowDownload16Regular />}
-          onClick={() => openTarget(info.downloadUrl || info.releaseUrl)}
+          onClick={handlePrimaryAction}
         >
-          {info.downloadUrl ? '下载安装包' : '查看更新'}
+          {downloading
+            ? '正在下载并校验…'
+            : canDirectVerifiedDownload
+            ? '下载并校验安装包'
+            : '前往 Release 页面'}
         </Button>
+        {errorMsg && (
+          <Button appearance="secondary" size="small" onClick={openReleasePage}>
+            前往 Release 页面
+          </Button>
+        )}
         <Button
           appearance="subtle"
           size="small"
+          disabled={downloading}
           onClick={() => {
             dismissUpdateVersion(info.version);
             setInfo(null);

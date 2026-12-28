@@ -11,7 +11,15 @@ import {
   Play20Filled,
   Search20Regular,
 } from '@fluentui/react-icons';
-import { isTauri, lxApi, neteaseApi, writeTextFileNative } from '../../services/api';
+import {
+  isTauri,
+  lxApi,
+  neteaseApi,
+  pickDirForExportNative,
+  pickTextFileForWriteNative,
+  writeTextFileInDirNative,
+  writeTextFileNative,
+} from '../../services/api';
 import { audioEngine } from '../../services/audioEngine';
 import { usePlayerStore } from '../../store/playerStore';
 import type { Track } from '../../types/music';
@@ -157,10 +165,7 @@ export const LxSourceView: React.FC = () => {
         showToast(`已导出：${res.filename}`);
         return;
       }
-      const targetPath = await save({
-        defaultPath: res.filename,
-        filters: [{ name: 'LX 音源脚本', extensions: ['js'] }],
-      });
+      const targetPath = await pickTextFileForWriteNative('导出 LX 音源脚本', res.filename, ['js']);
       if (!targetPath) return;
       await writeTextFileNative(targetPath, res.script);
       showToast(`已导出音源脚本：${res.name}`);
@@ -187,16 +192,11 @@ export const LxSourceView: React.FC = () => {
         showToast(`已导出 ${items.length} 个音源脚本`);
         return;
       }
-      const dir = await open({
-        directory: true,
-        multiple: false,
-        title: '选择 LX 音源导出目录',
-      });
-      if (!dir || typeof dir !== 'string') return;
-      const sep = dir.includes('\\') ? '\\' : '/';
-      const cleanDir = dir.replace(/[\\/]+$/, '');
+      const dir = await pickDirForExportNative('选择 LX 音源导出目录');
+      if (!dir) return;
       for (const item of items) {
-        await writeTextFileNative(`${cleanDir}${sep}${item.filename}`, item.script);
+        const baseName = String(item.filename || 'source.js').replace(/^.*[\\/]/, '');
+        await writeTextFileInDirNative(dir, baseName, item.script);
       }
       showToast(`已批量导出 ${items.length} 个音源脚本`);
     } catch (err: any) {

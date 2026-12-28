@@ -7,8 +7,13 @@ import {
   Save16Regular,
   Sparkle16Regular,
 } from '@fluentui/react-icons';
-import { open } from '@tauri-apps/plugin-dialog';
-import { fingerprintApi, isTauri, toAssetUrl, writeLocalTrackTags } from '../services/api';
+import {
+  fingerprintApi,
+  isTauri,
+  pickCoverImageFileNative,
+  toAssetUrl,
+  writeLocalTrackTags,
+} from '../services/api';
 import { audioEngine } from '../services/audioEngine';
 import { usePlayerStore } from '../store/playerStore';
 
@@ -80,12 +85,8 @@ export const TagEditorModal: React.FC = () => {
 
   const handlePickImage = async () => {
     if (!isTauri()) return;
-    const selected = await open({
-      multiple: false,
-      title: '选择封面图片',
-      filters: [{ name: '图片文件', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp'] }],
-    });
-    if (typeof selected === 'string' && selected) {
+    const selected = await pickCoverImageFileNative();
+    if (selected) {
       setCoverSource(selected);
       setPreviewUrl(toAssetUrl(selected));
     }

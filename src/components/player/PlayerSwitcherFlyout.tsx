@@ -150,6 +150,21 @@ export const PlayerSwitcherFlyout: React.FC<PlayerSwitcherFlyoutProps> = ({
 
         {switcherTab === 'lyrics' && (
           <div>
+            <button
+              type="button"
+              className="melo-player-list-item"
+              onClick={() => {
+                audioEngine.clearCurrentTrackLyricsCache().catch(() => {});
+                onClose();
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 600 }}>清除当前歌词缓存并重新匹配</div>
+                <div style={{ fontSize: 11.5, opacity: 0.68 }}>
+                  丢弃本地与内存缓存，重新拉取匹配歌词
+                </div>
+              </div>
+            </button>
             {loadingLyricsList ? (
               <div style={{ padding: 14, opacity: 0.7, fontSize: 12.5 }}>正在匹配歌词源…</div>
             ) : lyricCandidates.length === 0 ? (

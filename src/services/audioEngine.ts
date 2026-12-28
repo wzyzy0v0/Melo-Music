@@ -43,6 +43,7 @@ import {
 } from './audio/dspChain';
 import {
   applyLyricCandidateService,
+  clearTrackLyricsCacheService,
   fetchLyricCandidatesService,
   loadLyricsForExternalService,
   loadLyricsForTrackService,
@@ -1337,6 +1338,12 @@ class MeloAudioEngine {
 
   async applyLyricCandidate(candidate: LyricCandidate) {
     return applyLyricCandidateService(candidate, () => this.pushDesktopLyricsTimeline());
+  }
+
+  async clearCurrentTrackLyricsCache() {
+    const track = usePlayerStore.getState().currentTrack;
+    if (!track) return;
+    await clearTrackLyricsCacheService(track, () => this.pushDesktopLyricsTimeline());
   }
 
   private syncCoverToDesktopLyrics(coverUrl?: string) {

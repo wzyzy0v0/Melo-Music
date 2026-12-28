@@ -21,7 +21,7 @@ import {
   Window20Regular,
 } from '@fluentui/react-icons';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { openUrl } from '@tauri-apps/plugin-opener';
+import { openPath, openUrl } from '@tauri-apps/plugin-opener';
 import {
   automixAiApi,
   cacheApi,
@@ -30,6 +30,8 @@ import {
   getSmtcStatus,
   isTauri,
   openDownloadFolder,
+  pickTextFileForReadNative,
+  pickTextFileForWriteNative,
   pruneCoverCache,
   quitApp,
   readTextFileNative,
@@ -47,7 +49,15 @@ import { formatKeyboardShortcutEvent } from '../../utils/smartPlaylists';
 import { MeloLogo } from '../MeloLogo';
 import { DesktopLyricsView } from './DesktopLyricsView';
 import { AdvancedAudioAndRemoteSection } from '../settings/AdvancedAudioAndRemoteSection';
-import { APP_VERSION, UPDATE_REPO, checkLatestRelease } from '../../services/updater';
+import {
+  APP_VERSION,
+  DEFAULT_RELEASES_URL,
+  UPDATE_REPO,
+  checkLatestRelease,
+  downloadVerifiedUpdate,
+  isTrustedReleaseUrl,
+  type ReleaseUpdateInfo,
+} from '../../services/updater';
 import {
   AudioCacheIcon,
   AudioOutputDeviceIcon,
@@ -271,10 +281,12 @@ export const SettingsView: React.FC = () => {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [checkingAi, setCheckingAi] = useState(false);
   const [aiStatus, setAiStatus] = useState<AutomixAiStatus | null>(null);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [updateResult, setUpdateResult] = useState<{
     status: 'latest' | 'available' | 'error';
     text: string;
     url?: string;
+    info?: ReleaseUpdateInfo;
   } | null>(null);
 
   const refreshCache = () => {
@@ -332,11 +344,7 @@ export const SettingsView: React.FC = () => {
       return;
     }
     try {
-      const path = await save({
-        title: '导出 Melo 备份文件',
-        defaultPath: defaultName,
-        filters: [{ name: 'JSON 备份文件', extensions: ['json'] }],
-      });
+      const path = await pickTextFileForWriteNative('导出 Melo 备份文件', defaultName, ['json']);
       if (!path) return;
       await writeTextFileNative(path, content);
       showToast('已导出完整歌单与设置备份');
@@ -351,12 +359,8 @@ export const SettingsView: React.FC = () => {
       return;
     }
     try {
-      const selected = await open({
-        multiple: false,
-        title: '选择 Melo 备份文件 (.json)',
-        filters: [{ name: 'JSON 备份文件', extensions: ['json'] }],
-      });
-      if (typeof selected !== 'string' || !selected) return;
+      const selected = await pickTextFileForReadNative('选择 Melo 备份文件 (.json)', ['json']);
+      if (!selected) return;
       const raw = await readTextFileNative(selected);
       const res = importBackupData(raw);
       audioEngine.syncGlobalHotkeys();
@@ -481,10 +485,16 @@ export const SettingsView: React.FC = () => {
       const info = await checkLatestRelease();
       if (!info) throw new Error('未获取到版本信息');
       if (info.hasUpdate) {
+        const safeUrl = isTrustedReleaseUrl(info.releaseUrl)
+          ? info.releaseUrl
+          : DEFAULT_RELEASES_URL;
         setUpdateResult({
           status: 'available',
-          text: `发现新版本 ${info.version}（当前 v${APP_VERSION}）`,
-          url: info.downloadUrl || info.releaseUrl,
+          text: info.expectedSha256
+            ? `发现新版本 ${info.version}（当前 v${APP_VERSION}，已获取 SHA256 校验值）`
+            : `发现新版本 ${info.version}（当前 v${APP_VERSION}，未提供 SHA256，请前往 Release 页下载）`,
+          url: safeUrl,
+          info,
         });
       } else {
         setUpdateResult({ status: 'latest', text: `当前已是最新版本 v${APP_VERSION}` });
@@ -497,6 +507,34 @@ export const SettingsView: React.FC = () => {
       });
     } finally {
       setCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallVerifiedUpdate = async () => {
+    const info = updateResult?.info;
+    if (!info) return;
+    if (!isTauri() || !info.downloadUrl || !info.assetName || !info.expectedSha256) {
+      const safeUrl = isTrustedReleaseUrl(info.releaseUrl)
+        ? info.releaseUrl
+        : DEFAULT_RELEASES_URL;
+      await handleOpenExternal(safeUrl);
+      return;
+    }
+    setDownloadingUpdate(true);
+    try {
+      const verifiedPath = await downloadVerifiedUpdate(info);
+      showToast('安装包 SHA256 校验通过，正在启动安装程序');
+      await openPath(verifiedPath);
+    } catch (err: any) {
+      const msg = String(err?.message || err || '更新下载或校验失败');
+      showToast(msg);
+      setUpdateResult({
+        status: 'error',
+        text: msg,
+        url: isTrustedReleaseUrl(info.releaseUrl) ? info.releaseUrl : DEFAULT_RELEASES_URL,
+      });
+    } finally {
+      setDownloadingUpdate(false);
     }
   };
 
@@ -638,15 +676,28 @@ export const SettingsView: React.FC = () => {
                 }
                 control={
                   <>
-                    {updateResult?.url && (
+                    {updateResult?.status === 'available' && updateResult.info ? (
+                      <Button
+                        appearance="primary"
+                        size="small"
+                        disabled={downloadingUpdate}
+                        onClick={handleInstallVerifiedUpdate}
+                      >
+                        {downloadingUpdate
+                          ? '下载并校验中…'
+                          : isTauri() && updateResult.info.expectedSha256
+                          ? '下载并校验安装包'
+                          : '前往 Release 页'}
+                      </Button>
+                    ) : updateResult?.url ? (
                       <Button
                         appearance="primary"
                         size="small"
                         onClick={() => handleOpenExternal(updateResult.url!)}
                       >
-                        前往下载
+                        前往 Release 页
                       </Button>
-                    )}
+                    ) : null}
                     <Button
                       appearance="secondary"
                       size="small"

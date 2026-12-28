@@ -419,13 +419,27 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
                 <span className="melo-mica-group-label" style={{ margin: 0 }}>
                   歌词来源{activeLyricLabel ? ` · ${activeLyricLabel}` : ''}
                 </span>
-                <button
-                  type="button"
-                  className="melo-mica-text-btn"
-                  onClick={onRefreshLyricsList}
-                >
-                  重新搜索
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <button
+                    type="button"
+                    className="melo-mica-text-btn"
+                    onClick={() => {
+                      audioEngine
+                        .clearCurrentTrackLyricsCache()
+                        .then(() => onRefreshLyricsList())
+                        .catch(() => {});
+                    }}
+                  >
+                    清除缓存
+                  </button>
+                  <button
+                    type="button"
+                    className="melo-mica-text-btn"
+                    onClick={onRefreshLyricsList}
+                  >
+                    重新搜索
+                  </button>
+                </div>
               </div>
               <div className="melo-mica-group">
                 {loadingLyricsList ? (

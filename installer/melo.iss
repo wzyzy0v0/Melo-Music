@@ -2,7 +2,7 @@
 ; Supports Win11 light/dark adaptive native modern wizard + VS Code-style dual install mode.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.4.0"
+  #define MyAppVersion "1.5.0"
 #endif
 
 #define MyAppName "Melo"
@@ -87,7 +87,7 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFile
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\Melo.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\runtime"
@@ -123,18 +123,48 @@ end;
 function InitializeSetup(): Boolean;
 var
   ErrorCode: Integer;
+  ResultCode: Integer;
 begin
   Result := True;
-  if (not WizardSilent) and (not IsWebView2Installed()) then
+  if not IsWebView2Installed() then
   begin
-    if MsgBox(
-      '检测到当前系统未安装 Microsoft Edge WebView2 运行时，Melo 需要该组件才能显示界面。' + #13#10 + #13#10 +
-      '是否立即打开微软官方下载页面？' + #13#10 +
-      '（点击「否」可先继续安装 Melo，稍后再安装 WebView2）',
-      mbConfirmation, MB_YESNO
-    ) = IDYES then
+    if WizardSilent then
     begin
-      ShellExec('open', WebView2Url, '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
+      Log('WebView2 runtime not detected during silent install; attempting silent installation via winget.');
+      if Exec(
+        'winget.exe',
+        'install -e --id Microsoft.EdgeWebView2Runtime --silent --accept-package-agreements --accept-source-agreements',
+        '',
+        SW_HIDE,
+        ewWaitUntilTerminated,
+        ResultCode
+      ) then
+      begin
+        Log('winget WebView2 install exited with code ' + IntToStr(ResultCode));
+      end
+      else
+      begin
+        Log('Failed to invoke winget.exe for WebView2 silent installation.');
+      end;
+
+      if not IsWebView2Installed() then
+      begin
+        Log('WebView2 runtime is still missing after silent setup attempt; aborting silent install.');
+        Result := False;
+        Exit;
+      end;
+    end
+    else
+    begin
+      if MsgBox(
+        '检测到当前系统未安装 Microsoft Edge WebView2 运行时，Melo 需要该组件才能显示界面。' + #13#10 + #13#10 +
+        '是否立即打开微软官方下载页面？' + #13#10 +
+        '（点击「否」可先继续安装 Melo，稍后再安装 WebView2）',
+        mbConfirmation, MB_YESNO
+      ) = IDYES then
+      begin
+        ShellExec('open', WebView2Url, '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
+      end;
     end;
   end;
 end;
@@ -171,8 +201,56 @@ begin
   Result := '';
 end;
 
+function HasCmdLineSwitch(const SwitchName: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+  begin
+    if CompareText(ParamStr(I), SwitchName) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
 function InitializeUninstall(): Boolean;
 begin
   StopMeloNodeSidecar();
   Result := True;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DataDir: String;
+  ShouldPurge: Boolean;
+begin
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+
+  DataDir := ExpandConstant('{localappdata}\Melo');
+  if not DirExists(DataDir) then
+    Exit;
+
+  ShouldPurge := False;
+  if UninstallSilent then
+  begin
+    ShouldPurge := HasCmdLineSwitch('/PURGEDATA');
+  end
+  else
+  begin
+    ShouldPurge := MsgBox(
+      '是否同时清除 Melo 的本地用户数据（包含歌单、播放统计、离线缓存与登录凭证）？' + #13#10 + #13#10 +
+      '目录：' + DataDir + #13#10 +
+      '（选择「否」将保留数据，以便日后重新安装时恢复）',
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2
+    ) = IDYES;
+  end;
+
+  if ShouldPurge then
+  begin
+    DelTree(DataDir, True, True, True);
+  end;
 end;

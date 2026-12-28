@@ -254,6 +254,7 @@ export function registerExtraLyricsRoutes(app) {
         lines: parsed.lines,
         label: String(parsed.label || ''),
         savedAt: Number(parsed.savedAt || 0),
+        meta: parsed.meta && typeof parsed.meta === 'object' ? parsed.meta : undefined,
       });
     } catch {
       res.json({ hit: false });
@@ -265,16 +266,31 @@ export function registerExtraLyricsRoutes(app) {
       const key = String(req.body?.key || '').trim();
       const lines = req.body?.lines;
       const label = String(req.body?.label || '').trim();
+      const meta = req.body?.meta && typeof req.body.meta === 'object' ? req.body.meta : undefined;
       if (!key || !Array.isArray(lines) || lines.length === 0) {
         return res.json({ ok: false });
       }
-      const payload = JSON.stringify({ lines, label, savedAt: Date.now() });
+      const payload = JSON.stringify({ lines, label, savedAt: Date.now(), meta });
       if (Buffer.byteLength(payload, 'utf8') > LYRICS_CACHE_MAX_BYTES) {
         return res.json({ ok: false });
       }
       ensureDir(LYRICS_CACHE_DIR);
       fs.writeFileSync(getLyricsDiskFile(key), payload, 'utf8');
       pruneLyricsDiskCache();
+      res.json({ ok: true });
+    } catch {
+      res.json({ ok: false });
+    }
+  });
+
+  app.delete('/api/lyrics/cache', (req, res) => {
+    try {
+      const key = String(req.query.key || '').trim();
+      if (!key) return res.json({ ok: false });
+      const file = getLyricsDiskFile(key);
+      if (fs.existsSync(file)) {
+        fs.unlinkSync(file);
+      }
       res.json({ ok: true });
     } catch {
       res.json({ ok: false });

@@ -19,7 +19,7 @@ import {
   Sparkle16Regular,
 } from '@fluentui/react-icons';
 import { save } from '@tauri-apps/plugin-dialog';
-import { isTauri, neteaseApi, playlistImportApi, writeTextFileNative } from '../../services/api';
+import { isTauri, neteaseApi, pickTextFileForWriteNative, playlistImportApi, writeTextFileNative } from '../../services/api';
 import { audioEngine } from '../../services/audioEngine';
 import { usePlayerStore } from '../../store/playerStore';
 import type { CrossPlaylist, SmartPlaylistRule, Track } from '../../types/music';
@@ -117,11 +117,11 @@ export const CrossPlaylistsView: React.FC = () => {
       return;
     }
     try {
-      const target = await save({
-        title: '导出 M3U8 歌单',
-        defaultPath: `${name.replace(/[<>:"/\\|?*]/g, '_')}.m3u8`,
-        filters: [{ name: 'M3U8 播放列表', extensions: ['m3u8'] }],
-      });
+      const target = await pickTextFileForWriteNative(
+        '导出 M3U8 歌单',
+        `${name.replace(/[<>:"/\\|?*]/g, '_')}.m3u8`,
+        ['m3u8']
+      );
       if (!target) return;
       await writeTextFileNative(target, content);
       showToast(`已导出歌单：${name}.m3u8`);

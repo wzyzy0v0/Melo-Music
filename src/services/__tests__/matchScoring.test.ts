@@ -1,8 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
+  STRICT_TTML_FALLBACK_THRESHOLD,
   extractVersionTags,
+  isLyricCacheEntryFresh,
   parseCleanTrackMeta,
   scoreSongCandidateMatch,
+  scoreStrictCrossSourceTtmlMatch,
 } from '../audio/matchScoring';
 
 describe('cross-source song & lyric match scoring', () => {
@@ -27,5 +30,56 @@ describe('cross-source song & lyric match scoring', () => {
     );
     expect(exactScore).toBeGreaterThan(150);
     expect(liveMismatch).toBeLessThan(exactScore - 120);
+  });
+
+  it('enforces strict cross-source TTML fallback threshold and hard rejections', () => {
+    const validScore = scoreStrictCrossSourceTtmlMatch(
+      { title: '七里香', artist: '周杰伦', durationMs: 299000 },
+      { title: '七里香', artist: '周杰伦', durationMs: 301000 }
+    );
+    expect(validScore).toBeGreaterThanOrEqual(STRICT_TTML_FALLBACK_THRESHOLD);
+
+    // Version tag mismatch must be rejected
+    expect(
+      scoreStrictCrossSourceTtmlMatch(
+        { title: '七里香', artist: '周杰伦', durationMs: 299000 },
+        { title: '七里香 (Live)', artist: '周杰伦', durationMs: 300000 }
+      )
+    ).toBeLessThan(0);
+
+    // Duration diff > 6.5s must be rejected
+    expect(
+      scoreStrictCrossSourceTtmlMatch(
+        { title: '七里香', artist: '周杰伦', durationMs: 299000 },
+        { title: '七里香', artist: '周杰伦', durationMs: 310000 }
+      )
+    ).toBeLessThan(0);
+
+    // Artist mismatch must be rejected
+    expect(
+      scoreStrictCrossSourceTtmlMatch(
+        { title: '七里香', artist: '周杰伦', durationMs: 299000 },
+        { title: '七里香', artist: '林俊杰', durationMs: 299000 }
+      )
+    ).toBeLessThan(0);
+  });
+
+  it('expires fallback and legacy lyric cache entries while keeping fresh manual/direct entries', () => {
+    const now = Date.UTC(2026, 11, 28, 12, 0, 0);
+    const dayMs = 24 * 60 * 60 * 1000;
+
+    // Legacy cache without meta expires after 3 days
+    expect(isLyricCacheEntryFresh(now - 4 * dayMs, undefined, now)).toBe(false);
+    expect(isLyricCacheEntryFresh(now - 1 * dayMs, undefined, now)).toBe(true);
+
+    // Fallback cache expires after 3 days
+    expect(isLyricCacheEntryFresh(now - 4 * dayMs, { matchMode: 'fallback' }, now)).toBe(false);
+
+    // Direct cache stays fresh within 14 days
+    expect(isLyricCacheEntryFresh(now - 10 * dayMs, { matchMode: 'direct' }, now)).toBe(true);
+    expect(isLyricCacheEntryFresh(now - 15 * dayMs, { matchMode: 'direct' }, now)).toBe(false);
+
+    // Manual selection stays fresh within 30 days
+    expect(isLyricCacheEntryFresh(now - 25 * dayMs, { matchMode: 'manual' }, now)).toBe(true);
   });
 });
