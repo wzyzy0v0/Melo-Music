@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { isAllowedCoverHost, isPrivateOrReservedIp } from '../security.mjs';
+import { isAllowedCoverHost, isAllowedLocalHost, isPrivateOrReservedIp, sidecarAuthMiddleware } from '../security.mjs';
 import { encryptJsonPayload, decryptJsonPayload, readSecretJson, writeSecretJson } from '../secret-store.mjs';
 import { getSanitizedChildEnv } from '../paths.mjs';
 import { stripSidecarToken } from '../../src/services/api';
@@ -30,6 +30,44 @@ describe('sidecar cover-proxy SSRF defense', () => {
     expect(isPrivateOrReservedIp('fe80::1')).toBe(true);
     expect(isPrivateOrReservedIp('8.8.8.8')).toBe(false);
     expect(isPrivateOrReservedIp('114.114.114.114')).toBe(false);
+  });
+
+  it('validates local Host header and fails closed when MELO_SIDECAR_TOKEN is unset', () => {
+    expect(isAllowedLocalHost('127.0.0.1:41921')).toBe(true);
+    expect(isAllowedLocalHost('localhost:41921')).toBe(true);
+    expect(isAllowedLocalHost('[::1]:41921')).toBe(true);
+    expect(isAllowedLocalHost('evil.example:41921')).toBe(false);
+    expect(isAllowedLocalHost('')).toBe(false);
+
+    const makeRes = () => {
+      const out = { statusCode: 200, body: null };
+      return {
+        out,
+        status(code) { out.statusCode = code; return this; },
+        json(payload) { out.body = payload; return this; },
+      };
+    };
+
+    const prevToken = process.env.MELO_SIDECAR_TOKEN;
+    const prevDev = process.env.MELO_ALLOW_INSECURE_DEV;
+    try {
+      delete process.env.MELO_SIDECAR_TOKEN;
+      delete process.env.MELO_ALLOW_INSECURE_DEV;
+
+      let nextCalled = false;
+      const r1 = makeRes();
+      sidecarAuthMiddleware({ method: 'GET', path: '/api/cache/stats', headers: { host: '127.0.0.1:41921' } }, r1, () => { nextCalled = true; });
+      expect(nextCalled).toBe(false);
+      expect(r1.out.statusCode).toBe(403);
+
+      const r2 = makeRes();
+      sidecarAuthMiddleware({ method: 'GET', path: '/api/health', headers: { host: 'evil.example:41921' } }, r2, () => { nextCalled = true; });
+      expect(nextCalled).toBe(false);
+      expect(r2.out.statusCode).toBe(403);
+    } finally {
+      if (prevToken === undefined) delete process.env.MELO_SIDECAR_TOKEN; else process.env.MELO_SIDECAR_TOKEN = prevToken;
+      if (prevDev === undefined) delete process.env.MELO_ALLOW_INSECURE_DEV; else process.env.MELO_ALLOW_INSECURE_DEV = prevDev;
+    }
   });
 });
 

@@ -8,6 +8,7 @@ mod local_library;
 mod lyrics_fx;
 mod flow_palette;
 mod security;
+mod server;
 mod sidecar;
 mod smtc;
 mod taskbar_thumb;

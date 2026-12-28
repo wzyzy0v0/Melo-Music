@@ -44,16 +44,29 @@ function safeTokenEqual(a, b) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+export function isAllowedLocalHost(hostHeader) {
+  const raw = String(hostHeader || '').trim().toLowerCase();
+  if (!raw) return false;
+  return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(raw);
+}
+
 /**
- * Express middleware enforcing X-Melo-Token (or ?token= for GET media/image endpoints).
- * When MELO_SIDECAR_TOKEN is unset (standalone local dev), auth is skipped.
+ * Express middleware enforcing local Host check + X-Melo-Token (or ?token= for GET media/image endpoints).
+ * Fail-closed by default: when MELO_SIDECAR_TOKEN is unset, requests are rejected unless
+ * MELO_ALLOW_INSECURE_DEV=1 is explicitly provided for standalone local debugging.
  */
 export function sidecarAuthMiddleware(req, res, next) {
+  if (!isAllowedLocalHost(req.headers.host)) {
+    return res.status(403).json({ ok: false, error: 'Forbidden: invalid Host header' });
+  }
   if (req.method === 'OPTIONS') return next();
   if (req.path === '/api/health') return next();
 
   const expected = getSidecarToken();
-  if (!expected) return next();
+  if (!expected) {
+    if (process.env.MELO_ALLOW_INSECURE_DEV === '1') return next();
+    return res.status(403).json({ ok: false, error: 'Forbidden: sidecar token not configured' });
+  }
 
   const headerToken = req.headers['x-melo-token'];
   if (typeof headerToken === 'string' && safeTokenEqual(headerToken.trim(), expected)) {

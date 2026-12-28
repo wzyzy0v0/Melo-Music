@@ -1,3 +1,4 @@
+use crate::server::{self, GatewayConfig, GatewayHandle};
 use serde::Serialize;
 use std::fs::{self, OpenOptions};
 use std::net::TcpStream;
@@ -6,7 +7,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-const SIDECAR_PORT: u16 = 41920;
+pub const GATEWAY_PORT: u16 = 41920;
+pub const LEGACY_SIDECAR_PORT: u16 = 41921;
 const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
 
 static SIDECAR_TOKEN_STORE: OnceLock<Mutex<String>> = OnceLock::new();
@@ -33,12 +35,12 @@ fn generate_random_token() -> Result<String, String> {
     Ok(hex::encode(bytes))
 }
 
-fn verify_external_sidecar(expected_token: &str) -> bool {
+fn verify_external_sidecar(port: u16, expected_token: &str) -> bool {
     if expected_token.is_empty() {
         return false;
     }
     use std::io::{Read, Write};
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], SIDECAR_PORT));
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(200)) else {
         return false;
     };
@@ -46,7 +48,7 @@ fn verify_external_sidecar(expected_token: &str) -> bool {
     let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
     let req = format!(
         "GET /api/cache/stats HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Melo-Token: {}\r\nConnection: close\r\n\r\n",
-        SIDECAR_PORT, expected_token
+        port, expected_token
     );
     if stream.write_all(req.as_bytes()).is_err() {
         return false;
@@ -70,6 +72,7 @@ pub struct SidecarStatus {
 
 struct SidecarInner {
     child: Option<Child>,
+    gateway: Option<GatewayHandle>,
     status: SidecarStatus,
     #[cfg(target_os = "windows")]
     job_handle: isize,
@@ -80,6 +83,25 @@ pub struct SidecarManager {
 }
 
 impl SidecarManager {
+    fn error_state(log_path: &Path, node_path: String, script_path: String, error: String) -> Self {
+        Self {
+            inner: Mutex::new(SidecarInner {
+                child: None,
+                gateway: None,
+                status: SidecarStatus {
+                    running: false,
+                    mode: "error".to_string(),
+                    node_path,
+                    script_path,
+                    log_path: log_path.to_string_lossy().to_string(),
+                    error: Some(error),
+                },
+                #[cfg(target_os = "windows")]
+                job_handle: 0,
+            }),
+        }
+    }
+
     pub fn spawn(app_data_dir: &Path) -> Self {
         let log_dir = app_data_dir.join("logs");
         let _ = fs::create_dir_all(&log_dir);
@@ -92,46 +114,50 @@ impl SidecarManager {
             }
         }
 
-        // If 127.0.0.1:41920 is already occupied, ONLY adopt it if caller explicitly supplied
-        // MELO_SIDECAR_TOKEN AND the listener proves ownership of that token. Never blindly adopt!
-        if TcpStream::connect_timeout(
-            &std::net::SocketAddr::from(([127, 0, 0, 1], SIDECAR_PORT)),
+        // Phase 1 (Melo 2.0 Strangler Fig):
+        // - Rust axum gateway owns 127.0.0.1:41920 (frontend api.ts contract unchanged).
+        // - Legacy Node sidecar runs on 127.0.0.1:41921 (or external dev instance when verified).
+        let legacy_occupied = TcpStream::connect_timeout(
+            &std::net::SocketAddr::from(([127, 0, 0, 1], LEGACY_SIDECAR_PORT)),
             Duration::from_millis(35),
         )
-        .is_ok()
-        {
+        .is_ok();
+
+        if legacy_occupied {
             let ext_token = std::env::var("MELO_SIDECAR_TOKEN").unwrap_or_default();
-            if verify_external_sidecar(&ext_token) {
-                set_sidecar_token(ext_token);
-                return Self {
-                    inner: Mutex::new(SidecarInner {
-                        child: None,
-                        status: SidecarStatus {
-                            running: true,
-                            mode: "external".to_string(),
-                            node_path: String::new(),
-                            script_path: String::new(),
-                            log_path: log_path.to_string_lossy().to_string(),
-                            error: None,
-                        },
-                        #[cfg(target_os = "windows")]
-                        job_handle: 0,
-                    }),
-                };
+            if !verify_external_sidecar(LEGACY_SIDECAR_PORT, &ext_token) {
+                return Self::error_state(
+                    &log_path,
+                    String::new(),
+                    String::new(),
+                    format!(
+                        "本地旧侧车端口 {} 已被未知程序占用，已拒绝连接以保护账号凭证安全，请关闭占用进程后重试",
+                        LEGACY_SIDECAR_PORT
+                    ),
+                );
             }
+            set_sidecar_token(ext_token.clone());
+            let gateway = match server::spawn_gateway(GatewayConfig {
+                listen_port: GATEWAY_PORT,
+                legacy_upstream_port: LEGACY_SIDECAR_PORT,
+                auth_token: ext_token,
+            }) {
+                Ok(h) => h,
+                Err(err) => {
+                    return Self::error_state(&log_path, String::new(), String::new(), err);
+                }
+            };
             return Self {
                 inner: Mutex::new(SidecarInner {
                     child: None,
+                    gateway: Some(gateway),
                     status: SidecarStatus {
-                        running: false,
-                        mode: "error".to_string(),
+                        running: true,
+                        mode: "external".to_string(),
                         node_path: String::new(),
                         script_path: String::new(),
                         log_path: log_path.to_string_lossy().to_string(),
-                        error: Some(format!(
-                            "本地端口 {} 已被未知程序占用，已拒绝连接以保护账号凭证安全，请关闭占用进程后重试",
-                            SIDECAR_PORT
-                        )),
+                        error: None,
                     },
                     #[cfg(target_os = "windows")]
                     job_handle: 0,
@@ -146,63 +172,31 @@ impl SidecarManager {
         let (node_bin, mode) = match resolve_node_binary(force_system) {
             Ok(pair) => pair,
             Err(err) => {
-                return Self {
-                    inner: Mutex::new(SidecarInner {
-                        child: None,
-                        status: SidecarStatus {
-                            running: false,
-                            mode: "error".to_string(),
-                            node_path: String::new(),
-                            script_path: String::new(),
-                            log_path: log_path.to_string_lossy().to_string(),
-                            error: Some(err),
-                        },
-                        #[cfg(target_os = "windows")]
-                        job_handle: 0,
-                    }),
-                };
+                return Self::error_state(&log_path, String::new(), String::new(), err);
             }
         };
 
         let script = match resolve_sidecar_script(force_system) {
             Some(p) => p,
             None => {
-                return Self {
-                    inner: Mutex::new(SidecarInner {
-                        child: None,
-                        status: SidecarStatus {
-                            running: false,
-                            mode: "error".to_string(),
-                            node_path: node_bin.to_string_lossy().to_string(),
-                            script_path: String::new(),
-                            log_path: log_path.to_string_lossy().to_string(),
-                            error: Some("未找到在线服务入口文件 (sidecar/index.cjs)，请重新安装 Melo".to_string()),
-                        },
-                        #[cfg(target_os = "windows")]
-                        job_handle: 0,
-                    }),
-                };
+                return Self::error_state(
+                    &log_path,
+                    node_bin.to_string_lossy().to_string(),
+                    String::new(),
+                    "未找到在线服务入口文件 (sidecar/index.cjs)，请重新安装 Melo".to_string(),
+                );
             }
         };
 
         let token = match generate_random_token() {
             Ok(t) => t,
             Err(err) => {
-                return Self {
-                    inner: Mutex::new(SidecarInner {
-                        child: None,
-                        status: SidecarStatus {
-                            running: false,
-                            mode: "error".to_string(),
-                            node_path: node_bin.to_string_lossy().to_string(),
-                            script_path: script.to_string_lossy().to_string(),
-                            log_path: log_path.to_string_lossy().to_string(),
-                            error: Some(err),
-                        },
-                        #[cfg(target_os = "windows")]
-                        job_handle: 0,
-                    }),
-                };
+                return Self::error_state(
+                    &log_path,
+                    node_bin.to_string_lossy().to_string(),
+                    script.to_string_lossy().to_string(),
+                    err,
+                );
             }
         };
         set_sidecar_token(token.clone());
@@ -210,28 +204,36 @@ impl SidecarManager {
         let vault_key = match crate::dpapi::load_or_create_vault_key() {
             Ok(k) => k,
             Err(err) => {
-                return Self {
-                    inner: Mutex::new(SidecarInner {
-                        child: None,
-                        status: SidecarStatus {
-                            running: false,
-                            mode: "error".to_string(),
-                            node_path: node_bin.to_string_lossy().to_string(),
-                            script_path: script.to_string_lossy().to_string(),
-                            log_path: log_path.to_string_lossy().to_string(),
-                            error: Some(err),
-                        },
-                        #[cfg(target_os = "windows")]
-                        job_handle: 0,
-                    }),
-                };
+                return Self::error_state(
+                    &log_path,
+                    node_bin.to_string_lossy().to_string(),
+                    script.to_string_lossy().to_string(),
+                    err,
+                );
+            }
+        };
+
+        // Bind & start Rust axum gateway on 41920 BEFORE spawning Node so port conflicts fail fast
+        let gateway = match server::spawn_gateway(GatewayConfig {
+            listen_port: GATEWAY_PORT,
+            legacy_upstream_port: LEGACY_SIDECAR_PORT,
+            auth_token: token.clone(),
+        }) {
+            Ok(h) => h,
+            Err(err) => {
+                return Self::error_state(
+                    &log_path,
+                    node_bin.to_string_lossy().to_string(),
+                    script.to_string_lossy().to_string(),
+                    err,
+                );
             }
         };
 
         let mut cmd = Command::new(&node_bin);
         cmd.arg("--max-old-space-size=96")
             .arg(&script)
-            .env("MELO_SIDECAR_PORT", SIDECAR_PORT.to_string())
+            .env("MELO_SIDECAR_PORT", LEGACY_SIDECAR_PORT.to_string())
             .env("MELO_SIDECAR_TOKEN", &token)
             .env("MELO_APP_VERSION", env!("CARGO_PKG_VERSION"))
             .env("MELO_VAULT_KEY", &vault_key)
@@ -259,6 +261,7 @@ impl SidecarManager {
                 Self {
                     inner: Mutex::new(SidecarInner {
                         child: Some(child),
+                        gateway: Some(gateway),
                         status: SidecarStatus {
                             running: true,
                             mode,
@@ -272,21 +275,15 @@ impl SidecarManager {
                     }),
                 }
             }
-            Err(err) => Self {
-                inner: Mutex::new(SidecarInner {
-                    child: None,
-                    status: SidecarStatus {
-                        running: false,
-                        mode: "error".to_string(),
-                        node_path: node_bin.to_string_lossy().to_string(),
-                        script_path: script.to_string_lossy().to_string(),
-                        log_path: log_path.to_string_lossy().to_string(),
-                        error: Some(format!("内置在线服务启动失败: {}", err)),
-                    },
-                    #[cfg(target_os = "windows")]
-                    job_handle: 0,
-                }),
-            },
+            Err(err) => {
+                gateway.shutdown();
+                Self::error_state(
+                    &log_path,
+                    node_bin.to_string_lossy().to_string(),
+                    script.to_string_lossy().to_string(),
+                    format!("内置在线服务启动失败: {}", err),
+                )
+            }
         }
     }
 
@@ -312,7 +309,7 @@ impl SidecarManager {
                     guard.status.error = Some(format!(
                         "在线服务意外退出 (退出码 {:?})，可能存在端口 {} 冲突",
                         exit.code(),
-                        SIDECAR_PORT
+                        LEGACY_SIDECAR_PORT
                     ));
                 }
             }
@@ -322,6 +319,9 @@ impl SidecarManager {
 
     pub fn shutdown(&self) {
         if let Ok(mut guard) = self.inner.lock() {
+            if let Some(gateway) = guard.gateway.take() {
+                gateway.shutdown();
+            }
             if let Some(mut child) = guard.child.take() {
                 let _ = child.kill();
                 let _ = child.wait();
