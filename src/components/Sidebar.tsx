@@ -28,6 +28,28 @@ import {
 import { audioEngine } from '../services/audioEngine';
 import { usePlayerStore } from '../store/playerStore';
 import type { NavTab, PlaylistSummary, PrimarySourceId } from '../types/music';
+import { prefetchDetailTarget } from './views/DetailView';
+
+let sidebarHoverPrefetchTimer: number | null = null;
+function scheduleSidebarPlaylistPrefetch(pl: {
+  id: string;
+  name: string;
+  coverUrl?: string;
+  source: 'netease' | 'local';
+}) {
+  if (pl.source !== 'netease') return;
+  if (sidebarHoverPrefetchTimer) window.clearTimeout(sidebarHoverPrefetchTimer);
+  sidebarHoverPrefetchTimer = window.setTimeout(() => {
+    sidebarHoverPrefetchTimer = null;
+    prefetchDetailTarget({ type: 'playlist', id: pl.id, name: pl.name, coverUrl: pl.coverUrl, source: 'netease' });
+  }, 90);
+}
+function cancelSidebarPlaylistPrefetch() {
+  if (sidebarHoverPrefetchTimer) {
+    window.clearTimeout(sidebarHoverPrefetchTimer);
+    sidebarHoverPrefetchTimer = null;
+  }
+}
 
 interface NavEntry {
   id: NavTab;
@@ -409,6 +431,8 @@ export const Sidebar: React.FC = () => {
         key={pl.key}
         data-pl-key={pl.key}
         onPointerDown={(e) => startPointerDrag(e, pl)}
+        onMouseEnter={() => scheduleSidebarPlaylistPrefetch(pl)}
+        onMouseLeave={cancelSidebarPlaylistPrefetch}
         className={`win-nav-item win-pinned-item win-pl-draggable ${isCurrent ? 'active' : ''} ${
           isDragging ? 'dragging' : ''
         } ${dropPos === 'top' ? 'drag-over-top' : ''} ${

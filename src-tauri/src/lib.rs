@@ -7,6 +7,7 @@ mod global_hotkeys;
 mod local_library;
 mod lyrics_fx;
 mod flow_palette;
+mod native_audio;
 mod security;
 mod server;
 mod sidecar;
@@ -1121,6 +1122,61 @@ fn probe_wasapi_exclusive(
 }
 
 #[tauri::command]
+async fn native_audio_play(
+    app: AppHandle,
+    local_path: Option<String>,
+    url: Option<String>,
+    device_id: Option<String>,
+    start_sec: Option<f64>,
+    volume: Option<f32>,
+    muted: Option<bool>,
+) -> Result<native_audio::NativePlaybackStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        native_audio::controller().play(
+            app,
+            local_path,
+            url,
+            device_id,
+            start_sec.unwrap_or(0.0),
+            volume.unwrap_or(1.0),
+            muted.unwrap_or(false),
+        )
+    })
+    .await
+    .map_err(|e| format!("独占音频任务异常: {e}"))?
+}
+
+#[tauri::command]
+fn native_audio_pause() {
+    native_audio::controller().pause();
+}
+
+#[tauri::command]
+fn native_audio_resume() {
+    native_audio::controller().resume();
+}
+
+#[tauri::command]
+fn native_audio_seek(position_ms: u64) {
+    native_audio::controller().seek(position_ms);
+}
+
+#[tauri::command]
+fn native_audio_set_volume(volume: f32) {
+    native_audio::controller().set_volume(volume);
+}
+
+#[tauri::command]
+fn native_audio_set_muted(muted: bool) {
+    native_audio::controller().set_muted(muted);
+}
+
+#[tauri::command]
+fn native_audio_stop() {
+    native_audio::stop_global();
+}
+
+#[tauri::command]
 fn open_windows_sound_settings() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
@@ -1399,6 +1455,7 @@ pub fn run() {
                     }
                     tauri::WindowEvent::Destroyed => {
                         let state = window.state::<AppState>();
+                        native_audio::stop_global();
                         state.smtc.clear();
                         state.desktop_lyrics.shutdown();
                         state.discord_rpc.clear();
@@ -1416,6 +1473,13 @@ pub fn run() {
             get_terms_accepted_version,
             save_terms_accepted_version,
             probe_wasapi_exclusive,
+            native_audio_play,
+            native_audio_pause,
+            native_audio_resume,
+            native_audio_seek,
+            native_audio_set_volume,
+            native_audio_set_muted,
+            native_audio_stop,
             open_windows_sound_settings,
             set_desktop_lyrics_config,
             update_desktop_lyrics_line,

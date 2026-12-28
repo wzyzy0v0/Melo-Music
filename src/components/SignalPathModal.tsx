@@ -30,6 +30,7 @@ export const SignalPathModal: React.FC = () => {
   const gaplessEnabled = usePlayerStore((s) => s.gaplessEnabled);
   const wasapiExclusiveEnabled = usePlayerStore((s) => s.wasapiExclusiveEnabled);
   const wasapiExclusiveActive = usePlayerStore((s) => s.wasapiExclusiveActive);
+  const wasapiExclusiveDetail = usePlayerStore((s) => s.wasapiExclusiveDetail);
   const audioOutputDeviceId = usePlayerStore((s) => s.audioOutputDeviceId);
 
   if (!open) return null;
@@ -72,59 +73,77 @@ export const SignalPathModal: React.FC = () => {
     });
   }
 
-  if (loudnessNormalization) {
+  if (wasapiExclusiveActive && wasapiExclusiveDetail) {
     nodes.push({
-      title: '响度均衡 (ReplayGain)',
-      detail: '动态 RMS 目标增益平衡（Web Audio 32-bit Float）',
-      quality: 'enhanced',
-    });
-  }
-
-  if (eqEnabled) {
-    nodes.push({
-      title: '10 段参数均衡器 (EQ)',
-      detail: `31Hz – 16kHz 实时二阶滤波 · 预设：${eqPreset}`,
-      quality: 'enhanced',
-    });
-  }
-
-  if (crossfeedMode !== 'off') {
-    nodes.push({
-      title: '耳机声场融合',
-      detail: `${crossfeedMode === 'standard' ? '标准 700Hz / 4.5dB' : '柔和 650Hz'} 缓解耳机头中效应`,
-      quality: 'enhanced',
-    });
-  }
-
-  if (Math.abs(playbackRate - 1) > 0.01) {
-    nodes.push({
-      title: '倍速重采样',
-      detail: `${playbackRate.toFixed(2)}x 播放速度`,
-      quality: 'enhanced',
-    });
-  }
-
-  if (transitionMode !== 'off') {
-    nodes.push({
-      title: transitionMode === 'smart' ? `FlowMix (${flowMixProfile.toUpperCase()})` : '平滑淡入淡出 (Crossfade)',
-      detail: '等功率双 Deck 混音引擎',
-      quality: 'enhanced',
-    });
-  } else if (gaplessEnabled) {
-    nodes.push({
-      title: '无间隙衔接',
-      detail: '双缓冲预载 · 曲目衔接零停顿',
+      title: '独占直通旁路',
+      detail: '已跳过前端混音、EQ 与重采样处理',
       quality: 'lossless',
     });
+  } else {
+    if (loudnessNormalization) {
+      nodes.push({
+        title: '响度均衡 (ReplayGain)',
+        detail: '动态 RMS 目标增益平衡（Web Audio 32-bit Float）',
+        quality: 'enhanced',
+      });
+    }
+
+    if (eqEnabled) {
+      nodes.push({
+        title: '10 段参数均衡器 (EQ)',
+        detail: `31Hz – 16kHz 实时二阶滤波 · 预设：${eqPreset}`,
+        quality: 'enhanced',
+      });
+    }
+
+    if (crossfeedMode !== 'off') {
+      nodes.push({
+        title: '耳机声场融合',
+        detail: `${crossfeedMode === 'standard' ? '标准 700Hz / 4.5dB' : '柔和 650Hz'} 缓解耳机头中效应`,
+        quality: 'enhanced',
+      });
+    }
+
+    if (Math.abs(playbackRate - 1) > 0.01) {
+      nodes.push({
+        title: '倍速重采样',
+        detail: `${playbackRate.toFixed(2)}x 播放速度`,
+        quality: 'enhanced',
+      });
+    }
+
+    if (transitionMode !== 'off') {
+      nodes.push({
+        title: transitionMode === 'smart' ? `FlowMix (${flowMixProfile.toUpperCase()})` : '平滑淡入淡出 (Crossfade)',
+        detail: '等功率双 Deck 混音引擎',
+        quality: 'enhanced',
+      });
+    } else if (gaplessEnabled) {
+      nodes.push({
+        title: '无间隙衔接',
+        detail: '双缓冲预载 · 曲目衔接零停顿',
+        quality: 'lossless',
+      });
+    }
   }
 
-  nodes.push({
-    title: 'Windows 音频输出（系统共享）',
-    detail: wasapiExclusiveActive
-      ? '设备支持独占模式（播放仍经系统混音）'
-      : `设备：${audioOutputDeviceId === 'default' ? '系统默认输出设备' : '已选定物理输出设备'}`,
-    quality: 'standard',
-  });
+  nodes.push(
+    wasapiExclusiveActive && wasapiExclusiveDetail
+      ? {
+          title: 'WASAPI 独占直通 DAC',
+          detail: `${wasapiExclusiveDetail.deviceName} · ${wasapiExclusiveDetail.bitDepth}-bit / ${(wasapiExclusiveDetail.sampleRateHz / 1000).toFixed(1)} kHz · ${
+            wasapiExclusiveDetail.bitPerfect ? 'Bit-Perfect 源码直出' : '硬件采样率适配'
+          }`,
+          quality: 'lossless',
+        }
+      : {
+          title: 'Windows 音频输出（系统共享）',
+          detail: wasapiExclusiveEnabled
+            ? '独占直通未激活，当前经系统共享输出'
+            : `设备：${audioOutputDeviceId === 'default' ? '系统默认输出设备' : '已选定物理输出设备'}`,
+          quality: 'standard',
+        }
+  );
 
   const dotColor = (q: SignalNode['quality']) =>
     q === 'lossless' ? '#10b981' : q === 'enhanced' ? '#3b82f6' : '#f59e0b';

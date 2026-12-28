@@ -34,6 +34,18 @@
   display: block;
 }
 
+.melo-fluid-bg canvas {
+  filter: brightness(0.74) saturate(1.06);
+}
+
+.melo-fluid-bg::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(8, 10, 16, 0.18);
+  pointer-events: none;
+}
+
 /* ---------- Auto-Hiding Draggable Top Bar ---------- */
 
 .melo-player-topbar {

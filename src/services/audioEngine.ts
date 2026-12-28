@@ -11,6 +11,7 @@ import {
   lastFmApi,
   listNativeAudioOutputDevices,
   lxApi,
+  nativeAudioApi,
   neteaseApi,
   pruneCoverCache,
   setDesktopLyricsAccent,
@@ -99,6 +100,10 @@ class MeloAudioEngine {
   private waveformCache = new Map<string, number[]>();
   private standbyAudio: HTMLAudioElement | null = null;
   private standbyTrackId = '';
+  private standbyPlayUrl = '';
+  private usingNativeAudio = false;
+  private nativePositionMs = 0;
+  private nativeDurationMs = 0;
   private lbSubmittedKey = '';
   private lowOutroStreak = 0;
   private currentMixProfile: TrackMixProfile | null = null;
@@ -140,6 +145,9 @@ class MeloAudioEngine {
    * (avoids 250ms timeupdate jitter for 60fps word-by-word lyric animations).
    */
   getPreciseTimeMs(): number {
+    if (this.usingNativeAudio) {
+      return this.nativePositionMs;
+    }
     const t = this.audio.currentTime;
     if (Number.isFinite(t) && t >= 0 && (this.audio.src || t > 0)) {
       return t * 1000;
@@ -204,10 +212,16 @@ class MeloAudioEngine {
     if (isTauri() && target !== 'default') {
       try {
         await setNativeAudioOutputDevice(target);
+        if (store.wasapiExclusiveEnabled && store.isPlaying) {
+          await this.applyExclusiveModeChange(true);
+        }
         return true;
       } catch {
         // Fallback to browser sink switching below
       }
+    }
+    if (isTauri() && store.wasapiExclusiveEnabled && store.isPlaying) {
+      await this.applyExclusiveModeChange(true);
     }
     this.applySinkIdToElement(this.audio, target);
     if (this.outgoingAudio) {
@@ -468,6 +482,43 @@ class MeloAudioEngine {
       } catch {}
       this.standbyAudio = null;
       this.standbyTrackId = '';
+      this.standbyPlayUrl = '';
+    }
+  }
+
+  private promoteStandbyDeck(): HTMLAudioElement | null {
+    const el = this.standbyAudio;
+    if (!el) return null;
+    this.standbyAudio = null;
+    this.standbyTrackId = '';
+    this.standbyPlayUrl = '';
+    this.bindDeckEvents(el);
+    return el;
+  }
+
+  async applyExclusiveModeChange(enabled: boolean) {
+    const store = usePlayerStore.getState();
+    if (!enabled) {
+      const resumeSec = this.usingNativeAudio
+        ? this.nativePositionMs / 1000
+        : this.audio.currentTime || store.currentTimeMs / 1000;
+      const wasPlaying = store.isPlaying;
+      if (this.usingNativeAudio) {
+        await nativeAudioApi.stop();
+        this.usingNativeAudio = false;
+      }
+      store.setWasapiExclusiveActive(false);
+      store.setWasapiExclusiveDetail(null);
+      if (wasPlaying && store.currentTrack) {
+        await this.playTrack(store.currentTrack, store.queue, { resumePositionSec: resumeSec });
+      }
+      return;
+    }
+    if (store.isPlaying && store.currentTrack) {
+      const resumeSec = this.usingNativeAudio
+        ? this.nativePositionMs / 1000
+        : this.audio.currentTime || store.currentTimeMs / 1000;
+      await this.playTrack(store.currentTrack, store.queue, { resumePositionSec: resumeSec });
     }
   }
 
@@ -818,6 +869,94 @@ class MeloAudioEngine {
     if (isTauri()) {
       syncDesktopLyricsConfig(store.desktopLyrics);
       setExternalSmtcEnabled(store.externalSmtcEnabled);
+      listen<{ positionMs: number; durationMs: number; isPlaying: boolean }>(
+        'native-audio-progress',
+        (ev) => {
+          if (!this.usingNativeAudio) return;
+          const p = ev.payload;
+          this.nativePositionMs = p.positionMs;
+          if (p.durationMs > 0) this.nativeDurationMs = p.durationMs;
+          const st = usePlayerStore.getState();
+          const curTrack = st.currentTrack;
+          const dur = p.durationMs > 0 ? p.durationMs : st.durationMs || curTrack?.durationMs || 0;
+          st.setProgress(p.positionMs, dur);
+          if (p.isPlaying !== st.isPlaying) {
+            st.setIsPlaying(p.isPlaying);
+          }
+          const now = Date.now();
+          if (curTrack && this.lastStatsTickAt > 0 && p.isPlaying) {
+            const deltaSec = (now - this.lastStatsTickAt) / 1000;
+            if (deltaSec > 0 && deltaSec <= 5) {
+              st.addListeningSeconds(curTrack, deltaSec);
+            }
+          }
+          this.lastStatsTickAt = now;
+          if (curTrack && p.isPlaying) {
+            const scrobbleThreshold = Math.min(240_000, Math.max(30_000, dur * 0.5));
+            if (p.positionMs >= scrobbleThreshold) {
+              const sk = `${curTrack.id}_${this.playSeq}`;
+              if (this.scrobbledKey !== sk) {
+                this.scrobbledKey = sk;
+                if (st.lastFm.enabled && st.lastFm.apiKey && st.lastFm.apiSecret && st.lastFm.sessionKey) {
+                  lastFmApi
+                    .scrobble({
+                      apiKey: st.lastFm.apiKey,
+                      apiSecret: st.lastFm.apiSecret,
+                      sessionKey: st.lastFm.sessionKey,
+                      artist: curTrack.artist,
+                      track: curTrack.title,
+                      album: curTrack.album,
+                      method: 'track.scrobble',
+                    })
+                    .catch(() => {});
+                }
+              }
+            }
+          }
+          if (curTrack && p.positionMs >= 30000) {
+            const lbKey = `${curTrack.id}_${this.playSeq}`;
+            if (this.lbSubmittedKey !== lbKey) {
+              this.lbSubmittedKey = lbKey;
+              this.submitListenBrainz(curTrack, 'single');
+            }
+          }
+          if (now - this.smtcTickAt > 900) {
+            this.smtcTickAt = now;
+            syncSmtcPlayback(p.isPlaying, p.positionMs, dur);
+            syncDesktopLyricsClock(p.positionMs, p.isPlaying);
+          }
+          if (now - this.lastPersistAt > 5000) {
+            this.lastPersistAt = now;
+            st.persistPlaybackSnapshot(p.positionMs);
+          }
+        }
+      ).catch(() => {});
+
+      listen('native-audio-ended', () => {
+        if (!this.usingNativeAudio) return;
+        const st = usePlayerStore.getState();
+        if (st.sleepTimerAfterTrack) {
+          st.clearSleepTimer();
+          st.setIsPlaying(false);
+          st.showToast('已按定时设置播放完本首后暂停');
+          return;
+        }
+        if (st.playMode === 'single' && st.currentTrack) {
+          this.playTrack(st.currentTrack, st.queue, { resumePositionSec: 0 });
+          return;
+        }
+        this.next(false);
+      }).catch(() => {});
+
+      listen<string>('native-audio-error', (ev) => {
+        if (!this.usingNativeAudio) return;
+        const st = usePlayerStore.getState();
+        this.usingNativeAudio = false;
+        st.setWasapiExclusiveActive(false);
+        st.setWasapiExclusiveDetail(null);
+        st.setIsPlaying(false);
+        st.showToast(ev.payload || '独占直通播放异常，请检查音频设备');
+      }).catch(() => {});
       setDiscordRpcConfig(store.discordRpcEnabled, store.discordClientId);
 
       listen<ExternalMediaState>('external-smtc-update', (event) => {
@@ -1488,6 +1627,90 @@ class MeloAudioEngine {
       if (seq !== this.playSeq) return;
     }
 
+    // Stop any previous WASAPI exclusive session before starting next stream
+    if (this.usingNativeAudio) {
+      await nativeAudioApi.stop();
+      this.usingNativeAudio = false;
+      if (seq !== this.playSeq) return;
+    }
+
+    // Attempt true Rust WASAPI Exclusive DAC pass-through when enabled
+    if (isTauri() && store.wasapiExclusiveEnabled) {
+      this.stopOutgoingFade();
+      this.audio.pause();
+      this.audio.src = '';
+      this.clearStandbyDeck();
+      try {
+        const status = await nativeAudioApi.play({
+          localPath: currentTrack?.source === 'local' ? currentTrack.localPath : undefined,
+          url: currentTrack?.source === 'local' ? undefined : playUrl,
+          deviceId: store.audioOutputDeviceId,
+          startSec: seekToSec > 0.2 ? seekToSec : 0,
+          volume: store.volume,
+          muted: store.muted,
+        });
+        if (seq !== this.playSeq) {
+          await nativeAudioApi.stop();
+          return;
+        }
+        this.usingNativeAudio = true;
+        this.nativePositionMs = Math.floor(Math.max(0, seekToSec) * 1000);
+        this.nativeDurationMs = currentTrack?.durationMs || 0;
+        this.currentPlayUrl = playUrl;
+        this.currentRawUrl = url;
+        store.clearAbLoop();
+        store.setWasapiExclusiveActive(true);
+        store.setWasapiExclusiveDetail(status);
+        store.setIsLoadingTrack(false);
+        store.setIsPlaying(true);
+        if (currentTrack) {
+          this.submitListenBrainz(currentTrack, 'playing_now');
+        }
+        this.scheduleNextTrackPrefetch();
+        return;
+      } catch (err: any) {
+        if (seq !== this.playSeq) return;
+        store.setWasapiExclusiveActive(false);
+        store.setWasapiExclusiveDetail(null);
+        const msg = String(err?.message || err || '独占模式初始化失败');
+        store.showToast(`独占直通未启用，已回退系统共享输出：${msg}`);
+      }
+    } else if (store.wasapiExclusiveActive || store.wasapiExclusiveDetail) {
+      store.setWasapiExclusiveActive(false);
+      store.setWasapiExclusiveDetail(null);
+    }
+
+    // Fast path: promote preloaded standby deck when URL matches (instant track switch)
+    if (
+      !useCrossfade &&
+      this.standbyAudio &&
+      this.standbyPlayUrl === playUrl &&
+      this.standbyAudio.readyState >= 2
+    ) {
+      const promoted = this.promoteStandbyDeck();
+      if (promoted) {
+        this.audio.pause();
+        this.audio.src = '';
+        this.audio = promoted;
+        this.currentPlayUrl = playUrl;
+        this.currentRawUrl = url;
+        store.clearAbLoop();
+        if (currentTrack) {
+          this.submitListenBrainz(currentTrack, 'playing_now');
+        }
+        this.audio.volume = store.muted ? 0 : store.volume;
+        if (seekToSec > 0.5 && Number.isFinite(this.audio.duration)) {
+          this.audio.currentTime = Math.min(seekToSec, Math.max(0, this.audio.duration - 1));
+        }
+        await this.audio.play();
+        if (seq !== this.playSeq) return;
+        store.setIsLoadingTrack(false);
+        store.setIsPlaying(true);
+        this.scheduleNextTrackPrefetch();
+        return;
+      }
+    }
+
     this.currentPlayUrl = playUrl;
     this.currentRawUrl = url;
     this.clearStandbyDeck();
@@ -1658,14 +1881,91 @@ class MeloAudioEngine {
       this.prefetchTimerId = null;
       const store = usePlayerStore.getState();
       if (!store.sidecarOnline || store.playMode === 'single' || store.queue.length < 2) return;
-      const nextIdx = (store.currentIndex + 1) % store.queue.length;
-      const nextTrack = store.queue[nextIdx];
-      if (!nextTrack || nextTrack.source !== 'netease' || !nextTrack.rawId) return;
-      const key = `${nextTrack.rawId}:${store.neteaseQuality}`;
-      if (this.prefetchedTrackKey === key) return;
-      this.prefetchedTrackKey = key;
-      neteaseApi.songUrl(nextTrack.rawId, store.neteaseQuality).catch(() => {});
-    }, 2500);
+      const nextIdx =
+        store.currentIndex + 1 < store.queue.length
+          ? store.currentIndex + 1
+          : store.playMode === 'loop'
+          ? 0
+          : -1;
+      const nextTrack = nextIdx >= 0 ? store.queue[nextIdx] : null;
+      if (!nextTrack) return;
+
+      const preloadStandby = (urlToPreload: string) => {
+        if (store.wasapiExclusiveEnabled || store.transitionMode !== 'off') return;
+        if (this.standbyPlayUrl === urlToPreload) return;
+        this.clearStandbyDeck();
+        const standby = new Audio();
+        standby.preload = 'auto';
+        const sinkId = store.audioOutputDeviceId;
+        if (sinkId && sinkId !== 'default') {
+          this.applySinkIdToElement(standby, sinkId);
+        }
+        standby.src = urlToPreload;
+        standby.load();
+        this.standbyAudio = standby;
+        this.standbyTrackId = nextTrack.id;
+        this.standbyPlayUrl = urlToPreload;
+      };
+
+      if (nextTrack.source === 'local' && nextTrack.localPath) {
+        const localUrl = store.sidecarOnline
+          ? toLocalAudioStreamUrl(nextTrack.localPath)
+          : toAssetUrl(nextTrack.localPath);
+        preloadStandby(localUrl);
+        return;
+      }
+
+      if (nextTrack.source === 'netease' && nextTrack.rawId) {
+        const key = `wy:${nextTrack.rawId}:${store.neteaseQuality}`;
+        if (this.prefetchedTrackKey === key) return;
+        this.prefetchedTrackKey = key;
+        neteaseApi
+          .songUrl(nextTrack.rawId, store.neteaseQuality)
+          .then((res) => {
+            if (!res.url || res.isTrial) return;
+            const cacheKey = `netease:${nextTrack.rawId}:${res.level || store.neteaseQuality}`;
+            if (store.audioCacheEnabled) {
+              cacheApi.prefetch(cacheKey, res.url).catch(() => {});
+              preloadStandby(
+                withSidecarToken(
+                  `${SIDECAR_BASE}/api/audio-proxy?url=${encodeURIComponent(res.url)}&cacheKey=${encodeURIComponent(cacheKey)}`
+                )
+              );
+            } else {
+              preloadStandby(withSidecarToken(res.url));
+            }
+          })
+          .catch(() => {});
+        return;
+      }
+
+      if (nextTrack.source === 'lx') {
+        const key = `lx:${nextTrack.lxPlatform || 'wy'}:${nextTrack.rawId || nextTrack.id}:${store.lxQuality}`;
+        if (this.prefetchedTrackKey === key) return;
+        this.prefetchedTrackKey = key;
+        lxApi
+          .resolveMusicUrl({
+            platform: nextTrack.lxPlatform || 'wy',
+            quality: store.lxQuality,
+            musicInfo: {
+              songmid: nextTrack.rawId || nextTrack.id,
+              id: nextTrack.rawId || nextTrack.id,
+              name: nextTrack.title,
+              singer: nextTrack.artist,
+              albumName: nextTrack.album,
+              interval: nextTrack.durationMs,
+            },
+          })
+          .then((res) => {
+            if (!res.ok || !res.url) return;
+            const cacheKey = `lx:${nextTrack.rawId || nextTrack.id}:${res.quality || store.lxQuality}`;
+            if (store.audioCacheEnabled) {
+              cacheApi.prefetch(cacheKey, res.url).catch(() => {});
+            }
+          })
+          .catch(() => {});
+      }
+    }, 900);
   }
 
   private requestUltraStemsForTrack(
@@ -2241,6 +2541,13 @@ class MeloAudioEngine {
   async play() {
     const store = usePlayerStore.getState();
     if (!store.currentTrack) return;
+    if (this.usingNativeAudio) {
+      await nativeAudioApi.resume();
+      store.setIsPlaying(true);
+      syncSmtcPlayback(true, this.nativePositionMs, this.nativeDurationMs || store.durationMs);
+      syncDesktopLyricsClock(this.nativePositionMs, true);
+      return;
+    }
     if (!this.audio.src) {
       const resumeSec = this.pendingResumeSec;
       this.pendingResumeSec = 0;
@@ -2256,6 +2563,13 @@ class MeloAudioEngine {
   async pause() {
     const store = usePlayerStore.getState();
     store.persistPlaybackSnapshot();
+    if (this.usingNativeAudio) {
+      await nativeAudioApi.pause();
+      store.setIsPlaying(false);
+      syncSmtcPlayback(false, this.nativePositionMs, this.nativeDurationMs || store.durationMs);
+      syncDesktopLyricsClock(this.nativePositionMs, false);
+      return;
+    }
     this.audio.pause();
     store.setIsPlaying(false);
   }
@@ -2273,6 +2587,13 @@ class MeloAudioEngine {
     const clamped = Math.max(0, Math.min(store.durationMs || positionMs, positionMs));
     store.setProgress(clamped);
     store.persistPlaybackSnapshot(clamped);
+    if (this.usingNativeAudio) {
+      this.nativePositionMs = clamped;
+      nativeAudioApi.seek(clamped);
+      syncSmtcPlayback(store.isPlaying, clamped, this.nativeDurationMs || store.durationMs);
+      syncDesktopLyricsClock(clamped, store.isPlaying);
+      return;
+    }
     if (!this.audio.src) {
       this.pendingResumeSec = clamped / 1000;
       return;
@@ -2286,8 +2607,12 @@ class MeloAudioEngine {
 
   setVolume(vol: number) {
     const store = usePlayerStore.getState();
-    store.setVolume(vol);
-    this.audio.volume = Math.max(0, Math.min(1, vol));
+    const clamped = Math.max(0, Math.min(1, vol));
+    store.setVolume(clamped);
+    this.audio.volume = clamped;
+    if (this.usingNativeAudio) {
+      nativeAudioApi.setVolume(clamped);
+    }
   }
 
   toggleMute() {
@@ -2295,6 +2620,9 @@ class MeloAudioEngine {
     const nextMuted = !store.muted;
     store.setMuted(nextMuted);
     this.audio.volume = nextMuted ? 0 : store.volume;
+    if (this.usingNativeAudio) {
+      nativeAudioApi.setMuted(nextMuted);
+    }
   }
 
   private ensureSmartShuffle(queue: Track[], currentIndex: number) {

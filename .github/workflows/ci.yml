@@ -26,9 +26,7 @@ jobs:
           components: clippy
 
       - name: Install dependencies
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm --dir sidecar install --ignore-workspace --frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: TypeScript typecheck
         run: pnpm exec tsc --noEmit
@@ -39,8 +37,9 @@ jobs:
       - name: Frontend build check
         run: pnpm build
 
-      - name: Rust check & clippy
+      - name: Rust check, test & clippy
         working-directory: src-tauri
         run: |
           cargo check
+          cargo test
           cargo clippy --no-deps

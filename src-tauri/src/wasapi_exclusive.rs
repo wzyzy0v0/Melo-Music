@@ -127,7 +127,7 @@ pub fn probe_wasapi_exclusive(
                         sample_rate_hz: native_sr,
                         bit_depth: bits,
                         message: format!(
-                            "设备支持 WASAPI 独占模式 ({}-bit / {} kHz)，播放仍经系统混音",
+                            "设备支持 WASAPI 独占直通 ({}-bit / {} kHz)，开启开关即可直通 DAC 输出",
                             bits,
                             native_sr as f32 / 1000.0
                         ),
@@ -179,7 +179,7 @@ pub fn probe_wasapi_exclusive(
                         sample_rate_hz: cand_sr,
                         bit_depth: valid_bits,
                         message: format!(
-                            "设备支持 WASAPI 独占模式 ({}-bit / {} kHz)，播放仍经系统混音",
+                            "设备支持 WASAPI 独占直通 ({}-bit / {} kHz)，开启开关即可直通 DAC 输出",
                             valid_bits,
                             cand_sr as f32 / 1000.0
                         ),
@@ -211,7 +211,7 @@ pub fn probe_wasapi_exclusive(
                     sample_rate_hz: cand_sr,
                     bit_depth: 16,
                     message: format!(
-                        "设备支持 WASAPI 独占模式 (16-bit / {} kHz)，播放仍经系统混音",
+                        "设备支持 WASAPI 独占直通 (16-bit / {} kHz)，开启开关即可直通 DAC 输出",
                         cand_sr as f32 / 1000.0
                     ),
                 };

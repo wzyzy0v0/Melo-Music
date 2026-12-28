@@ -60,7 +60,7 @@ jobs:
         shell: pwsh
         run: |
           $fail = 0
-          foreach ($rel in @('Melo.exe', 'Melo.ico', 'unins000.exe', 'runtime\node.exe', 'sidecar\index.cjs', 'sidecar\security.mjs')) {
+          foreach ($rel in @('Melo.exe', 'Melo.ico', 'unins000.exe')) {
             $p = Join-Path $env:INSTALL_DIR $rel
             if (Test-Path $p) { Write-Host "PASS: $rel exists ($((Get-Item $p).Length) bytes)" }
             else { Write-Host "FAIL: $rel missing"; $fail = 1 }
@@ -126,7 +126,7 @@ jobs:
           if (Test-Path $env:PORTABLE_DIR) { Remove-Item $env:PORTABLE_DIR -Recurse -Force }
           Expand-Archive -Path $zip -DestinationPath $env:PORTABLE_DIR -Force
           $fail = 0
-          foreach ($rel in @('Melo.exe', 'Melo.ico', 'runtime\node.exe', 'sidecar\index.cjs', 'sidecar\security.mjs', 'README-Portable.txt')) {
+          foreach ($rel in @('Melo.exe', 'Melo.ico', 'README-Portable.txt')) {
             $p = Join-Path $env:PORTABLE_DIR $rel
             if (Test-Path $p) { Write-Host "PASS: portable/$rel exists" }
             else { Write-Host "FAIL: portable/$rel missing"; $fail = 1 }

@@ -64,7 +64,6 @@ if ($SkipMainBuild) {
 # 3. Generate HD light/dark brand artwork for Inno Setup wizard
 Write-Host "=== Generating Inno Setup brand artwork ===" -ForegroundColor Cyan
 & (Join-Path $root 'scripts\generate-installer-art.ps1')
-if ($LASTEXITCODE -ne 0) { throw "Installer artwork generation failed." }
 
 # 4. Stage files for both Setup.exe and Portable .zip (pure single binary + icon)
 $installerDir = Join-Path $root 'installer'
@@ -106,7 +105,7 @@ Melo v$version 便携版 (Portable)
 ================================
 
 1. 解压本压缩包到任意可写目录后，直接双击 Melo.exe 启动即可。
-2. 2.0 采用纯 Rust 单进程架构，已移除内置 Node.js 运行时与旧版 sidecar，冷启动更快、体积更小。
+2. 解压即用，无需安装额外运行环境。
 3. 个人曲库、歌单与加密登录凭证保存在系统用户目录：%LOCALAPPDATA%\Melo
 4. 如需彻底移除，直接删除本目录（若不再需要个人数据，可一并删除 %LOCALAPPDATA%\Melo）。
 5. 项目主页与源码：https://github.com/wzyzy0v0/Melo-Music
@@ -131,14 +130,18 @@ $sumsPath = Join-Path $outDir 'SHA256SUMS.txt'
 
 # 8. Local dev convenience: sync updated binary & remove legacy runtime/sidecar (skip in CI)
 if (-not $env:GITHUB_ACTIONS -and (Test-Path 'D:\Program Files\Melo')) {
-    $appDir = 'D:\Program Files\Melo'
-    Get-Process -Name 'melo-music','Melo' -ErrorAction SilentlyContinue | Stop-Process -Force
-    Start-Sleep -Milliseconds 500
-    Copy-Item $mainExe (Join-Path $appDir 'Melo.exe') -Force
-    Copy-Item (Join-Path $root 'src-tauri\icons\icon.ico') (Join-Path $appDir 'Melo.ico') -Force
-    foreach ($legacy in @('runtime', 'sidecar')) {
-        $legacyPath = Join-Path $appDir $legacy
-        if (Test-Path $legacyPath) { Remove-Item $legacyPath -Recurse -Force -ErrorAction SilentlyContinue }
+    try {
+        $appDir = 'D:\Program Files\Melo'
+        Get-Process -Name 'melo-music','Melo' -ErrorAction SilentlyContinue | Stop-Process -Force
+        Start-Sleep -Milliseconds 500
+        Copy-Item $mainExe (Join-Path $appDir 'Melo.exe') -Force
+        Copy-Item (Join-Path $root 'src-tauri\icons\icon.ico') (Join-Path $appDir 'Melo.ico') -Force
+        foreach ($legacy in @('runtime', 'sidecar')) {
+            $legacyPath = Join-Path $appDir $legacy
+            if (Test-Path $legacyPath) { Remove-Item $legacyPath -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    } catch {
+        Write-Host "[Notice] 跳过本地同步到 D:\Program Files\Melo（需要管理员权限，或请直接运行新版 Setup 安装包覆盖）：$($_.Exception.Message)" -ForegroundColor Yellow
     }
 }
 

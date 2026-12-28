@@ -366,6 +366,10 @@ async fn playlist_tracks_handler(
     }
     let limit = q.limit.unwrap_or(200).clamp(1, 1000);
     let offset = q.offset.unwrap_or(0);
+    let cache_key = format!("{id}:{offset}:{limit}:{}", ncm.cookie_tag());
+    if let Some(cached) = ncm.get_playlist_cache(&cache_key) {
+        return Json(cached).into_response();
+    }
 
     let (detail_body, _) = match ncm
         .weapi_post(
@@ -407,43 +411,83 @@ async fn playlist_tracks_handler(
         .take(limit)
         .collect();
 
-    let mut songs: Vec<Value> = Vec::with_capacity(sliced_ids.len());
-    for chunk in sliced_ids.chunks(500) {
-        let c_arr: Vec<String> = chunk
-            .iter()
-            .map(|tid| format!(r#"{{"id":{tid}}}"#))
-            .collect();
-        let c_str = format!("[{}]", c_arr.join(","));
-        let ids_str = format!("[{}]", chunk.join(","));
-        match ncm
-            .weapi_post("/weapi/v3/song/detail", json!({ "c": c_str, "ids": ids_str }))
-            .await
-        {
-            Ok((song_body, _)) => {
-                if let Some(arr) = song_body.get("songs").and_then(|s| s.as_array()) {
-                    let privileges = song_body
-                        .get("privileges")
-                        .and_then(|p| p.as_array());
-                    for (idx, raw_song) in arr.iter().enumerate() {
-                        let mut merged = raw_song.clone();
-                        if merged.get("privilege").is_none() {
-                            if let Some(priv_val) = privileges.and_then(|p| p.get(idx)) {
-                                merged["privilege"] = priv_val.clone();
+    // Reuse tracks already returned by /weapi/v6/playlist/detail to skip redundant /weapi/v3/song/detail RTT
+    let mut track_map = collect_embedded_playlist_tracks(&detail_body);
+    let missing_ids: Vec<String> = sliced_ids
+        .iter()
+        .filter(|tid| !track_map.contains_key(*tid))
+        .cloned()
+        .collect();
+
+    if !missing_ids.is_empty() {
+        let futs = missing_ids.chunks(500).map(|chunk| {
+            let ncm_ref = ncm.clone();
+            let c_arr: Vec<String> = chunk
+                .iter()
+                .map(|tid| format!(r#"{{"id":{tid}}}"#))
+                .collect();
+            let c_str = format!("[{}]", c_arr.join(","));
+            let ids_str = format!("[{}]", chunk.join(","));
+            async move {
+                ncm_ref
+                    .weapi_post("/weapi/v3/song/detail", json!({ "c": c_str, "ids": ids_str }))
+                    .await
+            }
+        });
+        let results = futures_util::future::join_all(futs).await;
+        for res in results {
+            match res {
+                Ok((song_body, _)) => {
+                    if let Some(arr) = song_body.get("songs").and_then(|s| s.as_array()) {
+                        let privileges = song_body
+                            .get("privileges")
+                            .and_then(|p| p.as_array());
+                        for (idx, raw_song) in arr.iter().enumerate() {
+                            let mut merged = raw_song.clone();
+                            if merged.get("privilege").is_none() {
+                                if let Some(priv_val) = privileges.and_then(|p| p.get(idx)) {
+                                    merged["privilege"] = priv_val.clone();
+                                }
+                            }
+                            let norm = normalize_song(&merged);
+                            let sid = extract_song_id(&merged);
+                            if !sid.is_empty() {
+                                track_map.insert(sid, norm);
                             }
                         }
-                        songs.push(normalize_song(&merged));
                     }
                 }
-            }
-            Err(e) => {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({ "error": e, "songs": [] })),
-                )
-                    .into_response();
+                Err(e) => {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "error": e, "songs": [] })),
+                    )
+                        .into_response();
+                }
             }
         }
     }
+
+    let songs: Vec<Value> = if sliced_ids.is_empty() {
+        pl.and_then(|p| p.get("tracks"))
+            .and_then(|t| t.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .skip(offset)
+                    .take(limit)
+                    .filter_map(|raw| {
+                        let sid = extract_song_id(raw);
+                        track_map.get(&sid).cloned()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        sliced_ids
+            .iter()
+            .filter_map(|tid| track_map.get(tid).cloned())
+            .collect()
+    };
 
     let playlist_json = pl.map(|p| {
         let pid = p
@@ -482,11 +526,57 @@ async fn playlist_tracks_handler(
         })
     });
 
-    Json(json!({
+    let payload = json!({
         "playlist": playlist_json,
         "songs": songs,
-    }))
-    .into_response()
+    });
+    ncm.set_playlist_cache(cache_key, payload.clone());
+    Json(payload).into_response()
+}
+
+fn extract_song_id(raw: &Value) -> String {
+    raw.get("id")
+        .and_then(|v| {
+            v.as_i64()
+                .map(|n| n.to_string())
+                .or_else(|| v.as_str().map(|s| s.to_string()))
+        })
+        .unwrap_or_default()
+}
+
+fn collect_embedded_playlist_tracks(
+    detail_body: &Value,
+) -> std::collections::HashMap<String, Value> {
+    let mut map = std::collections::HashMap::new();
+    let mut priv_by_id = std::collections::HashMap::new();
+    if let Some(privs) = detail_body.get("privileges").and_then(|p| p.as_array()) {
+        for pv in privs {
+            let pid = extract_song_id(pv);
+            if !pid.is_empty() {
+                priv_by_id.insert(pid, pv.clone());
+            }
+        }
+    }
+    if let Some(arr) = detail_body
+        .get("playlist")
+        .and_then(|p| p.get("tracks"))
+        .and_then(|t| t.as_array())
+    {
+        for raw_song in arr {
+            let sid = extract_song_id(raw_song);
+            if sid.is_empty() {
+                continue;
+            }
+            let mut merged = raw_song.clone();
+            if merged.get("privilege").is_none() {
+                if let Some(pv) = priv_by_id.get(&sid) {
+                    merged["privilege"] = pv.clone();
+                }
+            }
+            map.insert(sid, normalize_song(&merged));
+        }
+    }
+    map
 }
 
 #[derive(Debug, Deserialize)]
@@ -623,5 +713,37 @@ async fn like_handler(
             Json(json!({ "ok": false, "error": e })),
         )
             .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reuses_embedded_playlist_tracks_with_matching_privileges() {
+        let body = json!({
+            "playlist": {
+                "trackIds": [{ "id": 200 }, { "id": 100 }],
+                "tracks": [
+                    { "id": 100, "name": "Song A", "ar": [{ "id": 1, "name": "Artist 1" }], "al": { "id": 10, "name": "Album 1" }, "dt": 180000 },
+                    { "id": 200, "name": "Song B", "ar": [{ "id": 2, "name": "Artist 2" }], "al": { "id": 20, "name": "Album 2" }, "dt": 210000 }
+                ]
+            },
+            "privileges": [
+                { "id": 200, "maxbr": 999000, "playMaxBrLevel": "lossless" },
+                { "id": 100, "maxbr": 320000, "playMaxBrLevel": "exhigh" }
+            ]
+        });
+
+        let map = collect_embedded_playlist_tracks(&body);
+        assert_eq!(map.len(), 2);
+        assert_eq!(map["100"]["title"], "Song A");
+        assert_eq!(map["200"]["title"], "Song B");
+        let ordered: Vec<&str> = ["200", "100"]
+            .iter()
+            .filter_map(|id| map.get(*id).and_then(|v| v["title"].as_str()))
+            .collect();
+        assert_eq!(ordered, vec!["Song B", "Song A"]);
     }
 }

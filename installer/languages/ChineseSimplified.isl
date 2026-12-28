@@ -97,8 +97,8 @@ BrowseDialogLabel=在下面的列表中选择一个文件夹，然后点击「�
 NewFolderName=新建文件夹
 
 ; *** "Welcome" wizard page
-WelcomeLabel1=欢迎使用 [name] 安装向导
-WelcomeLabel2=这将在您的计算机上安装 [name/ver]。%n%n建议您在继续之前关闭其他所有应用程序。
+WelcomeLabel1=欢迎安装 [name]
+WelcomeLabel2=即将在您的电脑上安装 [name/ver]。%n%n安装仅需几秒，原有的歌单、播放记录与登录状态都会自动保留。
 
 ; *** "Password" wizard page
 WizardPassword=密码
@@ -232,9 +232,9 @@ WizardInstalling=正在安装
 InstallingLabel=正在将 [name] 安装到您的计算机上，请稍候。
 
 ; *** "Setup Completed" wizard page
-FinishedHeadingLabel=[name] 安装完成
-FinishedLabelNoIcons=安装程序已完成在您的计算机上安装 [name]。
-FinishedLabel=安装程序已完成在您的计算机上安装 [name]。您可以通过创建的快捷方式启动该应用程序。
+FinishedHeadingLabel=[name] 已安装完成
+FinishedLabelNoIcons=[name] 已安装完成。
+FinishedLabel=[name] 已准备就绪，现在即可启动并开始聆听。
 ClickFinish=点击「完成」退出安装向导。
 FinishedRestartLabel=为完成 [name] 的安装，必须重新启动计算机。是否立即重启？
 FinishedRestartMessage=为完成 [name] 的安装，必须重新启动计算机。%n%n是否立即重启？

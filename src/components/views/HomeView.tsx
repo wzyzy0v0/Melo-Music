@@ -19,6 +19,28 @@ import { audioEngine } from '../../services/audioEngine';
 import { usePlayerStore } from '../../store/playerStore';
 import type { PlaylistSummary, Track } from '../../types/music';
 import { TrackTable } from '../TrackTable';
+import { prefetchDetailTarget } from './DetailView';
+
+let homeHoverPrefetchTimer: number | null = null;
+function scheduleHomePlaylistPrefetch(pl: {
+  id: string;
+  name: string;
+  coverUrl?: string;
+  source: 'netease' | 'local';
+}) {
+  if (pl.source !== 'netease') return;
+  if (homeHoverPrefetchTimer) window.clearTimeout(homeHoverPrefetchTimer);
+  homeHoverPrefetchTimer = window.setTimeout(() => {
+    homeHoverPrefetchTimer = null;
+    prefetchDetailTarget({ type: 'playlist', id: pl.id, name: pl.name, coverUrl: pl.coverUrl, source: 'netease' });
+  }, 90);
+}
+function cancelHomePlaylistPrefetch() {
+  if (homeHoverPrefetchTimer) {
+    window.clearTimeout(homeHoverPrefetchTimer);
+    homeHoverPrefetchTimer = null;
+  }
+}
 
 interface HeroCardSpec {
   id: string;
@@ -625,6 +647,8 @@ export const HomeView: React.FC = () => {
                   <div
                     key={pl.id}
                     className="home-pl-card"
+                    onMouseEnter={() => scheduleHomePlaylistPrefetch(pl)}
+                    onMouseLeave={cancelHomePlaylistPrefetch}
                     onClick={() =>
                       openDetail({
                         type: 'playlist',
@@ -762,6 +786,10 @@ export const HomeView: React.FC = () => {
               <div
                 key={r.id}
                 className="home-radar-card"
+                onMouseEnter={() =>
+                  scheduleHomePlaylistPrefetch({ id: r.id, name: r.name, source: 'netease' })
+                }
+                onMouseLeave={cancelHomePlaylistPrefetch}
                 onClick={() =>
                   openDetail({
                     type: 'playlist',

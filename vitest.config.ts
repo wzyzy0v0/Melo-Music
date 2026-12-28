@@ -5,7 +5,6 @@ export default defineConfig({
     environment: 'node',
     include: [
       'src/**/__tests__/**/*.test.ts',
-      'sidecar/**/__tests__/**/*.test.mjs',
     ],
   },
 });

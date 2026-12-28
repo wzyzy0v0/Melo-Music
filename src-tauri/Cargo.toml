@@ -1,6 +1,6 @@
 [package]
 name = "melo-music"
-version = "1.5.0"
+version = "2.0.0"
 description = "Melo - Windows 11 Fluent Design Multi-Source Music Player"
 authors = ["Melo"]
 license = "AGPL-3.0-or-later"
@@ -47,6 +47,7 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 hex = "0.4"
 window-vibrancy = "0.6"
 log = "0.4"
+symphonia = { version = "0.5", features = ["mp3", "flac", "aac", "isomp4", "wav", "ogg", "vorbis", "alac", "pcm"] }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"

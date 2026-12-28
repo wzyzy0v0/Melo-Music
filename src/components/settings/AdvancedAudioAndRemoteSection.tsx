@@ -19,8 +19,11 @@ import {
 export const AdvancedAudioAndRemoteSection: React.FC = () => {
   const {
     wasapiExclusiveEnabled,
+    wasapiExclusiveActive,
+    wasapiExclusiveDetail,
     setWasapiExclusiveEnabled,
     setWasapiExclusiveActive,
+    setWasapiExclusiveDetail,
     gaplessEnabled,
     setGaplessEnabled,
     ramPreloadEnabled,
@@ -118,9 +121,14 @@ export const AdvancedAudioAndRemoteSection: React.FC = () => {
                 <DirectHardwareIcon />
               </div>
               <div className="win-settings-text">
-                <div className="win-settings-title">独占模式检测</div>
+                <div className="win-settings-title">WASAPI 独占直通模式 (Bit-Perfect)</div>
                 <div className="win-settings-desc">
-                  {wasapiHint || '检测当前设备是否支持 WASAPI 独占模式；播放仍经系统混音，不会直通 DAC'}
+                  {wasapiExclusiveActive && wasapiExclusiveDetail
+                    ? `已直通：${wasapiExclusiveDetail.deviceName} · ${wasapiExclusiveDetail.bitDepth}-bit / ${(wasapiExclusiveDetail.sampleRateHz / 1000).toFixed(1)} kHz · ${
+                        wasapiExclusiveDetail.bitPerfect ? 'Bit-Perfect 源码直出' : '硬件采样率适配'
+                      }`
+                    : wasapiHint ||
+                      '由原生音频引擎直接独占硬件 DAC 输出，绕过系统混音与重采样（开启时将自动旁路前端 EQ 与混音）'}
                 </div>
               </div>
             </div>
@@ -146,9 +154,15 @@ export const AdvancedAudioAndRemoteSection: React.FC = () => {
                   if (d.checked) {
                     const res = await probeWasapiExclusive(audioOutputDeviceId);
                     setWasapiHint(res.message);
-                    setWasapiExclusiveActive(res.supported);
+                    if (!res.supported) {
+                      setWasapiExclusiveActive(false);
+                      setWasapiExclusiveDetail(null);
+                      showToast(res.message);
+                    }
+                    await audioEngine.applyExclusiveModeChange(true);
                   } else {
-                    setWasapiExclusiveActive(false);
+                    setWasapiHint('');
+                    await audioEngine.applyExclusiveModeChange(false);
                   }
                 }}
               />

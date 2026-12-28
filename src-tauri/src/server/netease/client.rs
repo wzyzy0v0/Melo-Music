@@ -12,6 +12,8 @@ const HOME_FEED_CACHE_TTL: Duration = Duration::from_secs(3 * 60);
 const HOME_FEED_CACHE_MAX: usize = 8;
 const SONG_URL_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 const SONG_URL_CACHE_MAX: usize = 200;
+const PLAYLIST_CACHE_TTL: Duration = Duration::from_secs(90);
+const PLAYLIST_CACHE_MAX: usize = 32;
 
 #[derive(Clone)]
 pub struct NeteaseClient {
@@ -21,6 +23,7 @@ pub struct NeteaseClient {
     http: reqwest::Client,
     home_feed_cache: Arc<Mutex<HashMap<String, (Instant, Value)>>>,
     song_url_cache: Arc<Mutex<HashMap<String, (Instant, Value)>>>,
+    playlist_cache: Arc<Mutex<HashMap<String, (Instant, Value)>>>,
 }
 
 impl NeteaseClient {
@@ -46,6 +49,7 @@ impl NeteaseClient {
             http,
             home_feed_cache: Arc::new(Mutex::new(HashMap::new())),
             song_url_cache: Arc::new(Mutex::new(HashMap::new())),
+            playlist_cache: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -72,6 +76,9 @@ impl NeteaseClient {
             g.clear();
         }
         if let Ok(mut g) = self.song_url_cache.lock() {
+            g.clear();
+        }
+        if let Ok(mut g) = self.playlist_cache.lock() {
             g.clear();
         }
     }
@@ -117,6 +124,32 @@ impl NeteaseClient {
                 }
             }
             g.insert(key, (Instant::now() + SONG_URL_CACHE_TTL, val));
+        }
+    }
+
+    pub fn get_playlist_cache(&self, key: &str) -> Option<Value> {
+        let mut g = self.playlist_cache.lock().ok()?;
+        let (exp, val) = g.get(key)?;
+        if *exp > Instant::now() {
+            Some(val.clone())
+        } else {
+            g.remove(key);
+            None
+        }
+    }
+
+    pub fn set_playlist_cache(&self, key: String, val: Value) {
+        if let Ok(mut g) = self.playlist_cache.lock() {
+            let now = Instant::now();
+            if g.len() >= PLAYLIST_CACHE_MAX && !g.contains_key(&key) {
+                g.retain(|_, (exp, _)| *exp > now);
+                if g.len() >= PLAYLIST_CACHE_MAX {
+                    if let Some(oldest) = g.iter().min_by_key(|(_, (exp, _))| *exp).map(|(k, _)| k.clone()) {
+                        g.remove(&oldest);
+                    }
+                }
+            }
+            g.insert(key, (now + PLAYLIST_CACHE_TTL, val));
         }
     }
 

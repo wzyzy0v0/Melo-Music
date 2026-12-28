@@ -2,7 +2,7 @@
 ; Supports Win11 light/dark adaptive native modern wizard + VS Code-style dual install mode.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.5.0"
+  #define MyAppVersion "2.0.0"
 #endif
 
 #define MyAppName "Melo"
@@ -43,6 +43,8 @@ CloseApplications=yes
 CloseApplicationsFilter=Melo.exe
 RestartApplications=no
 WizardImageStretch=yes
+WizardSizePercent=112,108
+WizardImageAlphaFormat=defined
 VersionInfoVersion={#MyAppVersion}.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} 安装程序

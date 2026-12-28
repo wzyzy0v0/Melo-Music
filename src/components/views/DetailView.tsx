@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { neteaseApi } from '../../services/api';
 import { usePlayerStore } from '../../store/playerStore';
-import type { Track } from '../../types/music';
+import type { MusicSource, Track } from '../../types/music';
 import { AlbumDetailView } from './detail/AlbumDetailView';
 import {
   ArtistDetailView,
@@ -51,6 +51,19 @@ const DETAIL_CACHE_MAX = 40;
 const DETAIL_CACHE_TTL_MS = 5 * 60 * 1000;
 const DETAIL_REFRESH_AFTER_MS = 60 * 1000;
 const detailCache = new Map<string, DetailCacheEntry>();
+const inflightDetailRequests = new Map<string, Promise<Omit<DetailCacheEntry, 'ts'> | null>>();
+
+type DetailTargetLike = {
+  type: 'playlist' | 'artist' | 'album';
+  id?: string;
+  name: string;
+  coverUrl?: string;
+  source: MusicSource;
+};
+
+function makeDetailCacheKey(target: DetailTargetLike): string {
+  return `${target.type}:${target.source}:${target.id || target.name}`;
+}
 
 function setDetailCache(key: string, entry: Omit<DetailCacheEntry, 'ts'>) {
   if (detailCache.has(key)) detailCache.delete(key);
@@ -59,6 +72,109 @@ function setDetailCache(key: string, entry: Omit<DetailCacheEntry, 'ts'>) {
     const oldest = detailCache.keys().next().value;
     if (oldest) detailCache.delete(oldest);
   }
+}
+
+async function fetchDetailEntry(
+  target: DetailTargetLike
+): Promise<Omit<DetailCacheEntry, 'ts'> | null> {
+  const cacheKey = makeDetailCacheKey(target);
+  const existing = inflightDetailRequests.get(cacheKey);
+  if (existing) return existing;
+
+  const task = (async (): Promise<Omit<DetailCacheEntry, 'ts'> | null> => {
+    if (target.type === 'playlist') {
+      if (target.source === 'local' || !target.id) return null;
+      const res = await neteaseApi.playlistTracks(target.id);
+      const pl = res.playlist;
+      const nextEntry: Omit<DetailCacheEntry, 'ts'> = {
+        ...EMPTY_ENTRY,
+        title: pl?.name || target.name,
+        coverUrl: pl?.coverUrl || target.coverUrl || '',
+        subtitle: pl
+          ? `${pl.creator ? `${pl.creator} · ` : ''}${res.songs.length} 首`
+          : `${res.songs.length} 首`,
+        desc: pl?.description || '',
+        songs: res.songs || [],
+        creator: pl?.creator || '',
+        creatorAvatar: pl?.creatorAvatar || '',
+        tags: pl?.tags || [],
+        playCount: pl?.playCount || 0,
+        subscribedCount: pl?.subscribedCount || 0,
+        updateTime: pl?.updateTime || 0,
+        commentCount: pl?.commentCount || 0,
+      };
+      setDetailCache(cacheKey, nextEntry);
+      return nextEntry;
+    }
+
+    if (target.type === 'artist') {
+      const res = await neteaseApi.artistDetail({
+        id: target.id,
+        name: target.name,
+      });
+      const nextEntry: Omit<DetailCacheEntry, 'ts'> = {
+        ...EMPTY_ENTRY,
+        title: res.artist.name || target.name,
+        coverUrl: res.artist.avatarUrl || target.coverUrl || '',
+        bannerUrl: res.artist.bannerUrl || '',
+        alias: res.artist.alias || [],
+        identities: res.artist.identities || [],
+        musicSize: res.artist.musicSize || 0,
+        albumSize: res.artist.albumSize || 0,
+        subtitle: `单曲 ${res.artist.musicSize} · 专辑 ${res.artist.albumSize}`,
+        desc: res.artist.briefDesc || '',
+        artistIntro: res.artist.introduction || [],
+        songs: res.songs || [],
+        albums: res.albums || [],
+        similarArtists: res.similarArtists || [],
+      };
+      setDetailCache(cacheKey, nextEntry);
+      return nextEntry;
+    }
+
+    const res = await neteaseApi.albumDetail({
+      id: target.id,
+      name: target.name,
+    });
+    const year = res.album.publishTime ? new Date(res.album.publishTime).getFullYear() : '';
+    const nextEntry: Omit<DetailCacheEntry, 'ts'> = {
+      ...EMPTY_ENTRY,
+      title: res.album.name || target.name,
+      coverUrl: res.album.coverUrl || target.coverUrl || '',
+      subtitle: [res.album.artistName || '', year ? `${year} 年发行` : '', `${res.songs.length} 首`]
+        .filter(Boolean)
+        .join(' · '),
+      desc: res.album.description || '',
+      songs: res.songs || [],
+      albumMeta: {
+        artistName: res.album.artistName || '',
+        artistId: res.album.artistId,
+        artistAvatar: res.album.artistAvatar,
+        publishTime: res.album.publishTime,
+        company: res.album.company,
+        subType: res.album.subType,
+        commentCount: res.album.commentCount,
+      },
+      moreAlbums: res.moreAlbums || [],
+    };
+    setDetailCache(cacheKey, nextEntry);
+    return nextEntry;
+  })().finally(() => {
+    inflightDetailRequests.delete(cacheKey);
+  });
+
+  inflightDetailRequests.set(cacheKey, task);
+  return task;
+}
+
+export function prefetchDetailTarget(target: DetailTargetLike): void {
+  if (!target.id && !target.name) return;
+  if (target.type === 'playlist' && target.source === 'local') return;
+  const cacheKey = makeDetailCacheKey(target);
+  const cached = detailCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < DETAIL_REFRESH_AFTER_MS) return;
+  if (inflightDetailRequests.has(cacheKey)) return;
+  fetchDetailEntry(target).catch(() => {});
 }
 
 const EMPTY_ENTRY: Omit<DetailCacheEntry, 'ts'> = {
@@ -136,28 +252,9 @@ export const DetailView: React.FC = () => {
             return;
           }
 
-          const res = await neteaseApi.playlistTracks(detailTarget.id);
-          if (cancelled) return;
-          const pl = res.playlist;
-          const nextEntry: Omit<DetailCacheEntry, 'ts'> = {
-            ...EMPTY_ENTRY,
-            title: pl?.name || detailTarget.name,
-            coverUrl: pl?.coverUrl || detailTarget.coverUrl || '',
-            subtitle: pl
-              ? `${pl.creator ? `${pl.creator} · ` : ''}${res.songs.length} 首`
-              : `${res.songs.length} 首`,
-            desc: pl?.description || '',
-            songs: res.songs || [],
-            creator: pl?.creator || '',
-            creatorAvatar: pl?.creatorAvatar || '',
-            tags: pl?.tags || [],
-            playCount: pl?.playCount || 0,
-            subscribedCount: pl?.subscribedCount || 0,
-            updateTime: pl?.updateTime || 0,
-            commentCount: pl?.commentCount || 0,
-          };
+          const nextEntry = await fetchDetailEntry(detailTarget);
+          if (cancelled || !nextEntry) return;
           setData(nextEntry);
-          setDetailCache(cacheKey, nextEntry);
           return;
         }
 
@@ -180,29 +277,13 @@ export const DetailView: React.FC = () => {
           }
 
           try {
-            const res = await neteaseApi.artistDetail({
-              id: detailTarget.id,
-              name: detailTarget.name,
+            const nextEntry = await fetchDetailEntry(detailTarget);
+            if (cancelled || !nextEntry) return;
+            setData({
+              ...nextEntry,
+              coverUrl: nextEntry.coverUrl || fallbackCover,
+              songs: nextEntry.songs.length > 0 ? nextEntry.songs : fallbackSongs,
             });
-            if (cancelled) return;
-            const nextEntry: Omit<DetailCacheEntry, 'ts'> = {
-              ...EMPTY_ENTRY,
-              title: res.artist.name || detailTarget.name,
-              coverUrl: res.artist.avatarUrl || fallbackCover,
-              bannerUrl: res.artist.bannerUrl || '',
-              alias: res.artist.alias || [],
-              identities: res.artist.identities || [],
-              musicSize: res.artist.musicSize || 0,
-              albumSize: res.artist.albumSize || 0,
-              subtitle: `单曲 ${res.artist.musicSize} · 专辑 ${res.artist.albumSize}`,
-              desc: res.artist.briefDesc || '',
-              artistIntro: res.artist.introduction || [],
-              songs: res.songs.length > 0 ? res.songs : fallbackSongs,
-              albums: res.albums || [],
-              similarArtists: res.similarArtists || [],
-            };
-            setData(nextEntry);
-            setDetailCache(cacheKey, nextEntry);
           } catch {
             if (detailTarget.source !== 'local' && !cacheValid) {
               showToast('未获取到在线歌手信息');
@@ -233,40 +314,24 @@ export const DetailView: React.FC = () => {
           }
 
           try {
-            const res = await neteaseApi.albumDetail({
-              id: detailTarget.id,
-              name: detailTarget.name,
-            });
-            if (cancelled) return;
-            const year = res.album.publishTime
-              ? new Date(res.album.publishTime).getFullYear()
+            const nextEntry = await fetchDetailEntry(detailTarget);
+            if (cancelled || !nextEntry) return;
+            const artistName = nextEntry.albumMeta.artistName || fallbackArtist;
+            const year = nextEntry.albumMeta.publishTime
+              ? new Date(nextEntry.albumMeta.publishTime).getFullYear()
               : '';
-            const nextEntry: Omit<DetailCacheEntry, 'ts'> = {
-              ...EMPTY_ENTRY,
-              title: res.album.name || detailTarget.name,
-              coverUrl: res.album.coverUrl || fallbackCover,
-              subtitle: [
-                res.album.artistName || fallbackArtist,
-                year ? `${year} 年发行` : '',
-                `${res.songs.length} 首`,
-              ]
+            setData({
+              ...nextEntry,
+              coverUrl: nextEntry.coverUrl || fallbackCover,
+              subtitle: [artistName, year ? `${year} 年发行` : '', `${nextEntry.songs.length} 首`]
                 .filter(Boolean)
                 .join(' · '),
-              desc: res.album.description || '',
-              songs: res.songs.length > 0 ? res.songs : fallbackSongs,
+              songs: nextEntry.songs.length > 0 ? nextEntry.songs : fallbackSongs,
               albumMeta: {
-                artistName: res.album.artistName || fallbackArtist,
-                artistId: res.album.artistId,
-                artistAvatar: res.album.artistAvatar,
-                publishTime: res.album.publishTime,
-                company: res.album.company,
-                subType: res.album.subType,
-                commentCount: res.album.commentCount,
+                ...nextEntry.albumMeta,
+                artistName,
               },
-              moreAlbums: res.moreAlbums || [],
-            };
-            setData(nextEntry);
-            setDetailCache(cacheKey, nextEntry);
+            });
           } catch {
             if (detailTarget.source !== 'local' && !cacheValid) {
               showToast('未获取到在线专辑信息');

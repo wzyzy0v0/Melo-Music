@@ -28,6 +28,22 @@ import { formatMs } from '../PlayerBar';
 import { TrackTable } from '../TrackTable';
 import { AiPlaylistModal } from '../playlists/AiPlaylistModal';
 import { FilterPlaylistIcon } from '../icons/CustomIcons';
+import { prefetchDetailTarget } from './DetailView';
+
+let crossHoverPrefetchTimer: number | null = null;
+function scheduleCrossPlaylistPrefetch(pl: { id: string; name: string; coverUrl?: string }) {
+  if (crossHoverPrefetchTimer) window.clearTimeout(crossHoverPrefetchTimer);
+  crossHoverPrefetchTimer = window.setTimeout(() => {
+    crossHoverPrefetchTimer = null;
+    prefetchDetailTarget({ type: 'playlist', id: pl.id, name: pl.name, coverUrl: pl.coverUrl, source: 'netease' });
+  }, 90);
+}
+function cancelCrossPlaylistPrefetch() {
+  if (crossHoverPrefetchTimer) {
+    window.clearTimeout(crossHoverPrefetchTimer);
+    crossHoverPrefetchTimer = null;
+  }
+}
 
 const SOURCE_LABELS: Record<string, string> = {
   local: '本地',
@@ -754,6 +770,8 @@ export const CrossPlaylistsView: React.FC = () => {
                   key={`${pl.source}_${pl.id}`}
                   className="home-pl-card"
                   style={{ width: 'auto', position: 'relative' }}
+                  onMouseEnter={() => scheduleCrossPlaylistPrefetch(pl)}
+                  onMouseLeave={cancelCrossPlaylistPrefetch}
                   onClick={() =>
                     openDetail({
                       type: 'playlist',

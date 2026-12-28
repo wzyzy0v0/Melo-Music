@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import type { LyricLine } from '@applemusic-like-lyrics/lyric';
-import type { DesktopLyricsConfig, DesktopLyricsMode } from '../services/api';
+import type { DesktopLyricsConfig, DesktopLyricsMode, NativePlaybackStatus } from '../services/api';
+
+let snapshotPersistTimer: number | null = null;
 import {
   saveTermsAcceptedVersionNative,
   setDiscordRpcConfig,
@@ -637,6 +639,7 @@ export interface PlayerStore {
   gaplessEnabled: boolean;
   wasapiExclusiveEnabled: boolean;
   wasapiExclusiveActive: boolean;
+  wasapiExclusiveDetail: NativePlaybackStatus | null;
   ambientVolumes: Record<AmbientSoundId, number>;
   guestDjMode: GuestDjMode;
   aiPlaylistConfig: AiPlaylistConfig;
@@ -787,6 +790,7 @@ export interface PlayerStore {
   setGaplessEnabled: (enabled: boolean) => void;
   setWasapiExclusiveEnabled: (enabled: boolean) => void;
   setWasapiExclusiveActive: (active: boolean) => void;
+  setWasapiExclusiveDetail: (detail: NativePlaybackStatus | null) => void;
   setAmbientVolume: (id: AmbientSoundId, volume: number) => void;
   setGuestDjMode: (mode: GuestDjMode) => void;
   setAiPlaylistConfig: (patch: Partial<AiPlaylistConfig>) => void;
@@ -958,6 +962,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   gaplessEnabled: initialPrefs.gaplessEnabled ?? true,
   wasapiExclusiveEnabled: initialPrefs.wasapiExclusiveEnabled ?? false,
   wasapiExclusiveActive: false,
+  wasapiExclusiveDetail: null,
   ambientVolumes: { rain: 0, vinyl: 0, fireplace: 0, cafe: 0 },
   guestDjMode: initialPrefs.guestDjMode ?? 'off',
   aiPlaylistConfig: {
@@ -1286,6 +1291,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     set({ wasapiExclusiveEnabled });
   },
   setWasapiExclusiveActive: (wasapiExclusiveActive) => set({ wasapiExclusiveActive }),
+  setWasapiExclusiveDetail: (wasapiExclusiveDetail) => set({ wasapiExclusiveDetail }),
   setAmbientVolume: (id, volume) =>
     set((s) => ({
       ambientVolumes: {
@@ -1883,6 +1889,9 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   persistPlaybackSnapshot: (overrideTimeMs) => {
     const s = get();
     if (!s.currentTrack) return;
+    if (snapshotPersistTimer !== null) {
+      window.clearTimeout(snapshotPersistTimer);
+    }
     const maxQueue = 160;
     let queueSlice = s.queue;
     let idx = s.currentIndex;
@@ -1891,17 +1900,19 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       queueSlice = queueSlice.slice(start, start + maxQueue);
       idx = Math.max(0, idx - start);
     }
-    savePrefs({
-      lastPlayback: {
-        queue: queueSlice,
-        currentIndex: idx,
-        currentTrack: s.currentTrack,
-        currentTimeMs: Math.max(0, Math.floor(overrideTimeMs ?? s.currentTimeMs)),
-        durationMs: s.durationMs || s.currentTrack.durationMs || 0,
-        activePlaybackLabel: s.activePlaybackLabel,
-        activePlaybackMeta: s.activePlaybackMeta,
-      },
-    });
+    const snapshot = {
+      queue: queueSlice,
+      currentIndex: idx,
+      currentTrack: s.currentTrack,
+      currentTimeMs: Math.max(0, Math.floor(overrideTimeMs ?? s.currentTimeMs)),
+      durationMs: s.durationMs || s.currentTrack.durationMs || 0,
+      activePlaybackLabel: s.activePlaybackLabel,
+      activePlaybackMeta: s.activePlaybackMeta,
+    };
+    snapshotPersistTimer = window.setTimeout(() => {
+      snapshotPersistTimer = null;
+      savePrefs({ lastPlayback: snapshot });
+    }, 180);
   },
   getSavedPlaybackSnapshot: () => loadPrefs().lastPlayback ?? null,
   setCurrentTrack: (currentTrack) => set({ currentTrack }),

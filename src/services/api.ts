@@ -210,6 +210,53 @@ export interface WasapiExclusiveProbe {
   message: string;
 }
 
+export interface NativePlaybackStatus {
+  active: boolean;
+  deviceName: string;
+  sampleRateHz: number;
+  sourceSampleRateHz: number;
+  bitDepth: number;
+  channels: number;
+  bitPerfect: boolean;
+  formatLabel: string;
+}
+
+export const nativeAudioApi = {
+  play: async (payload: {
+    localPath?: string;
+    url?: string;
+    deviceId?: string;
+    startSec?: number;
+    volume?: number;
+    muted?: boolean;
+  }): Promise<NativePlaybackStatus> => {
+    if (!isTauri()) {
+      throw new Error('仅桌面版支持 WASAPI 独占直通');
+    }
+    return invoke<NativePlaybackStatus>('native_audio_play', {
+      localPath: payload.localPath || null,
+      url: payload.url || null,
+      deviceId: payload.deviceId || null,
+      startSec: payload.startSec ?? 0,
+      volume: payload.volume ?? 1,
+      muted: payload.muted ?? false,
+    });
+  },
+  pause: () => (isTauri() ? invoke<void>('native_audio_pause').catch(() => {}) : Promise.resolve()),
+  resume: () => (isTauri() ? invoke<void>('native_audio_resume').catch(() => {}) : Promise.resolve()),
+  seek: (positionMs: number) =>
+    isTauri()
+      ? invoke<void>('native_audio_seek', { positionMs: Math.max(0, Math.floor(positionMs)) }).catch(
+          () => {}
+        )
+      : Promise.resolve(),
+  setVolume: (volume: number) =>
+    isTauri() ? invoke<void>('native_audio_set_volume', { volume }).catch(() => {}) : Promise.resolve(),
+  setMuted: (muted: boolean) =>
+    isTauri() ? invoke<void>('native_audio_set_muted', { muted }).catch(() => {}) : Promise.resolve(),
+  stop: () => (isTauri() ? invoke<void>('native_audio_stop').catch(() => {}) : Promise.resolve()),
+};
+
 export async function probeWasapiExclusive(
   deviceId?: string,
   sampleRateHz?: number,
@@ -804,6 +851,32 @@ export interface SongWikiResponse {
   blocks: Array<{ title: string; items: string[] }>;
 }
 
+type SongUrlResult = {
+  url: string | null;
+  level: string | null;
+  bitrate: number;
+  type: string;
+  isTrial: boolean;
+};
+
+type LxUrlResult = { ok: boolean; url: string; quality: string; sourceName: string };
+
+const URL_CACHE_TTL_MS = 8 * 60 * 1000;
+const URL_CACHE_MAX = 80;
+const neteaseSongUrlCache = new Map<string, { ts: number; data: SongUrlResult }>();
+const neteaseSongUrlInflight = new Map<string, Promise<SongUrlResult>>();
+const lxUrlCache = new Map<string, { ts: number; data: LxUrlResult }>();
+const lxUrlInflight = new Map<string, Promise<LxUrlResult>>();
+
+function setBoundedCache<T>(map: Map<string, { ts: number; data: T }>, key: string, data: T) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, { ts: Date.now(), data });
+  if (map.size > URL_CACHE_MAX) {
+    const oldest = map.keys().next().value;
+    if (oldest) map.delete(oldest);
+  }
+}
+
 export const neteaseApi = {
   getAccount: () =>
     sidecarFetch<{ loggedIn: boolean; profile: NeteaseProfile | null }>('/api/netease/account'),
@@ -860,14 +933,29 @@ export const neteaseApi = {
     sidecarFetch<{ songs: Track[]; total: number }>(
       `/api/netease/search?keywords=${encodeURIComponent(keywords)}&limit=${limit}`
     ),
-  songUrl: (id: string, level = 'exhigh') =>
-    sidecarFetch<{
-      url: string | null;
-      level: string | null;
-      bitrate: number;
-      type: string;
-      isTrial: boolean;
-    }>(`/api/netease/song/url?id=${encodeURIComponent(id)}&level=${encodeURIComponent(level)}`),
+  songUrl: (id: string, level = 'exhigh'): Promise<SongUrlResult> => {
+    const key = `${id}:${level}`;
+    const cached = neteaseSongUrlCache.get(key);
+    if (cached && Date.now() - cached.ts < URL_CACHE_TTL_MS) {
+      return Promise.resolve(cached.data);
+    }
+    const existing = neteaseSongUrlInflight.get(key);
+    if (existing) return existing;
+    const req = sidecarFetch<SongUrlResult>(
+      `/api/netease/song/url?id=${encodeURIComponent(id)}&level=${encodeURIComponent(level)}`
+    )
+      .then((res) => {
+        if (res.url && !res.isTrial) {
+          setBoundedCache(neteaseSongUrlCache, key, res);
+        }
+        return res;
+      })
+      .finally(() => {
+        neteaseSongUrlInflight.delete(key);
+      });
+    neteaseSongUrlInflight.set(key, req);
+    return req;
+  },
   songQualities: (id: string) =>
     sidecarFetch<{
       qualities: Array<{
@@ -1074,11 +1162,35 @@ export const lxApi = {
     platform?: string;
     quality?: string;
     musicInfo: Record<string, unknown>;
-  }) =>
-    sidecarFetch<{ ok: boolean; url: string; quality: string; sourceName: string }>(
-      '/api/lx/music-url',
-      { method: 'POST', body: JSON.stringify(payload) }
-    ),
+  }): Promise<LxUrlResult> => {
+    const infoId = String(payload.musicInfo.songmid || payload.musicInfo.id || '');
+    const key = infoId
+      ? `${payload.sourceId || 'active'}:${payload.platform || 'wy'}:${payload.quality || ''}:${infoId}`
+      : '';
+    if (key) {
+      const cached = lxUrlCache.get(key);
+      if (cached && Date.now() - cached.ts < URL_CACHE_TTL_MS) {
+        return Promise.resolve(cached.data);
+      }
+      const existing = lxUrlInflight.get(key);
+      if (existing) return existing;
+    }
+    const req = sidecarFetch<LxUrlResult>('/api/lx/music-url', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+      .then((res) => {
+        if (key && res.ok && res.url) {
+          setBoundedCache(lxUrlCache, key, res);
+        }
+        return res;
+      })
+      .finally(() => {
+        if (key) lxUrlInflight.delete(key);
+      });
+    if (key) lxUrlInflight.set(key, req);
+    return req;
+  },
   search: (keywords: string, platform: 'tx' | 'kw' | 'kg' = 'tx', limit = 30) =>
     sidecarFetch<{ songs: Track[] }>(
       `/api/lx/search?keywords=${encodeURIComponent(keywords)}&platform=${platform}&limit=${limit}`
