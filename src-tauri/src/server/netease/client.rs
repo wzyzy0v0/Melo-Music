@@ -4,10 +4,14 @@ use crate::server::vault;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 const USER_AGENT_WEB: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const HOME_FEED_CACHE_TTL: Duration = Duration::from_secs(3 * 60);
+const HOME_FEED_CACHE_MAX: usize = 8;
+const SONG_URL_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+const SONG_URL_CACHE_MAX: usize = 200;
 
 #[derive(Clone)]
 pub struct NeteaseClient {
@@ -15,6 +19,8 @@ pub struct NeteaseClient {
     vault_key: Option<[u8; 32]>,
     cookie: Arc<RwLock<String>>,
     http: reqwest::Client,
+    home_feed_cache: Arc<Mutex<HashMap<String, (Instant, Value)>>>,
+    song_url_cache: Arc<Mutex<HashMap<String, (Instant, Value)>>>,
 }
 
 impl NeteaseClient {
@@ -38,6 +44,8 @@ impl NeteaseClient {
             vault_key,
             cookie: Arc::new(RwLock::new(initial_cookie)),
             http,
+            home_feed_cache: Arc::new(Mutex::new(HashMap::new())),
+            song_url_cache: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -48,11 +56,106 @@ impl NeteaseClient {
             .unwrap_or_default()
     }
 
+    pub fn cookie_tag(&self) -> String {
+        let c = self.current_cookie();
+        if c.is_empty() {
+            "anon".to_string()
+        } else if c.len() > 16 {
+            c[c.len() - 16..].to_string()
+        } else {
+            c
+        }
+    }
+
+    pub fn clear_caches(&self) {
+        if let Ok(mut g) = self.home_feed_cache.lock() {
+            g.clear();
+        }
+        if let Ok(mut g) = self.song_url_cache.lock() {
+            g.clear();
+        }
+    }
+
+    pub fn get_home_feed_cache(&self, key: &str) -> Option<Value> {
+        let mut g = self.home_feed_cache.lock().ok()?;
+        let (exp, val) = g.get(key)?;
+        if *exp > Instant::now() {
+            Some(val.clone())
+        } else {
+            g.remove(key);
+            None
+        }
+    }
+
+    pub fn set_home_feed_cache(&self, key: String, val: Value) {
+        if let Ok(mut g) = self.home_feed_cache.lock() {
+            if g.len() >= HOME_FEED_CACHE_MAX && !g.contains_key(&key) {
+                if let Some(oldest) = g.iter().min_by_key(|(_, (exp, _))| *exp).map(|(k, _)| k.clone()) {
+                    g.remove(&oldest);
+                }
+            }
+            g.insert(key, (Instant::now() + HOME_FEED_CACHE_TTL, val));
+        }
+    }
+
+    pub fn get_song_url_cache(&self, key: &str) -> Option<Value> {
+        let mut g = self.song_url_cache.lock().ok()?;
+        let (exp, val) = g.get(key)?;
+        if *exp > Instant::now() {
+            Some(val.clone())
+        } else {
+            g.remove(key);
+            None
+        }
+    }
+
+    pub fn set_song_url_cache(&self, key: String, val: Value) {
+        if let Ok(mut g) = self.song_url_cache.lock() {
+            if g.len() >= SONG_URL_CACHE_MAX && !g.contains_key(&key) {
+                if let Some(oldest) = g.iter().min_by_key(|(_, (exp, _))| *exp).map(|(k, _)| k.clone()) {
+                    g.remove(&oldest);
+                }
+            }
+            g.insert(key, (Instant::now() + SONG_URL_CACHE_TTL, val));
+        }
+    }
+
+    pub async fn resolve_song_id_by_keyword(&self, id: &str, keyword: &str) -> String {
+        let clean_id = id.trim();
+        if !clean_id.is_empty() && clean_id.bytes().all(|b| b.is_ascii_digit()) {
+            return clean_id.to_string();
+        }
+        let kw = keyword.trim();
+        if kw.is_empty() {
+            return String::new();
+        }
+        if let Ok((body, _)) = self
+            .weapi_post(
+                "/weapi/cloudsearch/get/web",
+                json!({ "s": kw, "type": 1, "limit": 1, "offset": 0, "total": false }),
+            )
+            .await
+        {
+            if let Some(first_id) = body
+                .get("result")
+                .and_then(|r| r.get("songs"))
+                .and_then(|s| s.as_array())
+                .and_then(|a| a.first())
+                .and_then(|song| song.get("id"))
+                .and_then(|v| v.as_i64().map(|n| n.to_string()).or_else(|| v.as_str().map(|s| s.to_string())))
+            {
+                return first_id;
+            }
+        }
+        String::new()
+    }
+
     pub fn save_cookie(&self, new_cookie: String) {
         let trimmed = new_cookie.trim().to_string();
         if let Ok(mut g) = self.cookie.write() {
             *g = trimmed.clone();
         }
+        self.clear_caches();
         if self.vault_key.is_some() {
             let _ = vault::write_secret_json(
                 &self.session_path,

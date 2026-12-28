@@ -1,5 +1,7 @@
+pub mod browse;
 pub mod client;
 pub mod crypto;
+pub mod detail;
 
 use axum::{
     extract::{Query, State},
@@ -27,6 +29,21 @@ pub fn router(client: NeteaseClient) -> Router {
         .route("/api/netease/lyric", get(lyric_handler))
         .route("/api/netease/likelist", get(likelist_handler))
         .route("/api/netease/like", post(like_handler))
+        .route("/api/netease/song/url", get(browse::song_url_handler))
+        .route("/api/netease/song/qualities", get(browse::song_qualities_handler))
+        .route("/api/netease/recommend/songs", get(browse::recommend_songs_handler))
+        .route("/api/netease/recommend/playlists", get(browse::recommend_playlists_handler))
+        .route("/api/netease/home/feed", get(browse::home_feed_handler))
+        .route("/api/netease/toplists", get(browse::toplists_handler))
+        .route("/api/netease/personal_fm", get(browse::personal_fm_handler))
+        .route("/api/netease/heartbeat", get(browse::heartbeat_handler))
+        .route("/api/netease/artist/detail", get(detail::artist_detail_handler))
+        .route("/api/netease/album/detail", get(detail::album_detail_handler))
+        .route("/api/netease/song/comments", get(detail::song_comments_handler))
+        .route("/api/netease/resource/comments", get(detail::resource_comments_handler))
+        .route("/api/netease/user/record", get(detail::user_record_handler))
+        .route("/api/netease/cloud", get(detail::cloud_handler))
+        .route("/api/netease/playlist/add", post(detail::playlist_add_handler))
         .with_state(client)
 }
 
