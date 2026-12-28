@@ -28,6 +28,9 @@ axum = "0.8"
 futures-util = "0.3"
 tokio-util = { version = "0.7", features = ["io"] }
 url = "2"
+rquickjs = { version = "0.9", features = ["futures", "array-buffer", "classes", "loader", "macro"] }
+regex = "1"
+rand = "0.8"
 lofty = "0.22"
 walkdir = "2"
 base64 = "0.22"
