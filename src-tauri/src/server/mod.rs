@@ -1,10 +1,13 @@
 pub mod cache;
+pub mod cloud;
+pub mod extras;
 pub mod lx;
 pub mod lyrics;
 pub mod media;
 pub mod netease;
 pub mod paths;
 pub mod playlist_import;
+pub mod remote;
 pub mod vault;
 
 use axum::{
@@ -17,12 +20,14 @@ use axum::{
     Json, Router,
 };
 use cache::AudioCacheService;
+use cloud::CloudLibraryService;
 use futures_util::TryStreamExt;
 use lx::LxManager;
 use lyrics::LyricsService;
 use media::MediaService;
 use netease::client::NeteaseClient;
 use paths::MeloPaths;
+use remote::RemoteControlService;
 use reqwest::redirect::Policy;
 use serde_json::json;
 use std::net::{SocketAddr, TcpStream};
@@ -67,6 +72,8 @@ struct GatewayState {
     netease: NeteaseClient,
     lx: LxManager,
     lyrics: LyricsService,
+    cloud: CloudLibraryService,
+    remote: RemoteControlService,
 }
 
 pub struct GatewayHandle {
@@ -401,6 +408,9 @@ fn build_router(state: GatewayState) -> Router {
         .merge(lx::router(state.lx.clone()))
         .merge(lyrics::router(state.lyrics.clone()))
         .merge(playlist_import::router(state.netease.clone()))
+        .merge(cloud::router(state.cloud.clone()))
+        .merge(remote::router(state.remote.clone()))
+        .merge(extras::router())
         .layer(middleware::from_fn_with_state(state, security_middleware))
 }
 
@@ -426,6 +436,8 @@ pub fn spawn_gateway(config: GatewayConfig) -> Result<GatewayHandle, String> {
     let netease = NeteaseClient::new(&paths, vault_key);
     let lx = LxManager::new(&paths);
     let lyrics = LyricsService::new(&paths);
+    let cloud = CloudLibraryService::new(&paths, vault_key, bound_port, config.auth_token.clone());
+    let remote = RemoteControlService::default();
 
     let state = GatewayState {
         bound_port,
@@ -437,6 +449,8 @@ pub fn spawn_gateway(config: GatewayConfig) -> Result<GatewayHandle, String> {
         netease,
         lx,
         lyrics,
+        cloud,
+        remote,
     };
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
@@ -480,6 +494,8 @@ mod tests {
         let netease = NeteaseClient::new(&paths, None);
         let lx = LxManager::new(&paths);
         let lyrics = LyricsService::new(&paths);
+        let cloud = CloudLibraryService::new(&paths, None, port, token.to_string());
+        let remote = RemoteControlService::default();
         let state = GatewayState {
             bound_port: port,
             legacy_upstream_port: legacy_port,
@@ -490,6 +506,8 @@ mod tests {
             netease,
             lx,
             lyrics,
+            cloud,
+            remote,
         };
         let (tx, rx) = oneshot::channel();
         tokio::spawn(async move {
@@ -507,7 +525,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let app = Router::new()
             .route(
-                "/api/cloud/stream",
+                "/api/automix/stem-file",
                 get(move |headers: HeaderMap| {
                     let expected = expected_token.clone();
                     async move {
@@ -603,7 +621,7 @@ mod tests {
         let (port, sd, root) = spawn_test_gateway(legacy_port, token).await;
 
         let bad_hdr = client
-            .get(format!("http://127.0.0.1:{port}/api/cloud/stream"))
+            .get(format!("http://127.0.0.1:{port}/api/automix/stem-file"))
             .header("X-Melo-Token", "wrong")
             .send()
             .await
@@ -619,7 +637,7 @@ mod tests {
 
         let query_on_media = client
             .get(format!(
-                "http://127.0.0.1:{port}/api/cloud/stream?token={token}"
+                "http://127.0.0.1:{port}/api/automix/stem-file?token={token}"
             ))
             .send()
             .await
@@ -682,10 +700,10 @@ mod tests {
         let echo_json: serde_json::Value = echo.json().await.unwrap();
         assert_eq!(echo_json["echoed"]["hello"], "melo-2.0");
 
-        // GET Range 206 流式透传（通过尚未迁移的媒体路由 /api/cloud/stream）
+        // GET Range 206 流式透传（通过尚未迁移的媒体路由 /api/automix/stem-file）
         let range_resp = client
             .get(format!(
-                "http://127.0.0.1:{port}/api/cloud/stream?token={token}"
+                "http://127.0.0.1:{port}/api/automix/stem-file?token={token}"
             ))
             .header("Range", "bytes=0-3")
             .send()

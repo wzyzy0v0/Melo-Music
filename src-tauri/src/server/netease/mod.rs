@@ -2,6 +2,7 @@ pub mod browse;
 pub mod client;
 pub mod crypto;
 pub mod detail;
+pub mod wiki;
 
 use axum::{
     extract::{Query, State},
@@ -44,6 +45,7 @@ pub fn router(client: NeteaseClient) -> Router {
         .route("/api/netease/user/record", get(detail::user_record_handler))
         .route("/api/netease/cloud", get(detail::cloud_handler))
         .route("/api/netease/playlist/add", post(detail::playlist_add_handler))
+        .route("/api/netease/song/wiki", get(wiki::song_wiki_handler))
         .with_state(client)
 }
 
