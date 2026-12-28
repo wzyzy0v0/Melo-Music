@@ -33,7 +33,14 @@ walkdir = "2"
 base64 = "0.22"
 sha2 = "0.10"
 sha1 = "0.10"
+md-5 = "0.10"
+aes = "0.8"
 aes-gcm = "0.10"
+cbc = { version = "0.1", features = ["alloc"] }
+ecb = { version = "0.1", features = ["alloc"] }
+rsa = "0.9"
+flate2 = "1"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 hex = "0.4"
 window-vibrancy = "0.6"
 log = "0.4"

@@ -1,5 +1,6 @@
 pub mod cache;
 pub mod media;
+pub mod netease;
 pub mod paths;
 pub mod vault;
 
@@ -15,6 +16,7 @@ use axum::{
 use cache::AudioCacheService;
 use futures_util::TryStreamExt;
 use media::MediaService;
+use netease::client::NeteaseClient;
 use paths::MeloPaths;
 use reqwest::redirect::Policy;
 use serde_json::json;
@@ -57,6 +59,7 @@ struct GatewayState {
     client: reqwest::Client,
     audio_cache: AudioCacheService,
     media: MediaService,
+    netease: NeteaseClient,
 }
 
 pub struct GatewayHandle {
@@ -386,11 +389,9 @@ fn build_router(state: GatewayState) -> Router {
         .merge(cache_router)
         .merge(media_router)
         .fallback(proxy_to_legacy)
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            security_middleware,
-        ))
-        .with_state(state)
+        .with_state(state.clone())
+        .merge(netease::router(state.netease.clone()))
+        .layer(middleware::from_fn_with_state(state, security_middleware))
 }
 
 /// 同步绑定 `127.0.0.1:<listen_port>` 后在独立异步任务中启动 axum 网关
@@ -407,8 +408,12 @@ pub fn spawn_gateway(config: GatewayConfig) -> Result<GatewayHandle, String> {
 
     let paths = MeloPaths::default_paths();
     paths.init_and_migrate(&MeloPaths::default_legacy_dirs());
-    let audio_cache = AudioCacheService::new(paths);
+    let audio_cache = AudioCacheService::new(paths.clone());
     let media = MediaService::new(audio_cache.clone());
+    let vault_key = crate::dpapi::load_or_create_vault_key()
+        .ok()
+        .and_then(|hex_str| vault::parse_vault_key_hex(&hex_str));
+    let netease = NeteaseClient::new(&paths, vault_key);
 
     let state = GatewayState {
         bound_port,
@@ -417,6 +422,7 @@ pub fn spawn_gateway(config: GatewayConfig) -> Result<GatewayHandle, String> {
         client: build_proxy_client(),
         audio_cache,
         media,
+        netease,
     };
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
@@ -455,8 +461,9 @@ mod tests {
         let root = std::env::temp_dir().join(format!("melo-gw-test-{port}-{nanos}"));
         let paths = MeloPaths::from_root(root.clone());
         paths.init_and_migrate(&[]);
-        let audio_cache = AudioCacheService::new(paths);
+        let audio_cache = AudioCacheService::new(paths.clone());
         let media = MediaService::new(audio_cache.clone());
+        let netease = NeteaseClient::new(&paths, None);
         let state = GatewayState {
             bound_port: port,
             legacy_upstream_port: legacy_port,
@@ -464,6 +471,7 @@ mod tests {
             client: build_proxy_client(),
             audio_cache,
             media,
+            netease,
         };
         let (tx, rx) = oneshot::channel();
         tokio::spawn(async move {
