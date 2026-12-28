@@ -21,17 +21,13 @@
 | :---: | :---: |
 | <img src="./docs/screenshots/01-home.png" alt="浅色主页" width="100%" /> | <img src="./docs/screenshots/05-dark.png" alt="深色 Mica 主页" width="100%" /> |
 
-<p align="center">
-  <img src="./docs/screenshots/03-settings.png" alt="设置与强调色定制" width="82%" />
-</p>
-
 ## 下载安装
 
 去 [Releases](https://github.com/wzyzy0v0/Melo-Music/releases/latest) 选择以下任一安装包：
 
 - **标准安装版**（`Melo-Setup-x.x.x-x64.exe`）：基于 **Inno Setup 6** 构建，适配 Windows 11 原生浅/深色向导；默认仅当前用户安装（无需管理员 UAC），也可在安装向导中一键切换为所有用户安装；覆盖升级自动沿用上次的安装目录。
 - **便携免安装版**（`Melo-Portable-x.x.x-win-x64.zip`）：解压到任意可写目录后双击 `Melo.exe` 即可使用（个人曲库与配置仍保存在 `%LOCALAPPDATA%\Melo`）。
-- 两种版本均内置运行所需的 Node.js 环境，装完/解压就能直接听，不需要自己再配环境。
+- 2.0 起为原生 Rust 单进程架构，无内置 Node.js 与独立后台进程，安装包约 7.6 MB，装完/解压就能直接听，不需要自己再配环境。
 - 个人开源项目没买代码签名证书，如果 Windows SmartScreen 弹出拦截提示，点「更多信息 → 仍要运行」即可，也可以对照 Release 页面提供的 `SHA256SUMS.txt` 核验文件。
 - 旧版 Windows 10 如果缺少 WebView2，安装器启动时会自动提示并打开微软官方下载页。
 
@@ -52,6 +48,7 @@
 - **评论与百科**：播放页点击评论气泡默认优先打开评论区，支持右侧 Acrylic 抽屉浏览网易云热评、最新评论与歌曲百科；歌手与专辑详情页支持查看完整简介与分段经历。
 - **桌面与任务栏歌词**：由 Rust + Direct2D 原生窗口绘制，不额外开浏览器进程，占内存很小。支持嵌进任务栏、桌面悬浮、屏幕四边停靠和桌面壁纸几种模式；鼠标移到任务栏歌词上会浮出上一首/暂停/下一首小按钮，点封面或歌词可以直接拉起主窗口。
 - **智能切歌与音频体验**：支持等功率 Crossfade 与 **FlowMix（Lite / Pro / Ultra）** 三档智能过渡、自动响度均衡（避免不同曲目忽大忽小）、在线听歌自动本地缓存与统一缓存上限管理。
+- **WASAPI 独占直通（Bit-Perfect）**：内置原生解码与 Windows Core Audio 独占事件驱动输出，按歌曲原采样率协商位深直出硬件 DAC，绕过系统共享混音器与重采样；设备不支持时自动提示并回退共享输出。设置页与信号路径弹窗实时显示设备名、采样率、位深与直出状态。
 - **歌单、下载与换机备份**：支持跨平台歌单导入、按规则自动更新的智能动态歌单、歌单 `.m3u8` 导出、下载管理实时百分比与删除文件，应用内静默更新提醒，以及一键导出/导入全部歌单与配置的 JSON 换机备份。
 
 ### 支持的音乐来源
@@ -68,7 +65,6 @@
 ```powershell
 # 安装依赖
 pnpm install --frozen-lockfile
-pnpm --dir sidecar install --ignore-workspace --frozen-lockfile
 
 # 运行单元测试
 pnpm test -- --run
