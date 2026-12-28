@@ -469,6 +469,16 @@ pub async fn safe_get_following_redirects(
     https_only: bool,
     timeout: Duration,
 ) -> Result<reqwest::Response, String> {
+    safe_get_following_redirects_with_headers(raw_url, https_only, timeout, None).await
+}
+
+/// Same as `safe_get_following_redirects`, with optional extra request headers (e.g. `Range`).
+pub async fn safe_get_following_redirects_with_headers(
+    raw_url: &str,
+    https_only: bool,
+    timeout: Duration,
+    extra_headers: Option<&reqwest::header::HeaderMap>,
+) -> Result<reqwest::Response, String> {
     let client = reqwest::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
         .redirect(reqwest::redirect::Policy::none())
@@ -478,8 +488,11 @@ pub async fn safe_get_following_redirects(
 
     let mut current = validate_remote_url_ssrf(raw_url, https_only).await?;
     for _ in 0..=MAX_REDIRECT_HOPS {
-        let resp = client
-            .get(current.clone())
+        let mut req = client.get(current.clone());
+        if let Some(hdrs) = extra_headers {
+            req = req.headers(hdrs.clone());
+        }
+        let resp = req
             .send()
             .await
             .map_err(|e| format!("网络请求失败: {}", e))?;
