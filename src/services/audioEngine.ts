@@ -84,6 +84,10 @@ class MeloAudioEngine {
   private lastStatsTickAt = 0;
   private scrobbledKey = '';
   private lbSubmittedKey = '';
+  private neteaseScrobbledKey = '';
+  private activeTrackPlayedSec = 0;
+  private activeTrackRef: Track | null = null;
+  private activeTrackPlaySeq = 0;
   private lastExternalKey = '';
   private fmReplenishing = false;
   private autoplayLoading = false;
@@ -400,6 +404,9 @@ class MeloAudioEngine {
       const deltaSec = (now - this.lastStatsTickAt) / 1000;
       if (deltaSec > 0 && deltaSec <= 5) {
         st.addListeningSeconds(curTrack, deltaSec);
+        if (this.activeTrackRef?.id === curTrack.id) {
+          this.activeTrackPlayedSec += deltaSec;
+        }
       }
     }
     this.lastStatsTickAt = now;
@@ -407,6 +414,9 @@ class MeloAudioEngine {
     if (curTrack && ev.isPlaying && dur > 0) {
       const scrobbleThreshold = Math.min(240_000, Math.max(30_000, dur * 0.5));
       if (ev.positionMs >= scrobbleThreshold) {
+        if (this.activeTrackPlayedSec >= scrobbleThreshold / 1000) {
+          this.flushNeteaseScrobble('playend');
+        }
         const sk = `${curTrack.id}_${this.playSeq}`;
         if (this.scrobbledKey !== sk) {
           this.scrobbledKey = sk;
@@ -470,13 +480,69 @@ class MeloAudioEngine {
     }
   }
 
+  private extractNeteaseSongId(track: Track | null): string | null {
+    if (!track) return null;
+    if (track.source === 'netease' && track.rawId && /^\d+$/.test(String(track.rawId))) {
+      return String(track.rawId);
+    }
+    const idMatch = track.id.match(/^netease[:_](\d+)$/);
+    if (idMatch) return idMatch[1];
+    return null;
+  }
+
+  private flushNeteaseScrobble(endReason: 'playend' | 'ui') {
+    const store = usePlayerStore.getState();
+    const track = this.activeTrackRef;
+    if (!track || !store.sidecarOnline || !store.neteaseProfile?.userId) return;
+    const rawId = this.extractNeteaseSongId(track);
+    if (!rawId) return;
+
+    const durSec = Math.round((track.durationMs || store.durationMs || 0) / 1000);
+    const minRequired = durSec > 0 && durSec < 60 ? Math.max(10, Math.round(durSec * 0.5)) : 30;
+    const playedSec = this.activeTrackPlayedSec;
+    if (playedSec < minRequired && !(endReason === 'playend' && playedSec >= 10)) {
+      return;
+    }
+
+    const key = `${track.id}_${this.activeTrackPlaySeq}`;
+    if (this.neteaseScrobbledKey === key) return;
+    this.neteaseScrobbledKey = key;
+
+    const reportSec = Math.max(
+      1,
+      durSec > 0 ? Math.min(Math.round(playedSec), durSec) : Math.round(playedSec)
+    );
+    const send = (retried: boolean) => {
+      neteaseApi
+        .scrobble({ id: rawId, time: reportSec, end: endReason })
+        .then((res) => {
+          if (!res.ok && !retried) {
+            window.setTimeout(() => send(true), 2000);
+          }
+        })
+        .catch((err) => {
+          if (!retried) {
+            window.setTimeout(() => send(true), 2000);
+          } else {
+            console.warn('[netease-scrobble]', err);
+          }
+        });
+    };
+    send(false);
+  }
+
   private handleTrackAdvanced(ev: TrackAdvancedEvent) {
     const st = usePlayerStore.getState();
     const idx = st.queue.findIndex((t) => t.id === ev.trackId);
     if (idx < 0) return;
 
+    this.flushNeteaseScrobble('playend');
     const nextTrack = st.queue[idx];
     this.playSeq += 1;
+    this.activeTrackRef = nextTrack;
+    this.activeTrackPlaySeq = this.playSeq;
+    this.activeTrackPlayedSec = 0;
+    this.neteaseScrobbledKey = '';
     this.autoCrossfadeTriggeredFor = '';
     this.lastStatsTickAt = Date.now();
     this.scrobbledKey = '';
@@ -534,6 +600,7 @@ class MeloAudioEngine {
   }
 
   private handleEngineEnded() {
+    this.flushNeteaseScrobble('playend');
     const st = usePlayerStore.getState();
     if (st.sleepTimerAfterTrack) {
       st.clearSleepTimer();
@@ -763,7 +830,12 @@ class MeloAudioEngine {
   ) {
     const store = usePlayerStore.getState();
     this.clearPrefetchTimer();
+    this.flushNeteaseScrobble('ui');
     const seq = ++this.playSeq;
+    this.activeTrackRef = track;
+    this.activeTrackPlaySeq = seq;
+    this.activeTrackPlayedSec = 0;
+    this.neteaseScrobbledKey = '';
     this.autoCrossfadeTriggeredFor = '';
     this.prefetchedTrackKey = '';
     this.scrobbledKey = '';

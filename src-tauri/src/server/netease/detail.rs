@@ -786,6 +786,91 @@ pub async fn playlist_add_handler(
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScrobbleBody {
+    pub id: Value,
+    pub source_id: Option<String>,
+    pub time: Option<u64>,
+    pub end: Option<String>,
+}
+
+pub(crate) fn build_scrobble_logs_json(
+    song_id: i64,
+    source_id: &str,
+    time_sec: u64,
+    end_reason: &str,
+) -> String {
+    let source = if source_id.is_empty() { "" } else { "list" };
+    json!([
+        {
+            "action": "play",
+            "json": {
+                "download": 0,
+                "end": end_reason,
+                "id": song_id,
+                "sourceId": source_id,
+                "time": time_sec,
+                "type": "song",
+                "wifi": 0,
+                "source": source,
+                "mainsite": 1,
+                "content": "",
+            }
+        }
+    ])
+    .to_string()
+}
+
+pub async fn scrobble_handler(
+    State(ncm): State<NeteaseClient>,
+    Json(body): Json<ScrobbleBody>,
+) -> Response {
+    let raw_id_str = id_str(Some(&body.id));
+    let Ok(song_id) = raw_id_str.parse::<i64>() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "invalid song id" })),
+        )
+            .into_response();
+    };
+    if song_id <= 0 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "invalid song id" })),
+        )
+            .into_response();
+    }
+
+    let cookie = ncm.current_cookie();
+    if cookie.is_empty() || !cookie.contains("MUSIC_U=") {
+        return Json(json!({ "ok": true, "skipped": true, "reason": "not_logged_in" }))
+            .into_response();
+    }
+
+    let source_id = body.source_id.as_deref().unwrap_or("").trim();
+    let time_sec = body.time.unwrap_or(0).clamp(1, 36000);
+    let end_reason = match body.end.as_deref() {
+        Some("ui") => "ui",
+        _ => "playend",
+    };
+    let logs = build_scrobble_logs_json(song_id, source_id, time_sec, end_reason);
+
+    match ncm
+        .weapi_post("/weapi/feedback/weblog", json!({ "logs": logs }))
+        .await
+    {
+        Ok((res_body, _)) => {
+            let code = res_body.get("code").and_then(|v| v.as_i64()).unwrap_or(0);
+            Json(json!({ "ok": code == 200, "code": code })).into_response()
+        }
+        Err(e) => {
+            eprintln!("[netease-scrobble] failed for id={song_id}: {e}");
+            Json(json!({ "ok": false, "error": e })).into_response()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -813,5 +898,26 @@ mod tests {
         assert_eq!(norm["id"], "998877");
         assert_eq!(norm["user"]["avatarUrl"], "https://p1.music.126.net/u.jpg?param=1080y1080");
         assert_eq!(norm["beReplied"]["user"], "原评");
+    }
+
+    #[test]
+    fn builds_netease_scrobble_weblog_payload() {
+        let raw_no_src = build_scrobble_logs_json(186016, "", 180, "playend");
+        let parsed: Value = serde_json::from_str(&raw_no_src).expect("valid json");
+        let arr = parsed.as_array().expect("array");
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["action"], "play");
+        assert_eq!(arr[0]["json"]["id"], 186016);
+        assert_eq!(arr[0]["json"]["time"], 180);
+        assert_eq!(arr[0]["json"]["end"], "playend");
+        assert_eq!(arr[0]["json"]["sourceId"], "");
+        assert_eq!(arr[0]["json"]["source"], "");
+        assert_eq!(arr[0]["json"]["type"], "song");
+
+        let raw_with_src = build_scrobble_logs_json(12345, "987654", 45, "ui");
+        let parsed2: Value = serde_json::from_str(&raw_with_src).expect("valid json");
+        assert_eq!(parsed2[0]["json"]["sourceId"], "987654");
+        assert_eq!(parsed2[0]["json"]["source"], "list");
+        assert_eq!(parsed2[0]["json"]["end"], "ui");
     }
 }

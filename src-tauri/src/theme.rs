@@ -141,3 +141,33 @@ pub fn build_tinted_logo_icon(r: u8, g: u8, b: u8) -> tauri::image::Image<'stati
     }
     tauri::image::Image::new_owned(rgba, 64, 64)
 }
+
+#[cfg(target_os = "windows")]
+pub fn is_windows_taskbar_dark() -> bool {
+    use windows::core::w;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+
+    let mut value: u32 = 0;
+    let mut size: u32 = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("SystemUsesLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut value as *mut u32).cast()),
+            Some(&mut size),
+        )
+    };
+    if status.is_ok() {
+        value == 0
+    } else {
+        get_system_theme_colors().is_dark
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn is_windows_taskbar_dark() -> bool {
+    true
+}

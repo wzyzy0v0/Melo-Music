@@ -1,21 +1,36 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import App from './App';
 import { CURRENT_TERMS_VERSION } from './constants/storage';
 import { getTermsAcceptedVersionNative, initSidecarToken } from './services/api';
 import { usePlayerStore } from './store/playerStore';
 import './styles/winui3.css';
 
-// Warm native sidecar token and terms state in parallel without blocking first React paint
-void initSidecarToken();
-void getTermsAcceptedVersionNative().then((nativeTermsVer) => {
-  if (nativeTermsVer === CURRENT_TERMS_VERSION) {
-    usePlayerStore.setState({ termsAccepted: true, termsModalOpen: false });
-  }
-});
+const isTrayMenuView =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('view') === 'tray-menu';
 
-ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-);
+if (isTrayMenuView) {
+  import('./components/TrayMenuApp').then(({ TrayMenuApp }) => {
+    ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
+      <React.StrictMode>
+        <TrayMenuApp />
+      </React.StrictMode>
+    );
+  });
+} else {
+  // Warm native sidecar token and terms state in parallel without blocking first React paint
+  void initSidecarToken();
+  void getTermsAcceptedVersionNative().then((nativeTermsVer) => {
+    if (nativeTermsVer === CURRENT_TERMS_VERSION) {
+      usePlayerStore.setState({ termsAccepted: true, termsModalOpen: false });
+    }
+  });
+
+  import('./App').then(({ default: App }) => {
+    ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
+      <React.StrictMode>
+        <App />
+      </React.StrictMode>
+    );
+  });
+}

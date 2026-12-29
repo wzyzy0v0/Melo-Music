@@ -25,14 +25,41 @@ use local_library::LocalTrack;
 use security::AccessRegistry;
 use sidecar::{SidecarManager, SidecarStatus};
 use smtc::{SmtcManager, SmtcStatus, SmtcTrackMetadata};
-use theme::{build_adaptive_logo_icon, get_system_theme_colors, SystemThemeColors};
+use theme::{
+    build_adaptive_logo_icon, get_system_theme_colors, is_windows_taskbar_dark, SystemThemeColors,
+};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State};
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TrayMenuState {
+    title: String,
+    artist: String,
+    is_playing: bool,
+    lyrics_enabled: bool,
+    lyrics_locked: bool,
+    lyrics_mode: String,
+    is_dark: bool,
+}
+
+impl Default for TrayMenuState {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            artist: String::new(),
+            is_playing: false,
+            lyrics_enabled: false,
+            lyrics_locked: false,
+            lyrics_mode: "taskbar".to_string(),
+            is_dark: true,
+        }
+    }
+}
 
 struct AppState {
     smtc: SmtcManager,
@@ -45,9 +72,7 @@ struct AppState {
     sidecar: SidecarManager,
     close_to_tray: AtomicBool,
     is_quitting: AtomicBool,
-    tray_toggle_item: Mutex<Option<MenuItem<tauri::Wry>>>,
-    tray_lyrics_item: Mutex<Option<MenuItem<tauri::Wry>>>,
-    tray_lyrics_lock_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    tray_state: Mutex<TrayMenuState>,
     mini_restore_bounds: Mutex<Option<(i32, i32, u32, u32)>>,
 }
 
@@ -192,12 +217,213 @@ fn cleanup_and_exit(app: &AppHandle) {
     app.exit(0);
 }
 
-fn update_tray_playback_label(state: &AppState, is_playing: bool) {
-    if let Ok(guard) = state.tray_toggle_item.lock() {
-        if let Some(item) = guard.as_ref() {
-            let _ = item.set_text(if is_playing { "暂停播放" } else { "继续播放" });
+const TRAY_MENU_W: f64 = 256.0;
+const TRAY_MENU_H: f64 = 334.0;
+
+fn emit_tray_menu_state(app: &AppHandle, snap: &TrayMenuState) {
+    let _ = app.emit_to("tray-menu", "tray-menu-state", snap);
+}
+
+#[cfg(target_os = "windows")]
+fn apply_tray_menu_vibrancy(win: &tauri::WebviewWindow, is_dark: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+        DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
+    };
+    use window_vibrancy::{apply_acrylic, clear_acrylic};
+
+    if let Ok(raw_hwnd) = win.hwnd() {
+        let hwnd = HWND(raw_hwnd.0);
+        unsafe {
+            let corner: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                std::ptr::from_ref(&corner).cast(),
+                std::mem::size_of_val(&corner) as u32,
+            );
+            let dark_val: i32 = if is_dark { 1 } else { 0 };
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                std::ptr::from_ref(&dark_val).cast(),
+                std::mem::size_of_val(&dark_val) as u32,
+            );
         }
     }
+    let _ = clear_acrylic(win);
+    let tint = if is_dark {
+        Some((32, 32, 36, 185))
+    } else {
+        Some((248, 248, 250, 195))
+    };
+    let _ = apply_acrylic(win, tint);
+}
+
+fn ensure_tray_menu_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(existing) = app.get_webview_window("tray-menu") {
+        return Some(existing);
+    }
+    let is_dark = is_windows_taskbar_dark();
+    let win = tauri::WebviewWindowBuilder::new(
+        app,
+        "tray-menu",
+        tauri::WebviewUrl::App("index.html?view=tray-menu".into()),
+    )
+    .title("Melo Tray Menu")
+    .inner_size(TRAY_MENU_W, TRAY_MENU_H)
+    .resizable(false)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .visible(false)
+    .shadow(true)
+    .build()
+    .ok()?;
+    #[cfg(target_os = "windows")]
+    apply_tray_menu_vibrancy(&win, is_dark);
+    Some(win)
+}
+
+#[cfg(target_os = "windows")]
+fn compute_tray_menu_position(click_pos: PhysicalPosition<f64>, scale: f64) -> (i32, i32) {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+
+    let win_w = (TRAY_MENU_W * scale).round() as i32;
+    let win_h = (TRAY_MENU_H * scale).round() as i32;
+    let margin = (8.0 * scale).round() as i32;
+
+    let pt = POINT {
+        x: click_pos.x.round() as i32,
+        y: click_pos.y.round() as i32,
+    };
+    let hmon = unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetMonitorInfoW(hmon, &mut info).as_bool() } {
+        let work = info.rcWork;
+        let x = (pt.x - win_w / 2).clamp(work.left + margin, (work.right - win_w - margin).max(work.left + margin));
+        let y = if pt.y >= work.bottom {
+            // Taskbar at bottom
+            (work.bottom - win_h - margin).max(work.top + margin)
+        } else if pt.y < work.top {
+            // Taskbar at top
+            work.top + margin
+        } else {
+            // Taskbar at left/right or fallback
+            (pt.y - win_h).clamp(work.top + margin, (work.bottom - win_h - margin).max(work.top + margin))
+        };
+        return (x, y);
+    }
+    (pt.x - win_w / 2, pt.y - win_h - margin)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn compute_tray_menu_position(click_pos: PhysicalPosition<f64>, scale: f64) -> (i32, i32) {
+    let win_w = (TRAY_MENU_W * scale).round() as i32;
+    let win_h = (TRAY_MENU_H * scale).round() as i32;
+    (
+        click_pos.x.round() as i32 - win_w / 2,
+        click_pos.y.round() as i32 - win_h - 8,
+    )
+}
+
+fn show_tray_menu(app: &AppHandle, click_pos: PhysicalPosition<f64>) {
+    let is_dark = is_windows_taskbar_dark();
+    let snap = {
+        let state = app.state::<AppState>();
+        let mut g = state.tray_state.lock().unwrap_or_else(|e| e.into_inner());
+        g.is_dark = is_dark;
+        g.clone()
+    };
+    let Some(win) = ensure_tray_menu_window(app) else {
+        return;
+    };
+    #[cfg(target_os = "windows")]
+    apply_tray_menu_vibrancy(&win, is_dark);
+
+    let scale = win
+        .current_monitor()
+        .ok()
+        .flatten()
+        .map(|m| m.scale_factor())
+        .unwrap_or(1.0);
+    let (x, y) = compute_tray_menu_position(click_pos, scale);
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+    emit_tray_menu_state(app, &snap);
+    let _ = win.show();
+    let _ = win.set_focus();
+}
+
+fn hide_tray_menu_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("tray-menu") {
+        let _ = win.hide();
+    }
+}
+
+#[tauri::command]
+fn get_tray_menu_state(state: State<'_, AppState>) -> TrayMenuState {
+    let mut g = state.tray_state.lock().unwrap_or_else(|e| e.into_inner());
+    g.is_dark = is_windows_taskbar_dark();
+    g.clone()
+}
+
+#[tauri::command]
+fn hide_tray_menu(app: AppHandle) {
+    hide_tray_menu_window(&app);
+}
+
+#[tauri::command]
+fn tray_menu_action(app: AppHandle, action: String) {
+    hide_tray_menu_window(&app);
+    match action.as_str() {
+        "show" => show_main_window(&app),
+        "toggle" => {
+            let _ = app.emit("smtc-action", serde_json::json!({ "action": "toggle" }));
+        }
+        "prev" => {
+            let _ = app.emit("smtc-action", serde_json::json!({ "action": "previous" }));
+        }
+        "next" => {
+            let _ = app.emit("smtc-action", serde_json::json!({ "action": "next" }));
+        }
+        "lyrics_toggle" => {
+            let _ = app.emit(
+                "lyrics-tray-action",
+                serde_json::json!({ "action": "toggle" }),
+            );
+        }
+        "lyrics_mode" => {
+            let _ = app.emit(
+                "lyrics-tray-action",
+                serde_json::json!({ "action": "switchMode" }),
+            );
+        }
+        "lyrics_lock" => {
+            let _ = app.emit(
+                "lyrics-tray-action",
+                serde_json::json!({ "action": "toggleLock" }),
+            );
+        }
+        "quit" => cleanup_and_exit(&app),
+        _ => {}
+    }
+}
+
+fn update_tray_playback_label(app: &AppHandle, state: &AppState, is_playing: bool) {
+    let snap = {
+        let mut g = state.tray_state.lock().unwrap_or_else(|e| e.into_inner());
+        g.is_playing = is_playing;
+        g.clone()
+    };
+    emit_tray_menu_state(app, &snap);
 }
 
 #[tauri::command]
@@ -214,26 +440,16 @@ fn get_system_theme(app: AppHandle) -> SystemThemeColors {
 }
 
 #[tauri::command]
-fn set_desktop_lyrics_config(state: State<'_, AppState>, config: serde_json::Value) {
+fn set_desktop_lyrics_config(app: AppHandle, state: State<'_, AppState>, config: serde_json::Value) {
     let parsed = DesktopLyricsConfig::from_json_tolerant(config);
-    if let Ok(guard) = state.tray_lyrics_item.lock() {
-        if let Some(item) = guard.as_ref() {
-            let _ = item.set_text(if parsed.enabled {
-                "关闭桌面 / 状态栏歌词"
-            } else {
-                "开启桌面 / 状态栏歌词"
-            });
-        }
-    }
-    if let Ok(guard) = state.tray_lyrics_lock_item.lock() {
-        if let Some(item) = guard.as_ref() {
-            let _ = item.set_text(if parsed.locked {
-                "解锁悬浮歌词拖拽"
-            } else {
-                "锁定悬浮歌词穿透"
-            });
-        }
-    }
+    let snap = {
+        let mut g = state.tray_state.lock().unwrap_or_else(|e| e.into_inner());
+        g.lyrics_enabled = parsed.enabled;
+        g.lyrics_locked = parsed.locked;
+        g.lyrics_mode = parsed.mode.clone();
+        g.clone()
+    };
+    emit_tray_menu_state(&app, &snap);
     state.desktop_lyrics.update_config(parsed);
 }
 
@@ -356,18 +572,26 @@ fn smtc_update_metadata(app: AppHandle, state: State<'_, AppState>, metadata: Sm
     if let Some(tray) = app.tray_by_id("melo-tray") {
         let _ = tray.set_tooltip(Some(tooltip));
     }
-    update_tray_playback_label(&state, metadata.is_playing);
+    let snap = {
+        let mut g = state.tray_state.lock().unwrap_or_else(|e| e.into_inner());
+        g.title = metadata.title.clone();
+        g.artist = metadata.artist.clone();
+        g.is_playing = metadata.is_playing;
+        g.clone()
+    };
+    emit_tray_menu_state(&app, &snap);
     state.smtc.update_metadata(metadata);
 }
 
 #[tauri::command]
 fn smtc_update_playback(
+    app: AppHandle,
     state: State<'_, AppState>,
     is_playing: bool,
     position_ms: u64,
     duration_ms: u64,
 ) {
-    update_tray_playback_label(&state, is_playing);
+    update_tray_playback_label(&app, &state, is_playing);
     state.desktop_lyrics.sync_clock(position_ms, is_playing);
     state
         .smtc
@@ -379,7 +603,14 @@ fn smtc_clear(app: AppHandle, state: State<'_, AppState>) {
     if let Some(tray) = app.tray_by_id("melo-tray") {
         let _ = tray.set_tooltip(Some("Melo"));
     }
-    update_tray_playback_label(&state, false);
+    let snap = {
+        let mut g = state.tray_state.lock().unwrap_or_else(|e| e.into_inner());
+        g.title.clear();
+        g.artist.clear();
+        g.is_playing = false;
+        g.clone()
+    };
+    emit_tray_menu_state(&app, &snap);
     state.smtc.clear();
 }
 
@@ -1358,74 +1589,9 @@ pub fn run() {
             let discord_rpc = DiscordRpcManager::new();
             let global_hotkeys = GlobalHotkeyManager::new(app.handle().clone());
 
-            let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
-            let sep1 = PredefinedMenuItem::separator(app)?;
-            let toggle_item = MenuItem::with_id(app, "toggle", "播放 / 暂停", true, None::<&str>)?;
-            let prev_item = MenuItem::with_id(app, "prev", "上一首", true, None::<&str>)?;
-            let next_item = MenuItem::with_id(app, "next", "下一首", true, None::<&str>)?;
-            let sep_lrc = PredefinedMenuItem::separator(app)?;
-            let lyrics_toggle_item =
-                MenuItem::with_id(app, "lyrics_toggle", "开启桌面 / 状态栏歌词", true, None::<&str>)?;
-            let lyrics_mode_item =
-                MenuItem::with_id(app, "lyrics_mode", "切换歌词模式（任务栏/悬浮/停靠）", true, None::<&str>)?;
-            let lyrics_lock_item =
-                MenuItem::with_id(app, "lyrics_lock", "锁定悬浮歌词穿透", true, None::<&str>)?;
-            let sep2 = PredefinedMenuItem::separator(app)?;
-            let quit_item = MenuItem::with_id(app, "quit", "退出 Melo", true, None::<&str>)?;
-            let tray_menu = Menu::with_items(
-                app,
-                &[
-                    &show_item,
-                    &sep1,
-                    &toggle_item,
-                    &prev_item,
-                    &next_item,
-                    &sep_lrc,
-                    &lyrics_toggle_item,
-                    &lyrics_mode_item,
-                    &lyrics_lock_item,
-                    &sep2,
-                    &quit_item,
-                ],
-            )?;
-
             let tray_builder = TrayIconBuilder::with_id("melo-tray")
-                .menu(&tray_menu)
                 .tooltip("Melo")
                 .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => show_main_window(app),
-                    "toggle" => {
-                        let _ = app.emit("smtc-action", serde_json::json!({ "action": "toggle" }));
-                    }
-                    "prev" => {
-                        let _ =
-                            app.emit("smtc-action", serde_json::json!({ "action": "previous" }));
-                    }
-                    "next" => {
-                        let _ = app.emit("smtc-action", serde_json::json!({ "action": "next" }));
-                    }
-                    "lyrics_toggle" => {
-                        let _ = app.emit(
-                            "lyrics-tray-action",
-                            serde_json::json!({ "action": "toggle" }),
-                        );
-                    }
-                    "lyrics_mode" => {
-                        let _ = app.emit(
-                            "lyrics-tray-action",
-                            serde_json::json!({ "action": "switchMode" }),
-                        );
-                    }
-                    "lyrics_lock" => {
-                        let _ = app.emit(
-                            "lyrics-tray-action",
-                            serde_json::json!({ "action": "toggleLock" }),
-                        );
-                    }
-                    "quit" => cleanup_and_exit(app),
-                    _ => {}
-                })
                 .on_tray_icon_event(|tray, event| match event {
                     TrayIconEvent::Click {
                         button: MouseButton::Left,
@@ -1436,7 +1602,16 @@ pub fn run() {
                         button: MouseButton::Left,
                         ..
                     } => {
+                        hide_tray_menu_window(tray.app_handle());
                         show_main_window(tray.app_handle());
+                    }
+                    TrayIconEvent::Click {
+                        button: MouseButton::Right,
+                        button_state: MouseButtonState::Up,
+                        position,
+                        ..
+                    } => {
+                        show_tray_menu(tray.app_handle(), position);
                     }
                     _ => {}
                 });
@@ -1456,10 +1631,21 @@ pub fn run() {
                 sidecar,
                 close_to_tray: AtomicBool::new(true),
                 is_quitting: AtomicBool::new(false),
-                tray_toggle_item: Mutex::new(Some(toggle_item)),
-                tray_lyrics_item: Mutex::new(Some(lyrics_toggle_item)),
-                tray_lyrics_lock_item: Mutex::new(Some(lyrics_lock_item)),
+                tray_state: Mutex::new(TrayMenuState {
+                    is_dark: is_windows_taskbar_dark(),
+                    ..Default::default()
+                }),
                 mini_restore_bounds: Mutex::new(None),
+            });
+
+            // Warm hidden WinUI 3 Acrylic tray menu shortly after startup for instant first right-click
+            let warm_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                let warm_app_main = warm_app.clone();
+                let _ = warm_app.run_on_main_thread(move || {
+                    let _ = ensure_tray_menu_window(&warm_app_main);
+                });
             });
 
             if let Some(window) = app.get_webview_window("main") {
@@ -1484,6 +1670,22 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "tray-menu" {
+                match event {
+                    tauri::WindowEvent::Focused(false) => {
+                        let _ = window.hide();
+                    }
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        let state = window.state::<AppState>();
+                        if !state.is_quitting.load(Ordering::SeqCst) {
+                            api.prevent_close();
+                            let _ = window.hide();
+                        }
+                    }
+                    _ => {}
+                }
+                return;
+            }
             if window.label() == "main" {
                 match event {
                     tauri::WindowEvent::CloseRequested { api, .. } => {
@@ -1569,6 +1771,9 @@ pub fn run() {
             update_discord_rpc_activity,
             get_desktop_lyrics_config,
             set_close_to_tray,
+            get_tray_menu_state,
+            hide_tray_menu,
+            tray_menu_action,
             quit_app,
             smtc_update_metadata,
             smtc_update_playback,

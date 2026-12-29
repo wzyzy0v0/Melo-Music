@@ -1075,6 +1075,19 @@ export const neteaseApi = {
       method: 'POST',
       body: JSON.stringify({ pid, trackId, op }),
     }),
+  scrobble: (payload: {
+    id: string;
+    sourceId?: string;
+    time: number;
+    end?: 'playend' | 'ui';
+  }) =>
+    sidecarFetch<{ ok: boolean; skipped?: boolean; code?: number; error?: string }>(
+      '/api/netease/scrobble',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
   heartbeat: (params: { id?: string; pid?: string; keyword?: string }) => {
     const qs = new URLSearchParams();
     if (params.id) qs.set('id', params.id);
