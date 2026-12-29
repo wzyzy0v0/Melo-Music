@@ -1088,6 +1088,10 @@ fn run_engine_loop(
         }
 
         if track_finished {
+            let ended_track_id = active_deck
+                .as_ref()
+                .map(|d| d.track_id_label.clone())
+                .unwrap_or_default();
             if let Some(ref d) = active_deck {
                 let _ = app.emit(
                     "audio-engine-clock",
@@ -1100,7 +1104,7 @@ fn run_engine_loop(
                     },
                 );
             }
-            let _ = app.emit("audio-engine-ended", ());
+            let _ = app.emit("audio-engine-ended", ended_track_id);
             active_deck = None;
         }
     }

@@ -333,9 +333,12 @@ impl StreamDownloadMediaSource {
             Err(last_err)
         })?;
 
+        // Disarm external_cancel once stream open + initial prefetch succeed so
+        // switching to a new track never interrupts the currently playing deck's
+        // Read::read and triggers a spurious EOF -> track-skip cascade.
         Ok(Self {
             inner: opened.0,
-            external_cancel,
+            external_cancel: None,
             content_len: opened.1,
         })
     }

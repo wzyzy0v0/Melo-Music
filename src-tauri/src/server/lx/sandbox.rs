@@ -698,6 +698,7 @@ async fn setup_runtime_and_eval(
         .await
         .map_err(|e| format!("创建 QuickJS 上下文失败: {e}"))?;
     let shared = Arc::new(Mutex::new(SharedState::default()));
+    let init_notify = Arc::new(tokio::sync::Notify::new());
     let script_info_json = json!({
         "name": meta.name,
         "description": meta.description,
@@ -717,17 +718,20 @@ async fn setup_runtime_and_eval(
                 .map_err(|e| e.to_string())?;
 
             let shared_ready = shared.clone();
+            let notify_ready = init_notify.clone();
             globals
                 .set(
                     "__host_request_ready",
                     Func::from(move || {
                         let mut st = shared_ready.lock().unwrap();
                         st.request_handler_ready = true;
+                        notify_ready.notify_waiters();
                     }),
                 )
                 .map_err(|e| e.to_string())?;
 
             let shared_send = shared.clone();
+            let notify_send = init_notify.clone();
             globals
                 .set(
                     "__host_send",
@@ -737,8 +741,10 @@ async fn setup_runtime_and_eval(
                         let mut st = shared_send.lock().unwrap();
                         if event == "inited" {
                             st.inited_data = Some(parsed);
+                            notify_send.notify_waiters();
                         } else if event == "updateAlert" {
                             st.update_alert = Some(parsed);
+                            notify_send.notify_waiters();
                         }
                     }),
                 )
@@ -920,10 +926,28 @@ async fn setup_runtime_and_eval(
             }
             return Err("音源脚本初始化超时（未触发 lx.send(EVENT_NAMES.inited)）".to_string());
         }
-        if runtime.is_job_pending().await {
-            let _ = runtime.execute_pending_job().await;
+        let next_tick = if !require_inited_event && handler_ready {
+            (wait_start + Duration::from_millis(2500)).min(wait_deadline)
         } else {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            wait_deadline
+        };
+        // Drive QuickJS AsyncRuntime futures (including __host_http_request & __host_sleep_ms)
+        tokio::select! {
+            _ = runtime.idle() => {
+                let (has_inited2, has_alert2, handler_ready2) = {
+                    let st = shared.lock().unwrap();
+                    (st.inited_data.is_some(), st.update_alert.is_some(), st.request_handler_ready)
+                };
+                if has_inited2 || (!require_inited_event && handler_ready2) {
+                    break;
+                }
+                if require_inited_event && has_alert2 {
+                    return Err("音源脚本提示需要更新，未完成初始化".to_string());
+                }
+                return Err("音源脚本未触发 lx.send(EVENT_NAMES.inited)".to_string());
+            }
+            _ = init_notify.notified() => {}
+            _ = tokio::time::sleep_until(tokio::time::Instant::from_std(next_tick)) => {}
         }
     }
 
@@ -1070,7 +1094,7 @@ async fn invoke_single_request(
     payload: Value,
     overall_deadline: Instant,
 ) -> Result<String, String> {
-    let per_req_deadline = (Instant::now() + Duration::from_secs(10)).min(overall_deadline);
+    let per_req_deadline = (Instant::now() + Duration::from_secs(12)).min(overall_deadline);
     *deadline.lock().unwrap() = per_req_deadline + Duration::from_secs(1);
     let payload_str = payload.to_string();
     let (tx, mut rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
@@ -1115,22 +1139,23 @@ async fn invoke_single_request(
         .await;
     kick_res?;
 
-    loop {
-        match rx.try_recv() {
-            Ok(res) => return res,
-            Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
-                return Err("音源解析通道异常关闭".to_string());
+    // Drive QuickJS AsyncRuntime futures (including __host_http_request & __host_sleep_ms)
+    // concurrently while waiting for the JS promise result or deadline.
+    tokio::select! {
+        res = &mut rx => {
+            match res {
+                Ok(inner) => inner,
+                Err(_) => Err("音源解析通道异常关闭".to_string()),
             }
-            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
-                if Instant::now() > per_req_deadline {
-                    return Err("音源解析超时".to_string());
-                }
-                if runtime.is_job_pending().await {
-                    let _ = runtime.execute_pending_job().await;
-                } else {
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
+        }
+        _ = runtime.idle() => {
+            match rx.try_recv() {
+                Ok(inner) => inner,
+                Err(_) => Err("音源脚本未返回结果".to_string()),
             }
+        }
+        _ = tokio::time::sleep_until(tokio::time::Instant::from_std(per_req_deadline)) => {
+            Err("音源解析超时".to_string())
         }
     }
 }
@@ -1173,6 +1198,42 @@ pub async fn resolve_lx_music_url(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn drives_async_timers_during_init_and_resolve() {
+        let script = r#"
+/*
+ * @name 异步定时器测试源
+ * @version 1.0.0
+ * @author MeloTest
+ */
+lx.on(lx.EVENT_NAMES.request, async ({ info }) => {
+  await new Promise((resolve) => setTimeout(resolve, 35));
+  return 'https://example.com/async/' + info.musicInfo.songmid + '.mp3';
+});
+setTimeout(() => {
+  lx.send(lx.EVENT_NAMES.inited, {
+    status: true,
+    sources: { wy: { name: 'wy', type: 'music', actions: ['musicUrl'], qualitys: ['320k'] } }
+  });
+}, 25);
+"#;
+        let meta = parse_script_header(script, "async-test");
+        let init = init_lx_script(script, &meta, 64 * 1024 * 1024).await.unwrap();
+        assert!(init.sources.get("wy").is_some());
+        let (url, q) = resolve_lx_music_url_candidates(
+            script,
+            &meta,
+            "wy",
+            json!({ "songmid": "186016" }),
+            vec!["320k".to_string()],
+            64 * 1024 * 1024,
+        )
+        .await
+        .unwrap();
+        assert_eq!(url, "https://example.com/async/186016.mp3");
+        assert_eq!(q, "320k");
+    }
 
     #[tokio::test]
     async fn inits_and_resolves_mock_lx_script() {

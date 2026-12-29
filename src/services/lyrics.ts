@@ -1,5 +1,6 @@
 import { parseLrc, parseLrcLike, parseTTML, parseYrc, type LyricLine } from '@applemusic-like-lyrics/lyric';
 import { initSidecarToken, isTauri, SIDECAR_BASE, withSidecarToken } from './api';
+import { convertLyricLinesToSimplified } from './audio/zhConvert';
 import type { LyricBundle } from '../types/music';
 
 function formatMsToLrcTag(ms: number): string {
@@ -376,5 +377,5 @@ export function parseLyricBundle(bundle: LyricBundle): LyricLine[] {
     sanitizeNeteaseJsonLyrics(bundle.yromalrc || bundle.romalrc || '', false),
     'romanLyric'
   );
-  return normalized;
+  return convertLyricLinesToSimplified(normalized);
 }

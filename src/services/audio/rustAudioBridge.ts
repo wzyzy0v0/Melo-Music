@@ -76,7 +76,7 @@ export interface TrackAdvancedEvent {
 
 export interface RustAudioEventHandlers {
   onClock?: (event: AudioClockEvent) => void;
-  onEnded?: () => void;
+  onEnded?: (trackId?: string) => void;
   onTrackAdvanced?: (event: TrackAdvancedEvent) => void;
   onStatus?: (status: AudioEngineStatus) => void;
   onError?: (message: string) => void;
@@ -244,9 +244,10 @@ class RustAudioBridge {
         this.clock.updateAnchor(p.positionMs, p.durationMs, p.isPlaying, p.playbackRate);
         this.handlers.onClock?.(p);
       }),
-      listen('audio-engine-ended', () => {
+      listen<string | null>('audio-engine-ended', (ev) => {
         this.clock.setPlaying(false);
-        this.handlers.onEnded?.();
+        const trackId = typeof ev.payload === 'string' && ev.payload ? ev.payload : undefined;
+        this.handlers.onEnded?.(trackId);
       }),
       listen<TrackAdvancedEvent>('audio-engine-track-advanced', (ev) => {
         const p = ev.payload;

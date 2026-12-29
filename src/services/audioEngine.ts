@@ -245,7 +245,7 @@ class MeloAudioEngine {
       rustAudioBridge
         .subscribe({
           onClock: (ev) => this.handleEngineClock(ev),
-          onEnded: () => this.handleEngineEnded(),
+          onEnded: (trackId) => this.handleEngineEnded(trackId),
           onTrackAdvanced: (ev) => this.handleTrackAdvanced(ev),
           onStatus: (status) => this.syncEngineStatus(status),
           onError: (msg) => this.handleEngineError(msg),
@@ -599,9 +599,11 @@ class MeloAudioEngine {
     this.scheduleNextTrackPreload();
   }
 
-  private handleEngineEnded() {
-    this.flushNeteaseScrobble('playend');
+  private handleEngineEnded(endedTrackId?: string) {
     const st = usePlayerStore.getState();
+    if (st.isLoadingTrack) return;
+    if (endedTrackId && st.currentTrack && st.currentTrack.id !== endedTrackId) return;
+    this.flushNeteaseScrobble('playend');
     if (st.sleepTimerAfterTrack) {
       st.clearSleepTimer();
       st.setIsPlaying(false);

@@ -26,9 +26,11 @@ const TTML_MISS_TTL: Duration = Duration::from_secs(60);
 
 const TTML_DB_MIRRORS: &[&str] = &[
     "https://amll-ttml-db.gbclstudio.cn",
+    "https://cdn.jsdelivr.net/gh/Steve-xmh/amll-ttml-db@main",
     "https://cdn.jsdelivr.net/gh/amll-dev/amll-ttml-db@main",
-    "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main",
     "https://amlldb.bikonoo.com",
+    "https://raw.githubusercontent.com/Steve-xmh/amll-ttml-db/main",
+    "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main",
 ];
 
 #[derive(Clone)]
@@ -269,7 +271,7 @@ async fn ttml_handler(
         let url = format!("{mirror}/{dir}/{id}.ttml");
         let mirror_s = mirror.to_string();
         tokio::spawn(async move {
-            let res = http.get(&url).timeout(Duration::from_millis(3500)).send().await;
+            let res = http.get(&url).timeout(Duration::from_millis(5500)).send().await;
             let hit = match res {
                 Ok(resp) if resp.status().is_success() => match resp.text().await {
                     Ok(raw) => {
