@@ -400,6 +400,22 @@ fn is_blocked_ipv4(v4: Ipv4Addr) -> bool {
         || (a == 198 && (b == 18 || b == 19)) // Benchmark
 }
 
+fn is_tun_fake_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, _, _] = v4.octets();
+            a == 198 && (b == 18 || b == 19)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                let [a, b, _, _] = mapped.octets();
+                return a == 198 && (b == 18 || b == 19);
+            }
+            false
+        }
+    }
+}
+
 fn is_blocked_ipv6(v6: Ipv6Addr) -> bool {
     let seg0 = v6.segments()[0];
     v6.is_loopback()
@@ -430,6 +446,8 @@ pub async fn validate_remote_url_ssrf(raw_url: &str, https_only: bool) -> Result
         || host.ends_with(".localhost")
         || host.ends_with(".local")
         || host.ends_with(".internal")
+        || host.ends_with(".lan")
+        || host.ends_with(".home.arpa")
     {
         return Err("安全限制：拒绝访问本机或内网域名".to_string());
     }
@@ -441,6 +459,10 @@ pub async fn validate_remote_url_ssrf(raw_url: &str, https_only: bool) -> Result
         return Ok(parsed);
     }
 
+    if !host.contains('.') {
+        return Err("安全限制：拒绝访问单段内网主机名".to_string());
+    }
+
     let port = parsed.port_or_known_default().unwrap_or(if scheme == "https" { 443 } else { 80 });
     let addrs = tokio::net::lookup_host((host.as_str(), port))
         .await
@@ -449,7 +471,9 @@ pub async fn validate_remote_url_ssrf(raw_url: &str, https_only: bool) -> Result
     let mut resolved_any = false;
     for addr in addrs {
         resolved_any = true;
-        if is_blocked_ip(addr.ip()) {
+        // 仅允许合法公网域名经 Clash/Mihomo/sing-box TUN Fake-IP 虚拟网卡映射出的 198.18.0.0/15；
+        // 字面量 IP 与真实内网/回环/链路本地地址继续严格拦截。
+        if is_blocked_ip(addr.ip()) && !is_tun_fake_ip(addr.ip()) {
             return Err(format!(
                 "安全限制：目标域名解析到内网或回环地址 ({})，已拦截",
                 addr.ip()
@@ -619,6 +643,22 @@ mod tests {
             "::ffff:127.0.0.1".parse().unwrap()
         )));
         assert!(!is_blocked_ip(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))));
+    }
+
+    #[test]
+    fn allows_tun_fake_ip_only_for_resolved_domains() {
+        let fake_a = IpAddr::V4(Ipv4Addr::new(198, 18, 0, 255));
+        let fake_b = IpAddr::V4(Ipv4Addr::new(198, 19, 1, 1));
+        assert!(is_tun_fake_ip(fake_a));
+        assert!(is_tun_fake_ip(fake_b));
+        assert!(is_blocked_ip(fake_a));
+        assert!(is_blocked_ip(fake_b));
+
+        assert!(!is_tun_fake_ip(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))));
+        assert!(!is_tun_fake_ip(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))));
+        assert!(!is_tun_fake_ip(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1))));
+        assert!(!is_tun_fake_ip(IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254))));
+        assert!(!is_tun_fake_ip(IpAddr::V4(Ipv4Addr::new(198, 20, 0, 1))));
     }
 
     #[test]
