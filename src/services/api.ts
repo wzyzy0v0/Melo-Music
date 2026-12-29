@@ -210,53 +210,6 @@ export interface WasapiExclusiveProbe {
   message: string;
 }
 
-export interface NativePlaybackStatus {
-  active: boolean;
-  deviceName: string;
-  sampleRateHz: number;
-  sourceSampleRateHz: number;
-  bitDepth: number;
-  channels: number;
-  bitPerfect: boolean;
-  formatLabel: string;
-}
-
-export const nativeAudioApi = {
-  play: async (payload: {
-    localPath?: string;
-    url?: string;
-    deviceId?: string;
-    startSec?: number;
-    volume?: number;
-    muted?: boolean;
-  }): Promise<NativePlaybackStatus> => {
-    if (!isTauri()) {
-      throw new Error('仅桌面版支持 WASAPI 独占直通');
-    }
-    return invoke<NativePlaybackStatus>('native_audio_play', {
-      localPath: payload.localPath || null,
-      url: payload.url || null,
-      deviceId: payload.deviceId || null,
-      startSec: payload.startSec ?? 0,
-      volume: payload.volume ?? 1,
-      muted: payload.muted ?? false,
-    });
-  },
-  pause: () => (isTauri() ? invoke<void>('native_audio_pause').catch(() => {}) : Promise.resolve()),
-  resume: () => (isTauri() ? invoke<void>('native_audio_resume').catch(() => {}) : Promise.resolve()),
-  seek: (positionMs: number) =>
-    isTauri()
-      ? invoke<void>('native_audio_seek', { positionMs: Math.max(0, Math.floor(positionMs)) }).catch(
-          () => {}
-        )
-      : Promise.resolve(),
-  setVolume: (volume: number) =>
-    isTauri() ? invoke<void>('native_audio_set_volume', { volume }).catch(() => {}) : Promise.resolve(),
-  setMuted: (muted: boolean) =>
-    isTauri() ? invoke<void>('native_audio_set_muted', { muted }).catch(() => {}) : Promise.resolve(),
-  stop: () => (isTauri() ? invoke<void>('native_audio_stop').catch(() => {}) : Promise.resolve()),
-};
-
 export async function probeWasapiExclusive(
   deviceId?: string,
   sampleRateHz?: number,

@@ -37,6 +37,14 @@ export const WaveformSeekbar: React.FC<WaveformSeekbarProps> = ({
   playingRef.current = isPlaying;
 
   useEffect(() => {
+    if (!isPlaying) return;
+    audioEngine.acquireSpectrum();
+    return () => {
+      audioEngine.releaseSpectrum();
+    };
+  }, [isPlaying]);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');

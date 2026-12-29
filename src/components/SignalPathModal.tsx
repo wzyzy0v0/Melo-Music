@@ -25,12 +25,11 @@ export const SignalPathModal: React.FC = () => {
   const eqPreset = usePlayerStore((s) => s.eqPreset);
   const crossfeedMode = usePlayerStore((s) => s.crossfeedMode);
   const playbackRate = usePlayerStore((s) => s.playbackRate);
+  const preservePitch = usePlayerStore((s) => s.preservePitch);
   const transitionMode = usePlayerStore((s) => s.transitionMode);
-  const flowMixProfile = usePlayerStore((s) => s.flowMixProfile);
   const gaplessEnabled = usePlayerStore((s) => s.gaplessEnabled);
   const wasapiExclusiveEnabled = usePlayerStore((s) => s.wasapiExclusiveEnabled);
-  const wasapiExclusiveActive = usePlayerStore((s) => s.wasapiExclusiveActive);
-  const wasapiExclusiveDetail = usePlayerStore((s) => s.wasapiExclusiveDetail);
+  const audioEngineStatus = usePlayerStore((s) => s.audioEngineStatus);
   const audioOutputDeviceId = usePlayerStore((s) => s.audioOutputDeviceId);
 
   if (!open) return null;
@@ -73,24 +72,43 @@ export const SignalPathModal: React.FC = () => {
     });
   }
 
-  if (wasapiExclusiveActive && wasapiExclusiveDetail) {
+  nodes.push({
+    title: '原生音频解码',
+    detail: 'symphonia 原生解码 · 32-bit Float 内部管线',
+    quality: 'lossless',
+  });
+
+  if (
+    audioEngineStatus &&
+    audioEngineStatus.sourceSampleRateHz > 0 &&
+    audioEngineStatus.sampleRateHz > 0 &&
+    audioEngineStatus.sourceSampleRateHz !== audioEngineStatus.sampleRateHz
+  ) {
     nodes.push({
-      title: '独占直通旁路',
-      detail: '已跳过前端混音、EQ 与重采样处理',
+      title: '高精度重采样',
+      detail: `rubato FFT/Sinc 重采样 · ${(audioEngineStatus.sourceSampleRateHz / 1000).toFixed(1)} kHz → ${(audioEngineStatus.sampleRateHz / 1000).toFixed(1)} kHz`,
+      quality: 'enhanced',
+    });
+  }
+
+  if (audioEngineStatus?.bitPerfect) {
+    nodes.push({
+      title: 'Bit-Perfect 源码直通旁路',
+      detail: '已跳过 EQ、响度与混音处理，按整数位宽直出 DAC',
       quality: 'lossless',
     });
   } else {
     if (loudnessNormalization) {
       nodes.push({
-        title: '响度均衡 (ReplayGain)',
-        detail: '动态 RMS 目标增益平衡（Web Audio 32-bit Float）',
+        title: '响度均衡 (RMS 软限幅)',
+        detail: '原生 Rust 动态 RMS 目标增益平衡与防削波软限幅',
         quality: 'enhanced',
       });
     }
 
     if (eqEnabled) {
       nodes.push({
-        title: '10 段参数均衡器 (EQ)',
+        title: '10 段参数均衡器 (Rust Biquad)',
         detail: `31Hz – 16kHz 实时二阶滤波 · 预设：${eqPreset}`,
         quality: 'enhanced',
       });
@@ -98,15 +116,21 @@ export const SignalPathModal: React.FC = () => {
 
     if (crossfeedMode !== 'off') {
       nodes.push({
-        title: '耳机声场融合',
-        detail: `${crossfeedMode === 'standard' ? '标准 700Hz / 4.5dB' : '柔和 650Hz'} 缓解耳机头中效应`,
+        title: '耳机声场融合 (BS2B)',
+        detail: `${
+          crossfeedMode === 'spatial'
+            ? '空间环绕增强'
+            : crossfeedMode === 'standard'
+              ? '标准 700Hz / 4.5dB'
+              : '柔和 650Hz'
+        } 缓解耳机头中效应`,
         quality: 'enhanced',
       });
     }
 
     if (Math.abs(playbackRate - 1) > 0.01) {
       nodes.push({
-        title: '倍速重采样',
+        title: preservePitch ? '倍速播放 (WSOLA 保调)' : '倍速播放 (变调)',
         detail: `${playbackRate.toFixed(2)}x 播放速度`,
         quality: 'enhanced',
       });
@@ -114,33 +138,37 @@ export const SignalPathModal: React.FC = () => {
 
     if (transitionMode !== 'off') {
       nodes.push({
-        title: transitionMode === 'smart' ? `FlowMix (${flowMixProfile.toUpperCase()})` : '平滑淡入淡出 (Crossfade)',
-        detail: '等功率双 Deck 混音引擎',
+        title: '过渡混音 (等功率双 Deck)',
+        detail: '原生 Rust 等功率 Crossfade 混音引擎',
         quality: 'enhanced',
       });
     } else if (gaplessEnabled) {
       nodes.push({
-        title: '无间隙衔接',
-        detail: '双缓冲预载 · 曲目衔接零停顿',
+        title: '无间隙衔接 (采样级 Gapless)',
+        detail: '原生双缓冲预载 · 曲目衔接零停顿',
         quality: 'lossless',
       });
     }
   }
 
   nodes.push(
-    wasapiExclusiveActive && wasapiExclusiveDetail
+    audioEngineStatus?.outputMode === 'exclusive'
       ? {
           title: 'WASAPI 独占直通 DAC',
-          detail: `${wasapiExclusiveDetail.deviceName} · ${wasapiExclusiveDetail.bitDepth}-bit / ${(wasapiExclusiveDetail.sampleRateHz / 1000).toFixed(1)} kHz · ${
-            wasapiExclusiveDetail.bitPerfect ? 'Bit-Perfect 源码直出' : '硬件采样率适配'
+          detail: `${audioEngineStatus.deviceName} · ${audioEngineStatus.bitDepth}-bit / ${(audioEngineStatus.sampleRateHz / 1000).toFixed(1)} kHz · ${audioEngineStatus.formatLabel} · ${
+            audioEngineStatus.bitPerfect ? 'Bit-Perfect 源码直出' : '直通 DAC（经原生 DSP）'
           }`,
           quality: 'lossless',
         }
       : {
-          title: 'Windows 音频输出（系统共享）',
-          detail: wasapiExclusiveEnabled
-            ? '独占直通未激活，当前经系统共享输出'
-            : `设备：${audioOutputDeviceId === 'default' ? '系统默认输出设备' : '已选定物理输出设备'}`,
+          title: 'Windows WASAPI 共享输出',
+          detail: audioEngineStatus
+            ? `${audioEngineStatus.deviceName} · ${(audioEngineStatus.sampleRateHz / 1000).toFixed(1)} kHz · ${audioEngineStatus.formatLabel}${
+                audioEngineStatus.fallbackReason ? `（已从独占回退：${audioEngineStatus.fallbackReason}）` : ''
+              }`
+            : wasapiExclusiveEnabled
+              ? '独占直通待激活，播放时将尝试连接硬件 DAC'
+              : `设备：${audioOutputDeviceId === 'default' ? '系统默认输出设备' : '已选定物理输出设备'}`,
           quality: 'standard',
         }
   );

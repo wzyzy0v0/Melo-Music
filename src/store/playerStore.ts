@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { LyricLine } from '@applemusic-like-lyrics/lyric';
-import type { DesktopLyricsConfig, DesktopLyricsMode, NativePlaybackStatus } from '../services/api';
+import type { DesktopLyricsConfig, DesktopLyricsMode } from '../services/api';
+import type { AudioEngineStatus } from '../services/audio/rustAudioBridge';
 
 let snapshotPersistTimer: number | null = null;
 import {
@@ -42,7 +43,6 @@ import type {
   WaveformStyle,
 } from '../types/music';
 import type {
-  AmbientSoundId,
   CrossfeedMode,
   EqPresetId,
 } from '../services/audio/dspChain';
@@ -639,8 +639,7 @@ export interface PlayerStore {
   gaplessEnabled: boolean;
   wasapiExclusiveEnabled: boolean;
   wasapiExclusiveActive: boolean;
-  wasapiExclusiveDetail: NativePlaybackStatus | null;
-  ambientVolumes: Record<AmbientSoundId, number>;
+  audioEngineStatus: AudioEngineStatus | null;
   guestDjMode: GuestDjMode;
   aiPlaylistConfig: AiPlaylistConfig;
   listenBrainz: ListenBrainzConfig;
@@ -790,8 +789,7 @@ export interface PlayerStore {
   setGaplessEnabled: (enabled: boolean) => void;
   setWasapiExclusiveEnabled: (enabled: boolean) => void;
   setWasapiExclusiveActive: (active: boolean) => void;
-  setWasapiExclusiveDetail: (detail: NativePlaybackStatus | null) => void;
-  setAmbientVolume: (id: AmbientSoundId, volume: number) => void;
+  setAudioEngineStatus: (status: AudioEngineStatus | null) => void;
   setGuestDjMode: (mode: GuestDjMode) => void;
   setAiPlaylistConfig: (patch: Partial<AiPlaylistConfig>) => void;
   setListenBrainz: (patch: Partial<ListenBrainzConfig>) => void;
@@ -962,8 +960,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   gaplessEnabled: initialPrefs.gaplessEnabled ?? true,
   wasapiExclusiveEnabled: initialPrefs.wasapiExclusiveEnabled ?? false,
   wasapiExclusiveActive: false,
-  wasapiExclusiveDetail: null,
-  ambientVolumes: { rain: 0, vinyl: 0, fireplace: 0, cafe: 0 },
+  audioEngineStatus: null,
   guestDjMode: initialPrefs.guestDjMode ?? 'off',
   aiPlaylistConfig: {
     baseUrl: 'https://api.openai.com/v1',
@@ -1291,14 +1288,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     set({ wasapiExclusiveEnabled });
   },
   setWasapiExclusiveActive: (wasapiExclusiveActive) => set({ wasapiExclusiveActive }),
-  setWasapiExclusiveDetail: (wasapiExclusiveDetail) => set({ wasapiExclusiveDetail }),
-  setAmbientVolume: (id, volume) =>
-    set((s) => ({
-      ambientVolumes: {
-        ...s.ambientVolumes,
-        [id]: Math.max(0, Math.min(1, Number(volume) || 0)),
-      },
-    })),
+  setAudioEngineStatus: (audioEngineStatus) => set({ audioEngineStatus }),
   setGuestDjMode: (guestDjMode) => {
     savePrefs({ guestDjMode });
     set({ guestDjMode });

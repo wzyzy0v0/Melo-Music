@@ -1,4 +1,5 @@
 mod audio_devices;
+mod audio_engine;
 mod desktop_lyrics;
 mod discord_rpc;
 mod dpapi;
@@ -7,7 +8,6 @@ mod global_hotkeys;
 mod local_library;
 mod lyrics_fx;
 mod flow_palette;
-mod native_audio;
 mod security;
 mod server;
 mod sidecar;
@@ -180,6 +180,7 @@ fn show_main_window(app: &AppHandle) {
 fn cleanup_and_exit(app: &AppHandle) {
     let state = app.state::<AppState>();
     state.is_quitting.store(true, Ordering::SeqCst);
+    audio_engine::stop_global();
     state.smtc.clear();
     state.desktop_lyrics.shutdown();
     state.discord_rpc.clear();
@@ -1122,58 +1123,123 @@ fn probe_wasapi_exclusive(
 }
 
 #[tauri::command]
-async fn native_audio_play(
+async fn audio_engine_play(
     app: AppHandle,
-    local_path: Option<String>,
-    url: Option<String>,
+    spec: audio_engine::source::AudioSourceSpec,
     device_id: Option<String>,
-    start_sec: Option<f64>,
-    volume: Option<f32>,
-    muted: Option<bool>,
-) -> Result<native_audio::NativePlaybackStatus, String> {
+    output_mode: Option<audio_engine::wasapi_out::EngineOutputMode>,
+    start_ms: Option<u64>,
+    transition: Option<audio_engine::mixer::TransitionPlan>,
+) -> Result<audio_engine::AudioEngineStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        native_audio::controller().play(
-            app,
-            local_path,
-            url,
+        audio_engine::controller().play(
+            &app,
+            spec,
             device_id,
-            start_sec.unwrap_or(0.0),
-            volume.unwrap_or(1.0),
-            muted.unwrap_or(false),
+            output_mode.unwrap_or(audio_engine::wasapi_out::EngineOutputMode::Shared),
+            start_ms.unwrap_or(0),
+            transition,
         )
     })
     .await
-    .map_err(|e| format!("独占音频任务异常: {e}"))?
+    .map_err(|e| format!("音频播放任务异常: {e}"))?
 }
 
 #[tauri::command]
-fn native_audio_pause() {
-    native_audio::controller().pause();
+fn audio_engine_preload_next(spec: audio_engine::source::AudioSourceSpec) {
+    audio_engine::controller().preload_next(spec);
 }
 
 #[tauri::command]
-fn native_audio_resume() {
-    native_audio::controller().resume();
+fn audio_engine_pause() {
+    audio_engine::controller().pause();
 }
 
 #[tauri::command]
-fn native_audio_seek(position_ms: u64) {
-    native_audio::controller().seek(position_ms);
+fn audio_engine_resume() {
+    audio_engine::controller().resume();
 }
 
 #[tauri::command]
-fn native_audio_set_volume(volume: f32) {
-    native_audio::controller().set_volume(volume);
+fn audio_engine_seek(position_ms: u64) {
+    audio_engine::controller().seek(position_ms);
 }
 
 #[tauri::command]
-fn native_audio_set_muted(muted: bool) {
-    native_audio::controller().set_muted(muted);
+fn audio_engine_set_volume(volume: f32) {
+    audio_engine::controller().set_volume(volume);
 }
 
 #[tauri::command]
-fn native_audio_stop() {
-    native_audio::stop_global();
+fn audio_engine_set_muted(muted: bool) {
+    audio_engine::controller().set_muted(muted);
+}
+
+#[tauri::command]
+fn audio_engine_set_dsp(config: audio_engine::dsp::DspConfig) {
+    audio_engine::controller().set_dsp(config);
+}
+
+#[tauri::command]
+fn audio_engine_set_playback_rate(rate: f32, preserve_pitch: bool) {
+    audio_engine::controller().set_playback_rate(rate, preserve_pitch);
+}
+
+#[tauri::command]
+fn audio_engine_set_ab_loop(loop_range: Option<audio_engine::mixer::AbLoopRange>) {
+    audio_engine::controller().set_ab_loop(loop_range);
+}
+
+#[tauri::command]
+async fn audio_engine_set_output_device(
+    device_id: Option<String>,
+    output_mode: Option<audio_engine::wasapi_out::EngineOutputMode>,
+) -> Result<Option<audio_engine::AudioEngineStatus>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        audio_engine::controller().set_output(
+            device_id,
+            output_mode.unwrap_or(audio_engine::wasapi_out::EngineOutputMode::Shared),
+        )
+    })
+    .await
+    .map_err(|e| format!("切换输出设备异常: {e}"))?
+}
+
+#[tauri::command]
+async fn audio_engine_set_exclusive(
+    enabled: bool,
+    device_id: Option<String>,
+) -> Result<Option<audio_engine::AudioEngineStatus>, String> {
+    let mode = if enabled {
+        audio_engine::wasapi_out::EngineOutputMode::Exclusive
+    } else {
+        audio_engine::wasapi_out::EngineOutputMode::Shared
+    };
+    tauri::async_runtime::spawn_blocking(move || audio_engine::controller().set_output(device_id, mode))
+        .await
+        .map_err(|e| format!("切换独占模式异常: {e}"))?
+}
+
+#[tauri::command]
+fn audio_engine_set_spectrum_enabled(enabled: bool) {
+    audio_engine::controller().set_spectrum_enabled(enabled);
+}
+
+#[tauri::command]
+async fn audio_engine_extract_waveform(
+    spec: audio_engine::source::AudioSourceSpec,
+    bins: Option<usize>,
+) -> Result<Vec<f32>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        audio_engine::controller().extract_waveform(spec, bins.unwrap_or(96))
+    })
+    .await
+    .map_err(|e| format!("波形提取任务异常: {e}"))?
+}
+
+#[tauri::command]
+fn audio_engine_stop() {
+    audio_engine::stop_global();
 }
 
 #[tauri::command]
@@ -1430,6 +1496,7 @@ pub fn run() {
                             enter_background_low_memory(window.app_handle());
                         } else {
                             state.is_quitting.store(true, Ordering::SeqCst);
+                            audio_engine::stop_global();
                             state.smtc.clear();
                             state.desktop_lyrics.shutdown();
                             state.discord_rpc.clear();
@@ -1455,7 +1522,7 @@ pub fn run() {
                     }
                     tauri::WindowEvent::Destroyed => {
                         let state = window.state::<AppState>();
-                        native_audio::stop_global();
+                        audio_engine::stop_global();
                         state.smtc.clear();
                         state.desktop_lyrics.shutdown();
                         state.discord_rpc.clear();
@@ -1473,13 +1540,21 @@ pub fn run() {
             get_terms_accepted_version,
             save_terms_accepted_version,
             probe_wasapi_exclusive,
-            native_audio_play,
-            native_audio_pause,
-            native_audio_resume,
-            native_audio_seek,
-            native_audio_set_volume,
-            native_audio_set_muted,
-            native_audio_stop,
+            audio_engine_play,
+            audio_engine_preload_next,
+            audio_engine_pause,
+            audio_engine_resume,
+            audio_engine_seek,
+            audio_engine_set_volume,
+            audio_engine_set_muted,
+            audio_engine_set_dsp,
+            audio_engine_set_playback_rate,
+            audio_engine_set_ab_loop,
+            audio_engine_set_output_device,
+            audio_engine_set_exclusive,
+            audio_engine_set_spectrum_enabled,
+            audio_engine_extract_waveform,
+            audio_engine_stop,
             open_windows_sound_settings,
             set_desktop_lyrics_config,
             update_desktop_lyrics_line,

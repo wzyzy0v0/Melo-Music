@@ -48,6 +48,7 @@ hex = "0.4"
 window-vibrancy = "0.6"
 log = "0.4"
 symphonia = { version = "0.5", features = ["mp3", "flac", "aac", "isomp4", "wav", "ogg", "vorbis", "alac", "pcm"] }
+rubato = "0.16"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"

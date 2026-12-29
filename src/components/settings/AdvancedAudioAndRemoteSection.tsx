@@ -20,10 +20,10 @@ export const AdvancedAudioAndRemoteSection: React.FC = () => {
   const {
     wasapiExclusiveEnabled,
     wasapiExclusiveActive,
-    wasapiExclusiveDetail,
+    audioEngineStatus,
     setWasapiExclusiveEnabled,
     setWasapiExclusiveActive,
-    setWasapiExclusiveDetail,
+    setAudioEngineStatus,
     gaplessEnabled,
     setGaplessEnabled,
     ramPreloadEnabled,
@@ -123,12 +123,14 @@ export const AdvancedAudioAndRemoteSection: React.FC = () => {
               <div className="win-settings-text">
                 <div className="win-settings-title">WASAPI 独占直通模式 (Bit-Perfect)</div>
                 <div className="win-settings-desc">
-                  {wasapiExclusiveActive && wasapiExclusiveDetail
-                    ? `已直通：${wasapiExclusiveDetail.deviceName} · ${wasapiExclusiveDetail.bitDepth}-bit / ${(wasapiExclusiveDetail.sampleRateHz / 1000).toFixed(1)} kHz · ${
-                        wasapiExclusiveDetail.bitPerfect ? 'Bit-Perfect 源码直出' : '硬件采样率适配'
+                  {wasapiExclusiveActive && audioEngineStatus
+                    ? `已直通：${audioEngineStatus.deviceName} · ${audioEngineStatus.bitDepth}-bit / ${(audioEngineStatus.sampleRateHz / 1000).toFixed(1)} kHz · ${audioEngineStatus.formatLabel} · ${
+                        audioEngineStatus.bitPerfect ? 'Bit-Perfect 源码直出' : '直通 DAC（经原生 DSP）'
                       }`
-                    : wasapiHint ||
-                      '由原生音频引擎直接独占硬件 DAC 输出，绕过系统混音与重采样（开启时将自动旁路前端 EQ 与混音）'}
+                    : audioEngineStatus?.fallbackReason
+                      ? `已回退至共享模式：${audioEngineStatus.fallbackReason}`
+                      : wasapiHint ||
+                        '由原生 Rust 音频引擎直通硬件 DAC（关闭 EQ/音效且满音量时自动走 Bit-Perfect；开启音效后仍经原生 32-bit DSP 直通 DAC）'}
                 </div>
               </div>
             </div>
@@ -156,7 +158,7 @@ export const AdvancedAudioAndRemoteSection: React.FC = () => {
                     setWasapiHint(res.message);
                     if (!res.supported) {
                       setWasapiExclusiveActive(false);
-                      setWasapiExclusiveDetail(null);
+                      setAudioEngineStatus(null);
                       showToast(res.message);
                     }
                     await audioEngine.applyExclusiveModeChange(true);
