@@ -35,7 +35,8 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "visible": false,
-        "shadow": true
+        "shadow": true,
+        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,MediaSessionService --disable-background-networking --disable-component-update --disable-domain-reliability"
       }
     ],
     "security": {
