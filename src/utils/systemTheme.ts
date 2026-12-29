@@ -131,6 +131,21 @@ export function applySystemAccentCss(colors: SystemThemeColors, darkMode: boolea
   applyCoverAccentCss(null, darkMode, colors, 'system');
 }
 
+export function resolveLogoColor(accentHex: string, darkMode: boolean): string {
+  const clean = normalizeHex(accentHex, darkMode ? '#C4D6EC' : '#3B5373');
+  const lum = relativeLuminance(clean);
+  if (darkMode) {
+    if (lum < 0.42) {
+      return mixHex(clean, '#F2F6FC', Math.min(0.82, Math.max(0.28, (0.48 - lum) * 1.45)));
+    }
+    return clean;
+  }
+  if (lum > 0.36) {
+    return mixHex(clean, '#1E2634', Math.min(0.75, Math.max(0.25, (lum - 0.28) * 1.15)));
+  }
+  return clean;
+}
+
 export function applyCoverAccentCss(
   palette: FlowPalette | null,
   darkMode: boolean,
@@ -141,10 +156,11 @@ export function applyCoverAccentCss(
   const root = document.documentElement;
   const activeAccent = resolveSoftAccent(palette, darkMode, fallbackSystem, mode, customHex);
   const accentLight = mixHex(activeAccent, '#FFFFFF', darkMode ? 0.18 : 0.25);
+  const logoColor = resolveLogoColor(activeAccent, darkMode);
 
   root.style.setProperty('--win-accent', activeAccent);
   root.style.setProperty('--win-accent-light', accentLight);
-  root.style.setProperty('--win-logo-color', activeAccent);
+  root.style.setProperty('--win-logo-color', logoColor);
   root.style.setProperty(
     '--win-accent-soft',
     `color-mix(in oklab, ${activeAccent} ${darkMode ? '16%' : '11%'}, transparent)`

@@ -864,7 +864,7 @@ class MeloAudioEngine {
       store.setActivePlaybackLabel(
         `${resolved.playbackMeta.sourceName} · ${resolved.playbackMeta.badgeLabel} ${resolved.playbackMeta.detailText}`.trim()
       );
-      await rustAudioBridge.setDsp(this.buildDspConfig());
+      void rustAudioBridge.setDsp(this.buildDspConfig());
       const status = await rustAudioBridge.play({
         spec: resolved.spec,
         deviceId: normalizeDeviceId(store.audioOutputDeviceId),
@@ -914,9 +914,13 @@ class MeloAudioEngine {
       }
     } catch (err: any) {
       if (seq !== this.playSeq) return;
+      const errMsg = String(err?.message || err || '');
+      if (errMsg.includes('已切换至新曲目') || errMsg.includes('已取消旧曲目加载')) {
+        return;
+      }
       store.setIsLoadingTrack(false);
       store.setIsPlaying(false);
-      store.showToast(err?.message || '播放失败');
+      store.showToast(errMsg || '播放失败');
     }
   }
 
@@ -1264,6 +1268,13 @@ class MeloAudioEngine {
     }
   }
 
+  syncCurrentTrackCover() {
+    const coverUrl = usePlayerStore.getState().currentTrack?.coverUrl;
+    if (coverUrl) {
+      this.syncCoverToDesktopLyrics(coverUrl);
+    }
+  }
+
   async fetchLyricCandidates(track?: Track): Promise<LyricCandidate[]> {
     return fetchLyricCandidatesService(track);
   }
@@ -1290,8 +1301,6 @@ class MeloAudioEngine {
       if (res) {
         setDesktopLyricsAccent(res.rgb[0], res.rgb[1], res.rgb[2]);
         setDesktopLyricsCover(res.width, res.height, res.bgra);
-      } else {
-        setDesktopLyricsCover(0, 0, []);
       }
     });
   }

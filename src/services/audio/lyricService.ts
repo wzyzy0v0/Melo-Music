@@ -481,6 +481,29 @@ export async function loadLyricsForTrackService(
       if (fresh && Array.isArray(disk.lines) && disk.lines.length > 0) {
         const diskLines = disk.lines as LyricLine[];
         applyBest(diskLines, disk.label || '已缓存歌词', true);
+        if (disk.meta?.source === 'ttml') {
+          return;
+        }
+        // Non-TTML cache: render immediately, then silently try upgrading to AMLL TTML in background
+        const wantTtml =
+          store.autoBestLyrics || store.lyricProviderOrder[0] === 'ttml';
+        if (wantTtml) {
+          void withTimeout(tryProviderLyrics('ttml', meta), 4500, null).then((ttmlHit) => {
+            if (
+              ttmlHit &&
+              ttmlHit.lines.length > 0 &&
+              usePlayerStore.getState().currentTrack?.id === track.id
+            ) {
+              applyBest(ttmlHit.lines, ttmlHit.label, false, {
+                source: 'ttml',
+                platform: track.source,
+                rawId: track.rawId,
+                matchMode: ttmlHit.exactId ? 'direct' : 'fallback',
+                matchScore: Math.round(ttmlHit.matchScore),
+              });
+            }
+          });
+        }
         if (scoreLyricLines(diskLines).hasWordSync || !store.autoBestLyrics) {
           return;
         }
@@ -511,7 +534,7 @@ export async function loadLyricsForTrackService(
 
       await Promise.all(
         providers.map(async (p) => {
-          const timeoutMs = p === 'ttml' ? 2600 : p === 'lrclib' ? 1800 : 2200;
+          const timeoutMs = p === 'ttml' ? 4500 : p === 'lrclib' ? 1800 : 2200;
           const hit = await withTimeout(tryProviderLyrics(p, meta), timeoutMs, null);
           if (!hit || hit.lines.length === 0) return;
           if (usePlayerStore.getState().currentTrack?.id !== track.id) return;
@@ -537,7 +560,7 @@ export async function loadLyricsForTrackService(
             const lastMs = hit.lines[hit.lines.length - 1].startTime || 0;
             if (lastMs > track.durationMs + 12000) durPenalty = 140;
           }
-          const ttmlBonus = p === 'ttml' ? 500 : 0;
+          const ttmlBonus = p === 'ttml' ? 1200 : 0;
           const nativeBonus = isNative ? 95 : 0;
           const combined = sc.score + hit.matchScore + ttmlBonus + nativeBonus - durPenalty;
           if (combined > bestCombined) {
@@ -557,7 +580,7 @@ export async function loadLyricsForTrackService(
 
     const baseOrder = [...store.lyricProviderOrder];
     const preferred: LyricProviderId[] = [];
-    if (baseOrder[0] === 'ttml') preferred.push('ttml');
+    if (baseOrder.includes('ttml')) preferred.push('ttml');
     if (nativeProvider && !preferred.includes(nativeProvider)) preferred.push(nativeProvider);
     for (const p of baseOrder) {
       if (p !== 'local' && !preferred.includes(p)) preferred.push(p);
@@ -566,7 +589,7 @@ export async function loadLyricsForTrackService(
     for (const provider of preferred) {
       const hit = await withTimeout(
         tryProviderLyrics(provider, meta),
-        provider === 'ttml' ? 2600 : 2200,
+        provider === 'ttml' ? 4500 : 2200,
         null
       );
       if (hit && hit.lines.length > 0) {

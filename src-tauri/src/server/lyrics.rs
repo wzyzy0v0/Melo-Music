@@ -22,13 +22,13 @@ const LYRICS_CACHE_MAX_FILES: usize = 800;
 const LYRICS_CACHE_MAX_BYTES: usize = 512 * 1024;
 const TTML_CACHE_MAX: usize = 300;
 const TTML_HIT_TTL: Duration = Duration::from_secs(20 * 60);
-const TTML_MISS_TTL: Duration = Duration::from_secs(5 * 60);
+const TTML_MISS_TTL: Duration = Duration::from_secs(60);
 
 const TTML_DB_MIRRORS: &[&str] = &[
-    "https://amlldb.bikonoo.com",
     "https://amll-ttml-db.gbclstudio.cn",
-    "https://fastly.jsdelivr.net/gh/amll-dev/amll-ttml-db@main",
     "https://cdn.jsdelivr.net/gh/amll-dev/amll-ttml-db@main",
+    "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main",
+    "https://amlldb.bikonoo.com",
 ];
 
 #[derive(Clone)]
@@ -269,7 +269,7 @@ async fn ttml_handler(
         let url = format!("{mirror}/{dir}/{id}.ttml");
         let mirror_s = mirror.to_string();
         tokio::spawn(async move {
-            let res = http.get(&url).timeout(Duration::from_millis(2200)).send().await;
+            let res = http.get(&url).timeout(Duration::from_millis(3500)).send().await;
             let hit = match res {
                 Ok(resp) if resp.status().is_success() => match resp.text().await {
                     Ok(raw) => {

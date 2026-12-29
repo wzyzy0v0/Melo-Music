@@ -1,5 +1,7 @@
-use super::source::{open_media_source, AudioSourceSpec};
+use super::source::{open_media_source_cancellable, AudioSourceSpec};
 use rubato::{FftFixedIn, Resampler};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymphoniaError;
@@ -127,7 +129,16 @@ pub struct OpenedMedia {
 }
 
 pub fn open_symphonia(spec: &AudioSourceSpec) -> Result<OpenedMedia, String> {
-    let (source, hint) = open_media_source(spec)?;
+    open_symphonia_cancellable(spec, None)
+}
+
+pub fn open_symphonia_cancellable(
+    spec: &AudioSourceSpec,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Result<OpenedMedia, String> {
+    let probing = Arc::new(AtomicBool::new(true));
+    let (source, hint) =
+        open_media_source_cancellable(spec, cancel, Arc::clone(&probing))?;
     let mss = MediaSourceStream::new(source, Default::default());
     let probed = symphonia::default::get_probe()
         .format(
@@ -140,6 +151,7 @@ pub fn open_symphonia(spec: &AudioSourceSpec) -> Result<OpenedMedia, String> {
             &MetadataOptions::default(),
         )
         .map_err(|e| format!("无法识别音频格式: {e}"))?;
+    probing.store(false, Ordering::Relaxed);
 
     let format = probed.format;
     let track = format

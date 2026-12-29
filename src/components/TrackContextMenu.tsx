@@ -10,11 +10,11 @@ import {
   Heart16Filled,
   Heart16Regular,
   MusicNote216Regular,
+  Next16Regular,
   Person16Regular,
   Play16Regular,
   Sparkle16Regular,
   TextBulletListAddRegular,
-  Next16Regular,
 } from '@fluentui/react-icons';
 import { audioEngine } from '../services/audioEngine';
 import { downloadTrackToLocal, toggleLikeTrack } from '../services/trackActions';
@@ -35,23 +35,57 @@ export const TrackContextMenu: React.FC = () => {
   const queueTracks = usePlayerStore((s) => s.queue);
   const showToast = usePlayerStore((s) => s.showToast);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const [pos, setPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
+  const [pos, setPos] = useState<{
+    left: number;
+    top: number;
+    placement: 'bottom' | 'top';
+  }>({ left: 0, top: 0, placement: 'bottom' });
 
   useLayoutEffect(() => {
     if (!ctx) return;
     const el = menuRef.current;
-    const w = el ? el.offsetWidth : 220;
-    const h = el ? el.offsetHeight : 420;
-    const left = Math.max(10, Math.min(ctx.x, window.innerWidth - w - 10));
-    const top = Math.max(10, Math.min(ctx.y, window.innerHeight - h - 10));
-    setPos({ left, top });
+    const w = el ? el.offsetWidth : 236;
+    const h = el ? el.offsetHeight : 380;
+    const margin = 8;
+    const left = Math.max(margin, Math.min(ctx.x, window.innerWidth - w - margin));
+    const openUp = ctx.y + h > window.innerHeight - margin && ctx.y - h >= margin;
+    const top = openUp
+      ? Math.max(margin, ctx.y - h)
+      : Math.max(margin, Math.min(ctx.y, window.innerHeight - h - margin));
+    setPos({ left, top, placement: openUp ? 'top' : 'bottom' });
   }, [ctx]);
 
   useEffect(() => {
     if (!ctx) return;
     const onDismiss = () => closeContextMenu();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeContextMenu();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeContextMenu();
+        return;
+      }
+      const el = menuRef.current;
+      if (!el) return;
+      const items = Array.from(
+        el.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])')
+      );
+      if (items.length === 0) return;
+      const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        const nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % items.length;
+        items[nextIdx]?.focus();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        const prevIdx = currentIdx <= 0 ? items.length - 1 : currentIdx - 1;
+        items[prevIdx]?.focus();
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        items[0]?.focus();
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        items[items.length - 1]?.focus();
+      }
     };
     window.addEventListener('click', onDismiss);
     window.addEventListener('scroll', onDismiss, true);
@@ -82,33 +116,51 @@ export const TrackContextMenu: React.FC = () => {
   return (
     <div
       ref={menuRef}
+      role="menu"
+      aria-label={`${track.title} 操作菜单`}
+      data-placement={pos.placement}
       className="win-context-menu"
       style={{
         left: pos.left,
         top: pos.top,
-        maxHeight: 'calc(100vh - 20px)',
+        maxHeight: 'calc(100vh - 16px)',
         overflowY: 'auto',
       }}
       onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
     >
       <div className="win-ctx-header">
-        <div className="win-ellipsis" style={{ fontWeight: 600, fontSize: 12.5 }}>
-          {track.title}
+        <div className="win-ctx-thumb">
+          {track.coverUrl ? (
+            <img src={track.coverUrl} alt="" />
+          ) : (
+            <MusicNote216Regular style={{ opacity: 0.65 }} />
+          )}
         </div>
-        <div className="win-ellipsis" style={{ fontSize: 11, color: 'var(--win-text-secondary)' }}>
-          {track.artist}
+        <div className="win-ctx-meta">
+          <div className="win-ellipsis win-ctx-title">{track.title}</div>
+          <div className="win-ellipsis win-ctx-sub">{track.artist}</div>
         </div>
       </div>
 
-      <div className="win-ctx-sep" />
+      <div className="win-ctx-sep" role="separator" />
 
-      <button className="win-ctx-item" onClick={() => run(() => audioEngine.playTrack(track, queue))}>
-        <Play16Regular />
-        <span>立即播放</span>
+      <button
+        type="button"
+        role="menuitem"
+        className="win-ctx-item"
+        onClick={() => run(() => audioEngine.playTrack(track, queue))}
+      >
+        <span className="win-ctx-icon">
+          <Play16Regular />
+        </span>
+        <span className="win-ctx-label">立即播放</span>
+        <span className="win-ctx-shortcut">Enter</span>
       </button>
 
       <button
+        type="button"
+        role="menuitem"
         className="win-ctx-item"
         onClick={() =>
           run(() => {
@@ -117,11 +169,15 @@ export const TrackContextMenu: React.FC = () => {
           })
         }
       >
-        <Next16Regular />
-        <span>下一首播放</span>
+        <span className="win-ctx-icon">
+          <Next16Regular />
+        </span>
+        <span className="win-ctx-label">下一首播放</span>
       </button>
 
       <button
+        type="button"
+        role="menuitem"
         className="win-ctx-item"
         onClick={() =>
           run(() => {
@@ -130,34 +186,68 @@ export const TrackContextMenu: React.FC = () => {
           })
         }
       >
-        <TextBulletListAddRegular style={{ width: 16, height: 16 }} />
-        <span>添加到播放队列</span>
+        <span className="win-ctx-icon">
+          <TextBulletListAddRegular style={{ width: 16, height: 16 }} />
+        </span>
+        <span className="win-ctx-label">添加到播放队列</span>
       </button>
 
-      <div className="win-ctx-sep" />
+      <div className="win-ctx-sep" role="separator" />
 
-      <button className="win-ctx-item" onClick={() => run(() => toggleLikeTrack(track))}>
-        {isLiked ? <Heart16Filled style={{ color: '#ff4d67' }} /> : <Heart16Regular />}
-        <span>{isLiked ? '取消收藏' : '收藏 / 喜欢'}</span>
+      <button
+        type="button"
+        role="menuitem"
+        className="win-ctx-item"
+        onClick={() => run(() => toggleLikeTrack(track))}
+      >
+        <span className="win-ctx-icon">
+          {isLiked ? <Heart16Filled style={{ color: '#ff4d67' }} /> : <Heart16Regular />}
+        </span>
+        <span className="win-ctx-label">{isLiked ? '取消收藏' : '收藏 / 喜欢'}</span>
       </button>
 
-      <button className="win-ctx-item" onClick={() => run(() => openPlaylistPicker(track))}>
-        <AddSquareMultiple16Regular />
-        <span>添加到歌单…</span>
+      <button
+        type="button"
+        role="menuitem"
+        className="win-ctx-item"
+        onClick={() => run(() => openPlaylistPicker(track))}
+      >
+        <span className="win-ctx-icon">
+          <AddSquareMultiple16Regular />
+        </span>
+        <span className="win-ctx-label">添加到歌单…</span>
       </button>
 
-      <button className="win-ctx-item" onClick={() => run(() => downloadTrackToLocal(track))}>
-        {track.source === 'local' ? <FolderOpen16Regular /> : <ArrowDownload16Regular />}
-        <span>{track.source === 'local' ? '打开文件位置' : '下载到本地'}</span>
+      <button
+        type="button"
+        role="menuitem"
+        className="win-ctx-item"
+        onClick={() => run(() => downloadTrackToLocal(track))}
+      >
+        <span className="win-ctx-icon">
+          {track.source === 'local' ? <FolderOpen16Regular /> : <ArrowDownload16Regular />}
+        </span>
+        <span className="win-ctx-label">
+          {track.source === 'local' ? '打开文件位置' : '下载到本地'}
+        </span>
       </button>
 
       {track.source === 'local' && track.localPath && (
         <>
-          <button className="win-ctx-item" onClick={() => run(() => openTagEditor(track))}>
-            <Edit16Regular />
-            <span>编辑标签与封面…</span>
+          <button
+            type="button"
+            role="menuitem"
+            className="win-ctx-item"
+            onClick={() => run(() => openTagEditor(track))}
+          >
+            <span className="win-ctx-icon">
+              <Edit16Regular />
+            </span>
+            <span className="win-ctx-label">编辑标签与封面…</span>
           </button>
           <button
+            type="button"
+            role="menuitem"
             className="win-ctx-item"
             onClick={() =>
               run(async () => {
@@ -167,16 +257,19 @@ export const TrackContextMenu: React.FC = () => {
               })
             }
           >
-            <Sparkle16Regular />
-            <span>智能匹配封面与专辑</span>
+            <span className="win-ctx-icon">
+              <Sparkle16Regular />
+            </span>
+            <span className="win-ctx-label">智能匹配封面与专辑</span>
           </button>
         </>
       )}
 
       {(ctx.onRemove || track.source === 'local' || queueTracks.some((q) => q.id === track.id)) && (
         <button
-          className="win-ctx-item"
-          style={{ color: '#e85d68' }}
+          type="button"
+          role="menuitem"
+          className="win-ctx-item is-danger"
           onClick={() =>
             run(() => {
               if (ctx.onRemove) {
@@ -191,24 +284,32 @@ export const TrackContextMenu: React.FC = () => {
             })
           }
         >
-          <Delete16Regular />
-          <span>
+          <span className="win-ctx-icon">
+            <Delete16Regular />
+          </span>
+          <span className="win-ctx-label">
             {ctx.removeLabel || (track.source === 'local' ? '从列表移除' : '从播放队列移除')}
           </span>
         </button>
       )}
 
-      <div className="win-ctx-sep" />
+      <div className="win-ctx-sep" role="separator" />
 
       <button
+        type="button"
+        role="menuitem"
         className="win-ctx-item"
         onClick={() => run(() => openSongInfo(track))}
       >
-        <Comment16Regular />
-        <span>评论与歌曲百科…</span>
+        <span className="win-ctx-icon">
+          <Comment16Regular />
+        </span>
+        <span className="win-ctx-label">评论与歌曲百科…</span>
       </button>
 
       <button
+        type="button"
+        role="menuitem"
         className="win-ctx-item"
         onClick={() =>
           run(() =>
@@ -221,12 +322,16 @@ export const TrackContextMenu: React.FC = () => {
           )
         }
       >
-        <Person16Regular />
-        <span>查看歌手：{primaryArtist.name}</span>
+        <span className="win-ctx-icon">
+          <Person16Regular />
+        </span>
+        <span className="win-ctx-label">查看歌手：{primaryArtist.name}</span>
       </button>
 
       {track.album && (
         <button
+          type="button"
+          role="menuitem"
           className="win-ctx-item"
           onClick={() =>
             run(() =>
@@ -240,12 +345,16 @@ export const TrackContextMenu: React.FC = () => {
             )
           }
         >
-          <MusicNote216Regular />
-          <span>查看专辑</span>
+          <span className="win-ctx-icon">
+            <MusicNote216Regular />
+          </span>
+          <span className="win-ctx-label">查看专辑</span>
         </button>
       )}
 
       <button
+        type="button"
+        role="menuitem"
         className="win-ctx-item"
         onClick={() =>
           run(() => {
@@ -254,8 +363,11 @@ export const TrackContextMenu: React.FC = () => {
           })
         }
       >
-        <Copy16Regular />
-        <span>复制歌曲信息</span>
+        <span className="win-ctx-icon">
+          <Copy16Regular />
+        </span>
+        <span className="win-ctx-label">复制歌曲信息</span>
+        <span className="win-ctx-shortcut">Ctrl+C</span>
       </button>
     </div>
   );

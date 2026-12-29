@@ -63,8 +63,8 @@ function New-RecoloredLogo {
 }
 
 $logoLight = New-RecoloredLogo $logo `
-    ([System.Drawing.Color]::FromArgb(255, 38, 43, 54)) `
-    ([System.Drawing.Color]::FromArgb(255, 124, 136, 156))
+    ([System.Drawing.Color]::FromArgb(255, 51, 68, 92)) `
+    ([System.Drawing.Color]::FromArgb(255, 134, 155, 184))
 
 $logoDark = New-RecoloredLogo $logo `
     ([System.Drawing.Color]::FromArgb(255, 244, 246, 250)) `

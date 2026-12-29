@@ -297,6 +297,7 @@ export const App: React.FC = () => {
           await initSidecarToken();
           setSidecarOnline(true);
           audioEngine.reloadCurrentTrackLyrics();
+          audioEngine.syncCurrentTrackCover();
           const cachedProfile = usePlayerStore.getState().neteaseProfile;
           if (cachedProfile?.userId) {
             neteaseApi

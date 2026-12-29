@@ -1,5 +1,5 @@
 import { parseLrc, parseLrcLike, parseTTML, parseYrc, type LyricLine } from '@applemusic-like-lyrics/lyric';
-import { SIDECAR_BASE, withSidecarToken } from './api';
+import { initSidecarToken, isTauri, SIDECAR_BASE, withSidecarToken } from './api';
 import type { LyricBundle } from '../types/music';
 
 function formatMsToLrcTag(ms: number): string {
@@ -198,10 +198,23 @@ export interface CoverArtExtract {
 
 function loadImageForCanvas(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
+    let settled = false;
     const img = new Image();
+    const timer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, 8000);
+    const finish = (res: HTMLImageElement | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(res);
+    };
     img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
+    img.onload = () => finish(img);
+    img.onerror = () => finish(null);
     img.src = src;
   });
 }
@@ -292,6 +305,9 @@ export async function extractCoverArtAndAccent(imageUrl: string): Promise<CoverA
   }
   // Fallback via local sidecar proxy when remote CDN lacks CORS headers
   if (/^https?:\/\//i.test(imageUrl) && !imageUrl.startsWith(SIDECAR_BASE)) {
+    if (isTauri()) {
+      await initSidecarToken().catch(() => '');
+    }
     const proxied = withSidecarToken(`${SIDECAR_BASE}/api/cover-proxy?url=${encodeURIComponent(imageUrl)}`);
     const proxyImg = await loadImageForCanvas(proxied);
     if (proxyImg) {

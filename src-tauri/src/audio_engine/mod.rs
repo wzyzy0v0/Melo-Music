@@ -4,12 +4,15 @@ pub mod mixer;
 pub mod source;
 pub mod wasapi_out;
 
-use decoder::{extract_waveform_peaks, open_symphonia, AudioDeckDecoder};
+use decoder::{
+    extract_waveform_peaks, open_symphonia, open_symphonia_cancellable, AudioDeckDecoder,
+    OpenedMedia,
+};
 use dsp::{DspChain, DspConfig, WsolaStretcher};
 use mixer::{AbLoopRange, CrossfadeState, TransitionPlan};
 use serde::Serialize;
 use source::AudioSourceSpec;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -53,6 +56,7 @@ pub struct TrackAdvancedEvent {
 enum EngineCmd {
     Load {
         spec: AudioSourceSpec,
+        opened: Option<OpenedMedia>,
         device_id: Option<String>,
         mode: EngineOutputMode,
         start_ms: u64,
@@ -104,6 +108,9 @@ pub struct AudioEngineController {
     cached_dsp: Mutex<DspConfig>,
     cached_device: Mutex<Option<String>>,
     cached_mode: Mutex<Option<EngineOutputMode>>,
+    load_seq: AtomicU64,
+    active_load_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    preloaded_track_id: Mutex<Option<String>>,
 }
 
 static GLOBAL_ENGINE: OnceLock<AudioEngineController> = OnceLock::new();
@@ -172,6 +179,14 @@ impl AudioEngineController {
         start_ms: u64,
         transition: Option<TransitionPlan>,
     ) -> Result<AudioEngineStatus, String> {
+        let my_seq = self.load_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Ok(mut g) = self.active_load_cancel.lock() {
+            if let Some(prev) = g.replace(Arc::clone(&cancel)) {
+                prev.store(true, Ordering::SeqCst);
+            }
+        }
+
         if let Ok(mut g) = self.cached_device.lock() {
             *g = device_id.clone();
         }
@@ -179,9 +194,30 @@ impl AudioEngineController {
             *g = Some(mode);
         }
         let tx = self.ensure_thread(app)?;
+
+        // Reuse already-preloaded gapless deck directly when track_id matches.
+        let matches_preloaded = self
+            .preloaded_track_id
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .map(|id| id == spec.track_id)
+            .unwrap_or(false);
+
+        let opened = if matches_preloaded {
+            None
+        } else {
+            let media = open_symphonia_cancellable(&spec, Some(Arc::clone(&cancel)))?;
+            if self.load_seq.load(Ordering::SeqCst) != my_seq || cancel.load(Ordering::Relaxed) {
+                return Err("已切换至新曲目".to_string());
+            }
+            Some(media)
+        };
+
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         tx.send(EngineCmd::Load {
             spec,
+            opened,
             device_id,
             mode,
             start_ms,
@@ -441,6 +477,9 @@ fn run_engine_loop(
             if let Ok(res) = prx.try_recv() {
                 preload_rx = None;
                 if let Ok(pair) = res {
+                    if let Ok(mut g) = controller().preloaded_track_id.lock() {
+                        *g = Some(pair.1.track_id.clone());
+                    }
                     preloaded = Some(pair);
                 }
             }
@@ -653,6 +692,7 @@ fn run_engine_loop(
                 }
                 EngineCmd::Load {
                     spec,
+                    opened: preopened,
                     device_id: new_dev,
                     mode: new_mode,
                     start_ms,
@@ -668,11 +708,19 @@ fn run_engine_loop(
                         st.reset();
                     }
 
-                    // Reuse preloaded deck only when track_id matches and device didn't change
-                    let reused_preloaded = if device_changed {
-                        preloaded = None;
+                    // Reuse preloaded deck only when caller didn't pre-open and track_id matches
+                    let reused_preloaded = if device_changed || preopened.is_some() {
+                        if device_changed {
+                            preloaded = None;
+                            if let Ok(mut g) = controller().preloaded_track_id.lock() {
+                                *g = None;
+                            }
+                        }
                         None
                     } else if let Some((pd, pspec)) = preloaded.take() {
+                        if let Ok(mut g) = controller().preloaded_track_id.lock() {
+                            *g = None;
+                        }
                         if pspec.track_id == spec.track_id {
                             Some((pd, pspec))
                         } else {
@@ -687,6 +735,8 @@ fn run_engine_loop(
                             pd.seek_ms(start_ms);
                         }
                         Ok((None, Some((pd, pspec))))
+                    } else if let Some(media) = preopened {
+                        Ok((Some(media), None))
                     } else {
                         open_symphonia(&spec).map(|o| (Some(o), None))
                     };
@@ -713,6 +763,9 @@ fn run_engine_loop(
 
                             if need_reopen {
                                 preloaded = None;
+                                if let Ok(mut g) = controller().preloaded_track_id.lock() {
+                                    *g = None;
+                                }
                                 outgoing_deck = None;
                                 crossfade = None;
                                 drop(output.take());
@@ -743,7 +796,12 @@ fn run_engine_loop(
                                     }
                                 }
                             } else if let Some(ref o) = output {
-                                if paused {
+                                if transition.is_none() {
+                                    o.stop();
+                                    o.reset();
+                                    o.prime_silence();
+                                    let _ = o.start();
+                                } else if paused {
                                     let _ = o.start();
                                 }
                             }

@@ -462,8 +462,20 @@ export const ImmersivePlayer: React.FC = () => {
         if (!cancelled && p) setPalette(p);
       })
       .catch(() => {});
+    let unlisten: (() => void) | null = null;
+    if (isTauri()) {
+      listen<FlowPalette>('melo-flow-palette', (ev) => {
+        if (!cancelled && ev.payload?.base) setPalette(ev.payload);
+      })
+        .then((fn) => {
+          if (cancelled) fn();
+          else unlisten = fn;
+        })
+        .catch(() => {});
+    }
     return () => {
       cancelled = true;
+      if (unlisten) unlisten();
     };
   }, [currentTrack?.id, fullPlayerOpen]);
 

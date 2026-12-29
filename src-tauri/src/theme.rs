@@ -94,6 +94,43 @@ pub fn get_system_theme_colors() -> SystemThemeColors {
     SystemThemeColors::default()
 }
 
+fn srgb_luminance(r: u8, g: u8, b: u8) -> f32 {
+    let to_lin = |v: u8| {
+        let s = v as f32 / 255.0;
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * to_lin(r) + 0.7152 * to_lin(g) + 0.0722 * to_lin(b)
+}
+
+fn mix_rgb(c1: (u8, u8, u8), c2: (u8, u8, u8), ratio: f32) -> (u8, u8, u8) {
+    let t = ratio.clamp(0.0, 1.0);
+    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8;
+    (mix(c1.0, c2.0), mix(c1.1, c2.1), mix(c1.2, c2.2))
+}
+
+pub fn build_adaptive_logo_icon(colors: &SystemThemeColors) -> tauri::image::Image<'static> {
+    let base = (colors.r, colors.g, colors.b);
+    let lum = srgb_luminance(base.0, base.1, base.2);
+    let (r, g, b) = if colors.is_dark {
+        if lum < 0.44 {
+            let ratio = ((0.50 - lum) / 0.50).clamp(0.28, 0.85);
+            mix_rgb(base, (238, 244, 252), ratio)
+        } else {
+            base
+        }
+    } else if lum > 0.40 {
+        let ratio = ((lum - 0.30) / 0.70).clamp(0.25, 0.78);
+        mix_rgb(base, (34, 44, 62), ratio)
+    } else {
+        base
+    };
+    build_tinted_logo_icon(r, g, b)
+}
+
 pub fn build_tinted_logo_icon(r: u8, g: u8, b: u8) -> tauri::image::Image<'static> {
     let mut rgba = Vec::with_capacity(64 * 64 * 4);
     for &a in LOGO_ALPHA_64 {

@@ -235,27 +235,28 @@ export async function resolveTrackSource(
     const reqLevel = ctx.overrideNeteaseLevel || ctx.neteaseQuality;
     const cacheKey = `netease:${track.rawId}:${reqLevel}`;
 
-    if (!ctx.forceFresh && !ctx.forceDowngrade && ctx.audioCacheEnabled) {
-      try {
-        const hit = await cacheApi.hasAudioCache(cacheKey);
-        if (hit?.cached) {
-          const proxyUrl = buildAudioProxyUrl('https://music.126.net/', cacheKey);
-          return {
-            spec: { trackId: track.id, url: proxyUrl },
-            playbackMeta: buildQualityMeta('网易云·缓存', 'netease', { level: reqLevel }),
-            rawUrl: proxyUrl,
-            isCached: true,
-          };
-        }
-      } catch {}
-    }
-
     if (ctx.forceFresh) {
       invalidateSongUrlCache(track.rawId);
     }
 
     if (!ctx.forceDowngrade) {
-      const res = await neteaseApi.songUrl(track.rawId, reqLevel, Boolean(ctx.forceFresh));
+      const checkCache =
+        !ctx.forceFresh && ctx.audioCacheEnabled
+          ? cacheApi.hasAudioCache(cacheKey).catch(() => ({ cached: false }))
+          : Promise.resolve({ cached: false });
+      const [hit, res] = await Promise.all([
+        checkCache,
+        neteaseApi.songUrl(track.rawId, reqLevel, Boolean(ctx.forceFresh)),
+      ]);
+      if (hit?.cached) {
+        const proxyUrl = buildAudioProxyUrl('https://music.126.net/', cacheKey);
+        return {
+          spec: { trackId: track.id, url: proxyUrl },
+          playbackMeta: buildQualityMeta('网易云·缓存', 'netease', { level: reqLevel }),
+          rawUrl: proxyUrl,
+          isCached: true,
+        };
+      }
       if (res.url && !res.isTrial && !isSkyLevel(res.level)) {
         return {
           spec: { trackId: track.id, url: res.url },

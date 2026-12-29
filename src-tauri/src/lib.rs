@@ -25,7 +25,7 @@ use local_library::LocalTrack;
 use security::AccessRegistry;
 use sidecar::{SidecarManager, SidecarStatus};
 use smtc::{SmtcManager, SmtcStatus, SmtcTrackMetadata};
-use theme::{build_tinted_logo_icon, get_system_theme_colors, SystemThemeColors};
+use theme::{build_adaptive_logo_icon, get_system_theme_colors, SystemThemeColors};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -203,7 +203,7 @@ fn update_tray_playback_label(state: &AppState, is_playing: bool) {
 #[tauri::command]
 fn get_system_theme(app: AppHandle) -> SystemThemeColors {
     let colors = get_system_theme_colors();
-    let icon = build_tinted_logo_icon(colors.r, colors.g, colors.b);
+    let icon = build_adaptive_logo_icon(&colors);
     if let Some(tray) = app.tray_by_id("melo-tray") {
         let _ = tray.set_icon(Some(icon.clone()));
     }
@@ -1442,7 +1442,7 @@ pub fn run() {
                 });
 
             let sys_theme = get_system_theme_colors();
-            let tinted_icon = build_tinted_logo_icon(sys_theme.r, sys_theme.g, sys_theme.b);
+            let tinted_icon = build_adaptive_logo_icon(&sys_theme);
             let _tray = tray_builder.icon(tinted_icon.clone()).build(app)?;
 
             app.manage(AppState {
