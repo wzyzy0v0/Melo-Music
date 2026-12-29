@@ -3,13 +3,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
   ArrowSwap16Regular,
-  Dismiss16Regular,
   LockClosed16Regular,
   LockOpen16Regular,
-  MusicNote216Regular,
   Next16Regular,
   Pause16Regular,
   Play16Regular,
+  Power20Regular,
   Previous16Regular,
   TextBulletListLtr16Regular,
   Window16Regular,
@@ -120,8 +119,6 @@ export const TrayMenuApp: React.FC = () => {
     invoke('tray_menu_action', { action }).catch(() => {});
   };
 
-  const hasTrack = Boolean(state.title.trim());
-
   return (
     <div
       ref={shellRef}
@@ -130,35 +127,6 @@ export const TrayMenuApp: React.FC = () => {
       className="win-tray-menu-shell"
       onContextMenu={(e) => e.preventDefault()}
     >
-      <button
-        type="button"
-        className="win-tray-header"
-        onClick={() => trigger('show')}
-        title={hasTrack ? `${state.title} - ${state.artist}` : '打开 Melo'}
-      >
-        <div className="win-tray-header-icon">
-          <MusicNote216Regular />
-        </div>
-        <div className="win-tray-header-meta">
-          <div className="win-ellipsis win-tray-header-title">
-            {hasTrack ? state.title : 'Melo'}
-          </div>
-          <div className="win-ellipsis win-tray-header-sub">
-            {hasTrack
-              ? state.artist || (state.isPlaying ? '正在播放' : '已暂停')
-              : '桌面音乐播放器'}
-          </div>
-        </div>
-        {hasTrack && (
-          <span
-            className={`win-tray-status-dot ${state.isPlaying ? 'is-playing' : ''}`}
-            aria-hidden="true"
-          />
-        )}
-      </button>
-
-      <div className="win-ctx-sep" role="separator" />
-
       <button
         type="button"
         role="menuitem"
@@ -256,13 +224,13 @@ export const TrayMenuApp: React.FC = () => {
       <button
         type="button"
         role="menuitem"
-        className="win-ctx-item win-ctx-danger"
+        className="win-ctx-item"
         onClick={() => trigger('quit')}
       >
         <span className="win-ctx-icon">
-          <Dismiss16Regular />
+          <Power20Regular style={{ width: 16, height: 16 }} />
         </span>
-        <span className="win-ctx-label">退出 Melo</span>
+        <span className="win-ctx-label">退出</span>
       </button>
     </div>
   );

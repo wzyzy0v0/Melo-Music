@@ -25,9 +25,7 @@ use local_library::LocalTrack;
 use security::AccessRegistry;
 use sidecar::{SidecarManager, SidecarStatus};
 use smtc::{SmtcManager, SmtcStatus, SmtcTrackMetadata};
-use theme::{
-    build_adaptive_logo_icon, get_system_theme_colors, is_windows_taskbar_dark, SystemThemeColors,
-};
+use theme::{build_adaptive_logo_icon, get_system_theme_colors, SystemThemeColors};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -218,8 +216,8 @@ fn cleanup_and_exit(app: &AppHandle) {
     app.exit(0);
 }
 
-const TRAY_MENU_W: f64 = 256.0;
-const TRAY_MENU_H: f64 = 404.0;
+const TRAY_MENU_W: f64 = 224.0;
+const TRAY_MENU_H: f64 = 308.0;
 
 fn emit_tray_menu_state(app: &AppHandle, snap: &TrayMenuState) {
     let _ = app.emit_to("tray-menu", "tray-menu-state", snap);
@@ -334,7 +332,7 @@ fn toggle_or_show_tray_menu(app: &AppHandle, click_pos: PhysicalPosition<f64>) {
         return;
     }
 
-    let is_dark = is_windows_taskbar_dark();
+    let is_dark = get_system_theme_colors().is_dark;
     let snap = {
         let state = app.state::<AppState>();
         if let Ok(mut ts) = state.tray_shown_at.lock() {
@@ -392,7 +390,7 @@ fn hide_tray_menu_window(app: &AppHandle) {
 #[tauri::command]
 fn get_tray_menu_state(state: State<'_, AppState>) -> TrayMenuState {
     let mut g = state.tray_state.lock().unwrap_or_else(|e| e.into_inner());
-    g.is_dark = is_windows_taskbar_dark();
+    g.is_dark = get_system_theme_colors().is_dark;
     g.clone()
 }
 
@@ -1661,7 +1659,7 @@ pub fn run() {
                 close_to_tray: AtomicBool::new(true),
                 is_quitting: AtomicBool::new(false),
                 tray_state: Mutex::new(TrayMenuState {
-                    is_dark: is_windows_taskbar_dark(),
+                    is_dark: sys_theme.is_dark,
                     ..Default::default()
                 }),
                 tray_shown_at: Mutex::new(None),
@@ -1670,7 +1668,7 @@ pub fn run() {
 
             #[cfg(target_os = "windows")]
             if let Some(tray_win) = app.get_webview_window("tray-menu") {
-                apply_tray_menu_vibrancy(&tray_win, is_windows_taskbar_dark());
+                apply_tray_menu_vibrancy(&tray_win, sys_theme.is_dark);
             }
 
             if let Some(window) = app.get_webview_window("main") {
