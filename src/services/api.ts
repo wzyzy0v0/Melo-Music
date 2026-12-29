@@ -91,8 +91,12 @@ export function toLocalAudioStreamUrl(filePath?: string | null): string {
   return withSidecarToken(`${SIDECAR_BASE}/api/local-audio?path=${encodeURIComponent(filePath)}`);
 }
 
-async function sidecarFetch<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
-  const token = await initSidecarToken(retried);
+async function sidecarFetch<T>(
+  path: string,
+  init?: RequestInit,
+  attempt = 0
+): Promise<T> {
+  const token = await initSidecarToken(attempt > 0);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...((init?.headers as Record<string, string>) || {}),
@@ -100,16 +104,29 @@ async function sidecarFetch<T>(path: string, init?: RequestInit, retried = false
   if (token) {
     headers['X-Melo-Token'] = token;
   }
-  const res = await fetch(`${SIDECAR_BASE}${path}`, {
-    ...init,
-    headers,
-  });
-  if (res.status === 403 && !retried && isTauri()) {
-    return sidecarFetch<T>(path, init, true);
+  let res: Response;
+  try {
+    res = await fetch(`${SIDECAR_BASE}${path}`, {
+      ...init,
+      headers,
+    });
+  } catch (err) {
+    if (attempt < 2) {
+      await new Promise((r) => window.setTimeout(r, attempt === 0 ? 220 : 550));
+      return sidecarFetch<T>(path, init, attempt + 1);
+    }
+    const raw = err instanceof Error ? err.message : String(err || '');
+    if (/failed to fetch|networkerror|load failed/i.test(raw)) {
+      throw new Error('本地音乐服务连接中断，请稍后重试');
+    }
+    throw err;
+  }
+  if (res.status === 403 && attempt === 0 && isTauri()) {
+    return sidecarFetch<T>(path, init, 1);
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data?.error || `侧车请求失败: HTTP ${res.status}`);
+    throw new Error(data?.error || `本地服务请求失败: HTTP ${res.status}`);
   }
   return data as T;
 }

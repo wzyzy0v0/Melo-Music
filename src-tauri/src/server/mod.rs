@@ -160,12 +160,14 @@ fn apply_cors_headers(headers: &mut HeaderMap, origin: Option<&str>) {
     );
 }
 
-fn forbidden_json(msg: &str) -> Response {
-    (
+fn forbidden_json(msg: &str, origin: Option<&str>) -> Response {
+    let mut resp = (
         StatusCode::FORBIDDEN,
         Json(json!({ "ok": false, "error": msg })),
     )
-        .into_response()
+        .into_response();
+    apply_cors_headers(resp.headers_mut(), origin);
+    resp
 }
 
 async fn security_middleware(
@@ -181,7 +183,7 @@ async fn security_middleware(
         .map(|h| is_allowed_host(h, state.bound_port))
         .unwrap_or(false);
     if !host_ok {
-        return forbidden_json("Forbidden: invalid Host header");
+        return forbidden_json("Forbidden: invalid Host header", None);
     }
 
     // 2. 严格校验 Origin（存在但不在白名单内时一律拒绝）
@@ -192,7 +194,7 @@ async fn security_middleware(
         .map(|s| s.to_string());
     if let Some(ref orig) = origin {
         if !is_allowed_origin(orig) {
-            return forbidden_json("Forbidden: origin not allowed");
+            return forbidden_json("Forbidden: origin not allowed", None);
         }
     }
 
@@ -208,7 +210,7 @@ async fn security_middleware(
     if !is_health {
         let expected = state.auth_token.as_bytes();
         if expected.is_empty() {
-            return forbidden_json("Forbidden: gateway token not configured");
+            return forbidden_json("Forbidden: gateway token not configured", origin.as_deref());
         }
 
         let header_ok = req
@@ -226,7 +228,7 @@ async fn security_middleware(
                 .unwrap_or(false);
 
         if !header_ok && !query_ok {
-            return forbidden_json("Forbidden: invalid sidecar token");
+            return forbidden_json("Forbidden: invalid sidecar token", origin.as_deref());
         }
     }
 

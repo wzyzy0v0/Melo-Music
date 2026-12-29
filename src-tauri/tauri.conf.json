@@ -28,7 +28,7 @@
         "title": "Melo Tray Menu",
         "url": "index.html?view=tray-menu",
         "width": 256,
-        "height": 334,
+        "height": 404,
         "resizable": false,
         "decorations": false,
         "transparent": true,

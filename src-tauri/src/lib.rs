@@ -219,7 +219,7 @@ fn cleanup_and_exit(app: &AppHandle) {
 }
 
 const TRAY_MENU_W: f64 = 256.0;
-const TRAY_MENU_H: f64 = 334.0;
+const TRAY_MENU_H: f64 = 404.0;
 
 fn emit_tray_menu_state(app: &AppHandle, snap: &TrayMenuState) {
     let _ = app.emit_to("tray-menu", "tray-menu-state", snap);
@@ -232,7 +232,7 @@ fn apply_tray_menu_vibrancy(win: &tauri::WebviewWindow, is_dark: bool) {
         DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
         DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
     };
-    use window_vibrancy::{apply_acrylic, clear_acrylic};
+    use window_vibrancy::{apply_acrylic, apply_mica, clear_acrylic, clear_mica};
 
     if let Ok(raw_hwnd) = win.hwnd() {
         let hwnd = HWND(raw_hwnd.0);
@@ -254,12 +254,15 @@ fn apply_tray_menu_vibrancy(win: &tauri::WebviewWindow, is_dark: bool) {
         }
     }
     let _ = clear_acrylic(win);
-    let tint = if is_dark {
-        Some((32, 32, 36, 185))
-    } else {
-        Some((248, 248, 250, 195))
-    };
-    let _ = apply_acrylic(win, tint);
+    let _ = clear_mica(win);
+    if apply_mica(win, Some(is_dark)).is_err() {
+        let tint = if is_dark {
+            Some((32, 32, 36, 185))
+        } else {
+            Some((248, 248, 250, 195))
+        };
+        let _ = apply_acrylic(win, tint);
+    }
 }
 
 #[cfg(target_os = "windows")]
