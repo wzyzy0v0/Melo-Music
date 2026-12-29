@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Checkmark16Regular, Dismiss16Regular } from '@fluentui/react-icons';
+import { lxApi } from '../../services/api';
 import { audioEngine } from '../../services/audioEngine';
 import { usePlayerStore } from '../../store/playerStore';
 import { formatMs } from '../PlayerBar';
@@ -64,6 +65,7 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
   setPinControls,
 }) => {
   const [activeTab, setActiveTab] = useState<FlyoutTab>(initialTab);
+  const [switchingKey, setSwitchingKey] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -75,6 +77,8 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
     neteaseQuality,
     lxQuality,
     lxSources,
+    sidecarOnline,
+    setLxState,
     lyricCandidates,
     activeLyricLabel,
     playerLayout,
@@ -91,6 +95,25 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
     setGuestDjMode,
     durationMs,
   } = usePlayerStore();
+
+  useEffect(() => {
+    if (activeTab === 'track' && sidecarOnline && lxSources.length === 0) {
+      lxApi
+        .listSources()
+        .then((res) => setLxState(res.activeId, res.sources))
+        .catch(() => {});
+    }
+  }, [activeTab, sidecarOnline, lxSources.length, setLxState]);
+
+  const runSwitch = async (key: string, fn: () => Promise<void>) => {
+    if (switchingKey) return;
+    setSwitchingKey(key);
+    try {
+      await fn();
+    } finally {
+      setSwitchingKey(null);
+    }
+  };
 
   const autoplayOn = guestDjMode !== 'off';
 
@@ -144,18 +167,25 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
                       : activePlaybackMeta?.activeEngine === 'netease'
                       ? neteaseQuality === q.id
                       : lxQuality === q.id;
+                    const rowKey = `q:${q.id}`;
+                    const isBusy = switchingKey === rowKey;
                     return (
                       <button
                         key={q.id}
                         type="button"
+                        disabled={Boolean(switchingKey)}
                         className={`melo-mica-list-row ${active ? 'is-active' : ''}`}
-                        onClick={() => audioEngine.switchCurrentQuality(q.id)}
+                        onClick={() => runSwitch(rowKey, () => audioEngine.switchCurrentQuality(q.id))}
                       >
                         <span>
                           {q.label}
                           {q.desc && <span className="melo-mica-dim"> · {q.desc}</span>}
                         </span>
-                        {active && <Checkmark16Regular />}
+                        {isBusy ? (
+                          <span className="melo-mica-dim">切换中…</span>
+                        ) : (
+                          active && <Checkmark16Regular />
+                        )}
                       </button>
                     );
                   })
@@ -166,34 +196,58 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
               <div className="melo-mica-group">
                 <button
                   type="button"
+                  disabled={Boolean(switchingKey)}
                   className={`melo-mica-list-row ${
                     activePlaybackMeta?.activeEngine === 'netease' ? 'is-active' : ''
                   }`}
-                  onClick={() => audioEngine.switchCurrentSource({ engine: 'netease' })}
+                  onClick={() =>
+                    runSwitch('src:netease', () =>
+                      audioEngine.switchCurrentSource({ engine: 'netease' })
+                    )
+                  }
                 >
                   <span>网易云音乐</span>
-                  {activePlaybackMeta?.activeEngine === 'netease' && <Checkmark16Regular />}
+                  {switchingKey === 'src:netease' ? (
+                    <span className="melo-mica-dim">切换中…</span>
+                  ) : (
+                    activePlaybackMeta?.activeEngine === 'netease' && <Checkmark16Regular />
+                  )}
                 </button>
-                {lxSources
-                  .filter((s) => s.status === 'ready')
-                  .map((src) => {
-                    const active =
-                      activePlaybackMeta?.activeEngine === 'lx' &&
-                      activePlaybackMeta.lxSourceId === src.id;
-                    return (
-                      <button
-                        key={src.id}
-                        type="button"
-                        className={`melo-mica-list-row ${active ? 'is-active' : ''}`}
-                        onClick={() =>
+                {lxSources.map((src) => {
+                  const active =
+                    activePlaybackMeta?.activeEngine === 'lx' &&
+                    activePlaybackMeta.lxSourceId === src.id;
+                  const rowKey = `src:lx:${src.id}`;
+                  const isBusy = switchingKey === rowKey;
+                  const notReady = src.status !== 'ready';
+                  return (
+                    <button
+                      key={src.id}
+                      type="button"
+                      disabled={Boolean(switchingKey)}
+                      className={`melo-mica-list-row ${active ? 'is-active' : ''}`}
+                      onClick={() =>
+                        runSwitch(rowKey, () =>
                           audioEngine.switchCurrentSource({ engine: 'lx', lxSourceId: src.id })
-                        }
-                      >
-                        <span>LX · {src.name}</span>
-                        {active && <Checkmark16Regular />}
-                      </button>
-                    );
-                  })}
+                        )
+                      }
+                    >
+                      <span>
+                        LX · {src.name}
+                        {notReady && (
+                          <span className="melo-mica-dim">
+                            {src.status === 'error' ? '（初始化异常，可重试）' : '（未就绪）'}
+                          </span>
+                        )}
+                      </span>
+                      {isBusy ? (
+                        <span className="melo-mica-dim">切换中…</span>
+                      ) : (
+                        active && <Checkmark16Regular />
+                      )}
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="melo-mica-group-label">自动播放</div>

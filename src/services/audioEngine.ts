@@ -1032,6 +1032,7 @@ class MeloAudioEngine {
 
     const resumeMs = Math.round(this.getPreciseTimeMs() || store.currentTimeMs || 0);
     const seq = ++this.playSeq;
+    store.showToast('正在切换音质…');
 
     try {
       if (meta.activeEngine === 'netease' && track.rawId) {
@@ -1103,6 +1104,13 @@ class MeloAudioEngine {
 
     const resumeMs = Math.round(this.getPreciseTimeMs() || store.currentTimeMs || 0);
     const seq = ++this.playSeq;
+    store.showToast(
+      opts.engine === 'netease'
+        ? '正在切换至网易云音源…'
+        : opts.engine === 'local'
+          ? '正在匹配本地音源…'
+          : '正在解析 LX 音源…'
+    );
 
     try {
       let targetTrack: Track = track;
@@ -1126,10 +1134,20 @@ class MeloAudioEngine {
         if (!rawId) throw new Error('网易云未匹配到该歌曲');
         targetTrack = { ...track, source: 'netease', rawId };
       } else {
-        targetTrack = { ...track, source: 'lx', lxPlatform: opts.lxPlatform || 'wy' };
+        const platform = opts.lxPlatform || 'wy';
+        let rawId = track.rawId;
+        if (platform === 'wy' && (!rawId || !/^\d+$/.test(String(rawId)))) {
+          try {
+            const sr = await neteaseApi.search(`${track.title} ${track.artist}`, 1);
+            if (sr.songs?.[0]?.rawId) {
+              rawId = sr.songs[0].rawId;
+            }
+          } catch {}
+        }
+        targetTrack = { ...track, source: 'lx', rawId, lxPlatform: platform };
         ctxOverrides = {
           overrideLxSourceId: opts.lxSourceId || store.activeLxSourceId || undefined,
-          overrideLxPlatform: opts.lxPlatform || 'wy',
+          overrideLxPlatform: platform,
           forceFresh: true,
         };
       }
@@ -1158,7 +1176,7 @@ class MeloAudioEngine {
             : `已切换至音源：${resolved.playbackMeta.sourceName}`
       );
     } catch (err: any) {
-      store.showToast(err?.message || '切换音源失败');
+      store.showToast(`切换音源失败：${err?.message || '请稍后重试'}`);
     }
   }
 

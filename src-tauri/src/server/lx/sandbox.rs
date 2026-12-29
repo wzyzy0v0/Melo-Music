@@ -199,6 +199,7 @@ fn zlib_deflate_b64(data_b64: String) -> Result<String, String> {
 struct SharedState {
     inited_data: Option<Value>,
     update_alert: Option<Value>,
+    request_handler_ready: bool,
 }
 
 const POLYFILL_JS: &str = r#"
@@ -404,6 +405,7 @@ const POLYFILL_JS: &str = r#"
     on(eventName, handler) {
       if (eventName === EVENT_NAMES.request && typeof handler === 'function') {
         _requestHandler = handler;
+        try { __host_request_ready(); } catch (_) {}
       }
     },
     send(eventName, data) {
@@ -428,6 +430,18 @@ const POLYFILL_JS: &str = r#"
         const parsed = JSON.parse(respJson);
         if (parsed.error) {
           if (typeof cb === 'function') cb(new Error(parsed.error), null, null);
+          return;
+        }
+        if (parsed.isBinary && parsed.rawB64) {
+          const buf = fromB64(parsed.rawB64);
+          const resp = {
+            statusCode: parsed.statusCode,
+            statusMessage: parsed.statusMessage || '',
+            headers: parsed.headers || {},
+            raw: buf.toString('binary'),
+            body: buf,
+          };
+          if (typeof cb === 'function') cb(null, resp, buf);
           return;
         }
         let parsedBody = parsed.raw;
@@ -509,8 +523,12 @@ async fn perform_safe_lx_http(req_json: String) -> String {
     };
 
     let mut headers = HeaderMap::new();
+    let mut has_range_header = false;
     if let Some(obj) = val.get("headers").and_then(|v| v.as_object()) {
         for (k, v) in obj {
+            if k.eq_ignore_ascii_case("range") {
+                has_range_header = true;
+            }
             let val_str = v
                 .as_str()
                 .map(|s| s.to_string())
@@ -524,12 +542,15 @@ async fn perform_safe_lx_http(req_json: String) -> String {
         }
     }
 
-    let client = match reqwest::Client::builder()
+    let host = crate::audio_engine::source::extract_host(raw_url);
+    let mut builder = reqwest::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
         .redirect(Policy::none())
-        .timeout(Duration::from_millis(timeout_ms))
-        .build()
-    {
+        .timeout(Duration::from_millis(timeout_ms));
+    if crate::audio_engine::source::is_cn_or_local_direct_host(&host) {
+        builder = builder.no_proxy();
+    }
+    let client = match builder.build() {
         Ok(c) => c,
         Err(e) => return json!({ "error": e.to_string() }).to_string(),
     };
@@ -613,11 +634,33 @@ async fn perform_safe_lx_http(req_json: String) -> String {
             }
             bytes.extend_from_slice(&chunk);
         }
+        let ct_lower = resp_headers
+            .get("content-type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let is_binary_ct = ct_lower.starts_with("audio/")
+            || ct_lower.starts_with("video/")
+            || ct_lower.starts_with("image/")
+            || ct_lower.starts_with("application/octet-stream");
+        let is_binary = has_range_header || is_binary_ct || std::str::from_utf8(&bytes).is_err();
+        if is_binary {
+            return json!({
+                "statusCode": status.as_u16(),
+                "statusMessage": status.canonical_reason().unwrap_or(""),
+                "headers": resp_headers,
+                "isBinary": true,
+                "rawB64": B64.encode(&bytes),
+                "raw": "",
+            })
+            .to_string();
+        }
         let raw = String::from_utf8_lossy(&bytes).to_string();
         return json!({
             "statusCode": status.as_u16(),
             "statusMessage": status.canonical_reason().unwrap_or(""),
             "headers": resp_headers,
+            "isBinary": false,
             "raw": raw,
         })
         .to_string();
@@ -629,6 +672,7 @@ async fn setup_runtime_and_eval(
     raw_script: &str,
     meta: &ScriptMeta,
     mem_limit_bytes: usize,
+    require_inited_event: bool,
 ) -> Result<(AsyncRuntime, AsyncContext, Arc<Mutex<SharedState>>, Arc<Mutex<Instant>>), String> {
     let runtime = AsyncRuntime::new().map_err(|e| format!("初始化 QuickJS 运行时失败: {e}"))?;
     runtime.set_memory_limit(mem_limit_bytes).await;
@@ -670,6 +714,17 @@ async fn setup_runtime_and_eval(
             let si_clone = script_info_json.clone();
             globals
                 .set("__host_script_info_json", Func::from(move || si_clone.clone()))
+                .map_err(|e| e.to_string())?;
+
+            let shared_ready = shared.clone();
+            globals
+                .set(
+                    "__host_request_ready",
+                    Func::from(move || {
+                        let mut st = shared_ready.lock().unwrap();
+                        st.request_handler_ready = true;
+                    }),
+                )
                 .map_err(|e| e.to_string())?;
 
             let shared_send = shared.clone();
@@ -841,12 +896,28 @@ async fn setup_runtime_and_eval(
 
     eval_res?;
 
-    let wait_deadline = Instant::now() + Duration::from_secs(10);
+    let wait_start = Instant::now();
+    let wait_deadline = wait_start + Duration::from_secs(10);
     loop {
-        if shared.lock().unwrap().inited_data.is_some() {
+        let (has_inited, has_alert, handler_ready) = {
+            let st = shared.lock().unwrap();
+            (
+                st.inited_data.is_some(),
+                st.update_alert.is_some(),
+                st.request_handler_ready,
+            )
+        };
+        if has_inited {
+            break;
+        }
+        let elapsed = wait_start.elapsed();
+        if !require_inited_event && handler_ready && (has_alert || elapsed >= Duration::from_millis(2500)) {
             break;
         }
         if Instant::now() > wait_deadline {
+            if require_inited_event && has_alert {
+                return Err("音源脚本提示需要更新，未完成初始化".to_string());
+            }
             return Err("音源脚本初始化超时（未触发 lx.send(EVENT_NAMES.inited)）".to_string());
         }
         if runtime.is_job_pending().await {
@@ -877,7 +948,7 @@ pub async fn init_lx_script(
                 .and_then(|rt| {
                     rt.block_on(async move {
                         let (_qjs_rt, _ctx, shared, _dl) =
-                            setup_runtime_and_eval(&raw_owned, &meta_owned, mem_limit_bytes).await?;
+                            setup_runtime_and_eval(&raw_owned, &meta_owned, mem_limit_bytes, true).await?;
                         let st = shared.lock().unwrap();
                         let inited = st
                             .inited_data
@@ -903,14 +974,17 @@ pub async fn init_lx_script(
     rx.await.map_err(|_| "LX 沙箱线程异常退出".to_string())?
 }
 
-pub async fn resolve_lx_music_url(
+pub async fn resolve_lx_music_url_candidates(
     raw_script: &str,
     meta: &ScriptMeta,
-    payload: Value,
+    platform: &str,
+    normalized_music_info: Value,
+    qualities: Vec<String>,
     mem_limit_bytes: usize,
-) -> Result<String, String> {
+) -> Result<(String, String), String> {
     let raw_owned = raw_script.to_string();
     let meta_owned = meta.clone();
+    let platform_owned = platform.to_string();
     let (tx_out, rx_out) = tokio::sync::oneshot::channel();
     std::thread::Builder::new()
         .name("melo-lx-resolve".to_string())
@@ -920,10 +994,12 @@ pub async fn resolve_lx_music_url(
                 .build()
                 .map_err(|e| format!("创建 LX 沙箱运行时失败: {e}"))
                 .and_then(|rt| {
-                    rt.block_on(resolve_lx_music_url_inner(
+                    rt.block_on(resolve_lx_music_url_candidates_inner(
                         &raw_owned,
                         &meta_owned,
-                        payload,
+                        &platform_owned,
+                        normalized_music_info,
+                        qualities,
                         mem_limit_bytes,
                     ))
                 });
@@ -933,14 +1009,16 @@ pub async fn resolve_lx_music_url(
     rx_out.await.map_err(|_| "LX 沙箱线程异常退出".to_string())?
 }
 
-async fn resolve_lx_music_url_inner(
+async fn resolve_lx_music_url_candidates_inner(
     raw_script: &str,
     meta: &ScriptMeta,
-    payload: Value,
+    platform: &str,
+    normalized_music_info: Value,
+    qualities: Vec<String>,
     mem_limit_bytes: usize,
-) -> Result<String, String> {
+) -> Result<(String, String), String> {
     let (runtime, context, shared, deadline) =
-        setup_runtime_and_eval(raw_script, meta, mem_limit_bytes).await?;
+        setup_runtime_and_eval(raw_script, meta, mem_limit_bytes, false).await?;
     {
         let st = shared.lock().unwrap();
         if st
@@ -954,7 +1032,46 @@ async fn resolve_lx_music_url_inner(
         }
     }
 
-    *deadline.lock().unwrap() = Instant::now() + Duration::from_secs(16);
+    let overall_deadline = Instant::now() + Duration::from_secs(22);
+    let mut last_err = "当前音源解析失败，请尝试切换其他平台或音源".to_string();
+
+    for q in qualities {
+        if Instant::now() > overall_deadline {
+            break;
+        }
+        let payload = json!({
+            "source": platform,
+            "action": "musicUrl",
+            "info": {
+                "type": q,
+                "musicInfo": normalized_music_info,
+            }
+        });
+        match invoke_single_request(&runtime, &context, &deadline, payload, overall_deadline).await {
+            Ok(url) if url.starts_with("http://") || url.starts_with("https://") => {
+                return Ok((url, q));
+            }
+            Ok(_) => {
+                last_err = "音源未返回有效音频 URL".to_string();
+            }
+            Err(e) => {
+                last_err = e;
+            }
+        }
+    }
+
+    Err(last_err)
+}
+
+async fn invoke_single_request(
+    runtime: &AsyncRuntime,
+    context: &AsyncContext,
+    deadline: &Arc<Mutex<Instant>>,
+    payload: Value,
+    overall_deadline: Instant,
+) -> Result<String, String> {
+    let per_req_deadline = (Instant::now() + Duration::from_secs(10)).min(overall_deadline);
+    *deadline.lock().unwrap() = per_req_deadline + Duration::from_secs(1);
     let payload_str = payload.to_string();
     let (tx, mut rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
     let tx_slot = Arc::new(Mutex::new(Some(tx)));
@@ -998,7 +1115,6 @@ async fn resolve_lx_music_url_inner(
         .await;
     kick_res?;
 
-    let resolve_deadline = Instant::now() + Duration::from_secs(16);
     loop {
         match rx.try_recv() {
             Ok(res) => return res,
@@ -1006,7 +1122,7 @@ async fn resolve_lx_music_url_inner(
                 return Err("音源解析通道异常关闭".to_string());
             }
             Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
-                if Instant::now() > resolve_deadline {
+                if Instant::now() > per_req_deadline {
                     return Err("音源解析超时".to_string());
                 }
                 if runtime.is_job_pending().await {
@@ -1017,6 +1133,41 @@ async fn resolve_lx_music_url_inner(
             }
         }
     }
+}
+
+#[allow(dead_code)]
+pub async fn resolve_lx_music_url(
+    raw_script: &str,
+    meta: &ScriptMeta,
+    payload: Value,
+    mem_limit_bytes: usize,
+) -> Result<String, String> {
+    let source = payload
+        .get("source")
+        .and_then(|v| v.as_str())
+        .unwrap_or("wy")
+        .to_string();
+    let quality = payload
+        .get("info")
+        .and_then(|i| i.get("type"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("320k")
+        .to_string();
+    let music_info = payload
+        .get("info")
+        .and_then(|i| i.get("musicInfo"))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let (url, _) = resolve_lx_music_url_candidates(
+        raw_script,
+        meta,
+        &source,
+        music_info,
+        vec![quality],
+        mem_limit_bytes,
+    )
+    .await?;
+    Ok(url)
 }
 
 #[cfg(test)]
@@ -1091,5 +1242,110 @@ lx.send(lx.EVENT_NAMES.inited, {
         assert!(res.is_err());
         let err_msg = res.unwrap_err();
         assert!(err_msg.contains("安全限制") || err_msg.contains("内网") || err_msg.contains("回环"));
+    }
+
+    #[tokio::test]
+    async fn preserves_binary_response_bytes_without_utf8_corruption() {
+        let script = r#"
+lx.on(lx.EVENT_NAMES.request, async () => {
+  return new Promise((resolve, reject) => {
+    lx.request('https://example.com/probe.flac', { headers: { Range: 'bytes=0-7' } }, (err, resp, body) => {
+      if (err) return reject(err);
+      const b = body instanceof Uint8Array ? body : new Uint8Array(0);
+      const hex = Array.from(b).map((x) => x.toString(16).padStart(2, '0')).join('');
+      resolve('https://example.com/' + hex + '.flac');
+    });
+  });
+});
+lx.send(lx.EVENT_NAMES.inited, {
+  status: true,
+  sources: { wy: { name: 'wy', type: 'music', actions: ['musicUrl'], qualitys: ['flac'] } }
+});
+"#;
+        let sample = vec![0xFFu8, 0xFB, 0x90, 0x00, b'f', b'L', b'a', b'C'];
+        let encoded = B64.encode(&sample);
+        let resp_json = json!({
+            "statusCode": 206,
+            "statusMessage": "Partial Content",
+            "headers": { "content-type": "audio/flac" },
+            "isBinary": true,
+            "rawB64": encoded,
+            "raw": "",
+        })
+        .to_string();
+
+        let runtime = AsyncRuntime::new().unwrap();
+        let context = AsyncContext::full(&runtime).await.unwrap();
+        let out = context
+            .with(|ctx| {
+                let g = ctx.globals();
+                g.set("__host_script_info_json", Func::from(|| "{}".to_string())).unwrap();
+                g.set("__host_send", Func::from(|_: String, _: String| {})).unwrap();
+                g.set("__host_request_ready", Func::from(|| {})).unwrap();
+                g.set(
+                    "__host_encode_str",
+                    Func::from(|s: String, from_enc: String, to_enc: String| {
+                        encode_bytes(&decode_bytes(&s, &from_enc), &to_enc)
+                    }),
+                )
+                .unwrap();
+                g.set(
+                    "__host_decode_to_str",
+                    Func::from(|s: String, from_enc: String, to_enc: String| {
+                        encode_bytes(&decode_bytes(&s, &from_enc), &to_enc)
+                    }),
+                )
+                .unwrap();
+                g.set(
+                    "__host_http_request",
+                    Func::from(rquickjs::function::Async(move |_: String| {
+                        let j = resp_json.clone();
+                        async move { Ok::<String, JsError>(j) }
+                    })),
+                )
+                .unwrap();
+                ctx.eval::<(), _>(POLYFILL_JS).unwrap();
+                ctx.eval::<(), _>(script).unwrap();
+                ctx.eval::<(), _>(
+                    "globalThis.__out = ''; __lx_invoke_request(JSON.stringify({source:'wy',action:'musicUrl',info:{type:'flac',musicInfo:{songmid:'1'}}})).then(u => globalThis.__out = u);",
+                )
+                .unwrap();
+                Ok::<(), String>(())
+            })
+            .await;
+        assert!(out.is_ok());
+        for _ in 0..20 {
+            if runtime.is_job_pending().await {
+                let _ = runtime.execute_pending_job().await;
+            }
+        }
+        let url: String = context
+            .with(|ctx| ctx.globals().get("__out").unwrap())
+            .await;
+        assert_eq!(url, "https://example.com/fffb9000664c6143.flac");
+    }
+
+    #[tokio::test]
+    async fn resolves_url_even_when_script_emits_update_alert_without_inited() {
+        let script = r#"
+lx.on(lx.EVENT_NAMES.request, async ({ info }) => {
+  if (info.type === 'flac') throw new Error('no flac');
+  return 'https://example.com/fallback/' + info.type + '.mp3';
+});
+lx.send(lx.EVENT_NAMES.updateAlert, { log: 'please update', updateUrl: 'https://example.com' });
+"#;
+        let meta = parse_script_header(script, "no-inited");
+        let (url, matched_q) = resolve_lx_music_url_candidates(
+            script,
+            &meta,
+            "wy",
+            json!({ "songmid": "42" }),
+            vec!["flac".to_string(), "320k".to_string()],
+            64 * 1024 * 1024,
+        )
+        .await
+        .expect("should resolve despite missing inited");
+        assert_eq!(matched_q, "320k");
+        assert_eq!(url, "https://example.com/fallback/320k.mp3");
     }
 }

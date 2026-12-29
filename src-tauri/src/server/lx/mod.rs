@@ -447,32 +447,22 @@ impl LxManager {
             }
         }
 
-        let mut last_err = "当前音源解析失败，请尝试切换其他平台或音源".to_string();
-        for q in ordered {
-            let payload = json!({
-                "source": platform,
-                "action": "musicUrl",
-                "info": {
-                    "type": q,
-                    "musicInfo": normalized,
-                }
-            });
-            match sandbox::resolve_lx_music_url(
-                &entry.raw_script,
-                &entry.meta,
-                payload,
-                self.mem_limit_bytes,
-            )
-            .await
-            {
-                Ok(url) if url.starts_with("http") => {
-                    return Ok((url, q, entry.meta.name));
-                }
-                Ok(_) => last_err = "音源未返回有效音频 URL".to_string(),
-                Err(e) => last_err = e,
+        match sandbox::resolve_lx_music_url_candidates(
+            &entry.raw_script,
+            &entry.meta,
+            platform,
+            normalized,
+            ordered,
+            self.mem_limit_bytes,
+        )
+        .await
+        {
+            Ok((url, matched_q)) => {
+                let normalized_url = crate::audio_engine::source::normalize_netease_cdn_url(&url);
+                Ok((normalized_url, matched_q, entry.meta.name))
             }
+            Err(e) => Err(e),
         }
-        Err(last_err)
     }
 }
 
