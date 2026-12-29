@@ -862,11 +862,27 @@ type SongUrlResult = {
 type LxUrlResult = { ok: boolean; url: string; quality: string; sourceName: string };
 
 const URL_CACHE_TTL_MS = 8 * 60 * 1000;
+const LX_URL_CACHE_TTL_MS = 90 * 1000;
 const URL_CACHE_MAX = 80;
 const neteaseSongUrlCache = new Map<string, { ts: number; data: SongUrlResult }>();
 const neteaseSongUrlInflight = new Map<string, Promise<SongUrlResult>>();
 const lxUrlCache = new Map<string, { ts: number; data: LxUrlResult }>();
 const lxUrlInflight = new Map<string, Promise<LxUrlResult>>();
+
+export function invalidateSongUrlCache(id: string, level?: string) {
+  if (level) {
+    neteaseSongUrlCache.delete(`${id}:${level}`);
+    return;
+  }
+  const prefix = `${id}:`;
+  for (const key of Array.from(neteaseSongUrlCache.keys())) {
+    if (key.startsWith(prefix)) neteaseSongUrlCache.delete(key);
+  }
+}
+
+export function invalidateLxUrlCache() {
+  lxUrlCache.clear();
+}
 
 function setBoundedCache<T>(map: Map<string, { ts: number; data: T }>, key: string, data: T) {
   if (map.has(key)) map.delete(key);
@@ -933,17 +949,20 @@ export const neteaseApi = {
     sidecarFetch<{ songs: Track[]; total: number }>(
       `/api/netease/search?keywords=${encodeURIComponent(keywords)}&limit=${limit}`
     ),
-  songUrl: (id: string, level = 'exhigh'): Promise<SongUrlResult> => {
+  songUrl: (id: string, level = 'exhigh', fresh = false): Promise<SongUrlResult> => {
     const key = `${id}:${level}`;
-    const cached = neteaseSongUrlCache.get(key);
-    if (cached && Date.now() - cached.ts < URL_CACHE_TTL_MS) {
-      return Promise.resolve(cached.data);
+    if (!fresh) {
+      const cached = neteaseSongUrlCache.get(key);
+      if (cached && Date.now() - cached.ts < URL_CACHE_TTL_MS) {
+        return Promise.resolve(cached.data);
+      }
+      const existing = neteaseSongUrlInflight.get(key);
+      if (existing) return existing;
+    } else {
+      neteaseSongUrlCache.delete(key);
     }
-    const existing = neteaseSongUrlInflight.get(key);
-    if (existing) return existing;
-    const req = sidecarFetch<SongUrlResult>(
-      `/api/netease/song/url?id=${encodeURIComponent(id)}&level=${encodeURIComponent(level)}`
-    )
+    const qs = `id=${encodeURIComponent(id)}&level=${encodeURIComponent(level)}${fresh ? '&fresh=1' : ''}`;
+    const req = sidecarFetch<SongUrlResult>(`/api/netease/song/url?${qs}`)
       .then((res) => {
         if (res.url && !res.isTrial) {
           setBoundedCache(neteaseSongUrlCache, key, res);
@@ -951,9 +970,9 @@ export const neteaseApi = {
         return res;
       })
       .finally(() => {
-        neteaseSongUrlInflight.delete(key);
+        if (!fresh) neteaseSongUrlInflight.delete(key);
       });
-    neteaseSongUrlInflight.set(key, req);
+    if (!fresh) neteaseSongUrlInflight.set(key, req);
     return req;
   },
   songQualities: (id: string) =>
@@ -1169,7 +1188,7 @@ export const lxApi = {
       : '';
     if (key) {
       const cached = lxUrlCache.get(key);
-      if (cached && Date.now() - cached.ts < URL_CACHE_TTL_MS) {
+      if (cached && Date.now() - cached.ts < LX_URL_CACHE_TTL_MS) {
         return Promise.resolve(cached.data);
       }
       const existing = lxUrlInflight.get(key);

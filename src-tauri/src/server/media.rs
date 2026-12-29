@@ -148,20 +148,14 @@ impl MediaService {
 
     fn audio_mime_for_path(path: &Path) -> Option<&'static str> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-        Some(match ext.as_str() {
-            "mp3" => "audio/mpeg",
-            "flac" => "audio/flac",
-            "wav" => "audio/wav",
-            "m4a" | "alac" => "audio/mp4",
-            "aac" => "audio/aac",
-            "ogg" => "audio/ogg",
-            "opus" => "audio/opus",
-            "wma" => "audio/x-ms-wma",
-            "aiff" => "audio/aiff",
-            "wv" => "audio/wavpack",
-            "ape" => "audio/ape",
-            _ => return None,
-        })
+        audio_mime_for_ext(&ext)
+    }
+
+    pub fn infer_audio_mime_from_url(raw_url: &str) -> Option<&'static str> {
+        let parsed = url::Url::parse(raw_url).ok()?;
+        let path = parsed.path();
+        let ext = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
+        audio_mime_for_ext(&ext)
     }
 
     fn parse_byte_range(header_val: &str, total: u64) -> Option<(u64, u64)> {
@@ -422,10 +416,36 @@ pub async fn audio_proxy_handler(
     {
         Ok(r) => r,
         Err(err) => {
-            if err.contains("安全限制") || err.contains("内网") || err.contains("回环") {
-                return StatusCode::FORBIDDEN.into_response();
+            if let Some(rest) = url.strip_prefix("https://") {
+                if rest.contains(".music.126.net/") || rest.starts_with("music.126.net/") {
+                    let http_url = format!("http://{rest}");
+                    if let Ok(r2) = security::safe_get_following_redirects_with_headers(
+                        &http_url,
+                        false,
+                        Duration::from_secs(25),
+                        Some(&extra),
+                    )
+                    .await
+                    {
+                        r2
+                    } else {
+                        if err.contains("安全限制") || err.contains("内网") || err.contains("回环") {
+                            return StatusCode::FORBIDDEN.into_response();
+                        }
+                        return StatusCode::BAD_GATEWAY.into_response();
+                    }
+                } else {
+                    if err.contains("安全限制") || err.contains("内网") || err.contains("回环") {
+                        return StatusCode::FORBIDDEN.into_response();
+                    }
+                    return StatusCode::BAD_GATEWAY.into_response();
+                }
+            } else {
+                if err.contains("安全限制") || err.contains("内网") || err.contains("回环") {
+                    return StatusCode::FORBIDDEN.into_response();
+                }
+                return StatusCode::BAD_GATEWAY.into_response();
             }
-            return StatusCode::BAD_GATEWAY.into_response();
         }
     };
 
@@ -441,6 +461,20 @@ pub async fn audio_proxy_handler(
             out_headers.insert(h, v.clone());
         }
     }
+    let needs_mime_fix = out_headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| {
+            let low = s.trim().to_ascii_lowercase();
+            low.is_empty() || low.starts_with("application/octet-stream")
+        })
+        .unwrap_or(true);
+    if needs_mime_fix {
+        let inferred = MediaService::infer_audio_mime_from_url(&url).unwrap_or("audio/mpeg");
+        if let Ok(hv) = HeaderValue::from_str(inferred) {
+            out_headers.insert(header::CONTENT_TYPE, hv);
+        }
+    }
     let stream = resp
         .bytes_stream()
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e));
@@ -448,6 +482,23 @@ pub async fn audio_proxy_handler(
     *out.status_mut() = status;
     *out.headers_mut() = out_headers;
     out
+}
+
+fn audio_mime_for_ext(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "mp3" => "audio/mpeg",
+        "flac" => "audio/flac",
+        "wav" => "audio/wav",
+        "m4a" | "mp4" | "alac" => "audio/mp4",
+        "aac" => "audio/aac",
+        "ogg" => "audio/ogg",
+        "opus" => "audio/opus",
+        "wma" => "audio/x-ms-wma",
+        "aiff" => "audio/aiff",
+        "wv" => "audio/wavpack",
+        "ape" => "audio/ape",
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -466,5 +517,25 @@ mod tests {
         assert_eq!(MediaService::parse_byte_range("bytes=-4", 16), Some((12, 15)));
         assert_eq!(MediaService::parse_byte_range("bytes=20-25", 16), None);
         assert_eq!(MediaService::parse_byte_range("bytes=5-2", 16), None);
+    }
+
+    #[test]
+    fn infers_audio_mime_from_urls_with_query_params() {
+        assert_eq!(
+            MediaService::infer_audio_mime_from_url("https://m801.music.126.net/abc/test.flac?vuutv=123"),
+            Some("audio/flac")
+        );
+        assert_eq!(
+            MediaService::infer_audio_mime_from_url("https://example.com/path/song.m4a?token=xyz"),
+            Some("audio/mp4")
+        );
+        assert_eq!(
+            MediaService::infer_audio_mime_from_url("https://example.com/path/song.mp3?a=1&b=2"),
+            Some("audio/mpeg")
+        );
+        assert_eq!(
+            MediaService::infer_audio_mime_from_url("https://example.com/path/noext?a=1"),
+            None
+        );
     }
 }

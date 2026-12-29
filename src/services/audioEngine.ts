@@ -7,6 +7,9 @@ import {
   type AutomixStemResult,
   getLocalLyrics,
   getSmtcStatus,
+  initSidecarToken,
+  invalidateLxUrlCache,
+  invalidateSongUrlCache,
   isTauri,
   lastFmApi,
   listNativeAudioOutputDevices,
@@ -617,20 +620,26 @@ class MeloAudioEngine {
     return Math.sqrt(sum / buf.length);
   }
 
+  private clearAudioElement(el: HTMLAudioElement) {
+    try {
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+    } catch {}
+  }
+
   private stopOutgoingFade() {
     if (this.fadeTimerId !== null) {
       window.clearInterval(this.fadeTimerId);
       this.fadeTimerId = null;
     }
     if (this.outgoingAudio) {
-      this.outgoingAudio.pause();
-      this.outgoingAudio.src = '';
+      this.clearAudioElement(this.outgoingAudio);
       this.outgoingAudio = null;
     }
     if (this.outgoingStems) {
       for (const el of [this.outgoingStems.drums, this.outgoingStems.bass, this.outgoingStems.other]) {
-        el.pause();
-        el.src = '';
+        this.clearAudioElement(el);
       }
       this.outgoingStems = null;
     }
@@ -786,14 +795,12 @@ class MeloAudioEngine {
           usePlayerStore.getState().setIsTransitioning(false);
         }
         if (outEl) {
-          outEl.pause();
-          outEl.src = '';
+          this.clearAudioElement(outEl);
           if (this.outgoingAudio === outEl) this.outgoingAudio = null;
         }
         if (outStems) {
           for (const sEl of [outStems.drums, outStems.bass, outStems.other]) {
-            sEl.pause();
-            sEl.src = '';
+            this.clearAudioElement(sEl);
           }
           if (this.outgoingStems === outStems) this.outgoingStems = null;
         }
@@ -1355,6 +1362,7 @@ class MeloAudioEngine {
 
     el.addEventListener('error', () => {
       if (el !== this.audio) return;
+      if (!el.getAttribute('src')) return;
       const store = usePlayerStore.getState();
       const meta = store.activePlaybackMeta;
       const track = store.currentTrack;
@@ -1575,6 +1583,10 @@ class MeloAudioEngine {
   ) {
     const store = usePlayerStore.getState();
     if (seq !== this.playSeq) return;
+    if (isTauri()) {
+      await initSidecarToken();
+      if (seq !== this.playSeq) return;
+    }
 
     store.setActivePlaybackMeta(meta);
     store.setActivePlaybackLabel(`${meta.sourceName} · ${meta.badgeLabel} ${meta.detailText}`.trim());
@@ -1591,35 +1603,41 @@ class MeloAudioEngine {
     const useCrossfade =
       fadeDurationMs > 0 && mode !== 'off' && !prevDeck.paused && Boolean(prevDeck.src);
 
+    const currentTrack = store.currentTrack;
+    const isRemoteHttp = /^https?:\/\//i.test(url) && !url.startsWith(SIDECAR_BASE);
+    const useAudioProxy = isRemoteHttp && (needAudioDsp || store.audioCacheEnabled);
+    const needCors = useAudioProxy || (needAudioDsp && !isRemoteHttp);
+
     if (useCrossfade) {
       this.stopOutgoingFade();
       this.outgoingAudio = prevDeck;
-      this.audio = this.createDeck(needAudioDsp);
+      this.audio = this.createDeck(needCors);
     } else {
       this.stopOutgoingFade();
-      if (needAudioDsp && this.audio.crossOrigin !== 'anonymous') {
-        this.audio.pause();
+      const hasCors = this.audio.crossOrigin === 'anonymous';
+      if (needCors && !hasCors) {
+        this.clearAudioElement(this.audio);
         this.audio = this.createDeck(true);
+      } else if (!needCors && hasCors) {
+        this.clearAudioElement(this.audio);
+        this.audio = this.createDeck(false);
       }
     }
 
-    const activeDeck = this.audio;
-    const currentTrack = store.currentTrack;
-    const isRemoteHttp = /^https?:\/\//i.test(url) && !url.startsWith(SIDECAR_BASE);
+    let activeDeck = this.audio;
     const cacheKey =
       store.audioCacheEnabled && currentTrack && currentTrack.source !== 'local'
         ? `${currentTrack.source}:${currentTrack.rawId || currentTrack.id}:${meta.level || meta.badgeLabel}`
         : '';
 
     // Route remote HTTP streams through local CORS-enabled audio proxy (with disk audio cache when enabled)
-    let playUrl =
-      isRemoteHttp && (needAudioDsp || store.audioCacheEnabled)
-        ? withSidecarToken(
-            `${SIDECAR_BASE}/api/audio-proxy?url=${encodeURIComponent(url)}${
-              cacheKey ? `&cacheKey=${encodeURIComponent(cacheKey)}` : ''
-            }`
-          )
-        : withSidecarToken(url);
+    let playUrl = useAudioProxy
+      ? withSidecarToken(
+          `${SIDECAR_BASE}/api/audio-proxy?url=${encodeURIComponent(url)}${
+            cacheKey ? `&cacheKey=${encodeURIComponent(cacheKey)}` : ''
+          }`
+        )
+      : withSidecarToken(url);
 
     // Optional RAM Cache playback for local tracks (zero disk seek)
     if (currentTrack?.source === 'local' && store.ramPreloadEnabled) {
@@ -1637,8 +1655,7 @@ class MeloAudioEngine {
     // Attempt true Rust WASAPI Exclusive DAC pass-through when enabled
     if (isTauri() && store.wasapiExclusiveEnabled) {
       this.stopOutgoingFade();
-      this.audio.pause();
-      this.audio.src = '';
+      this.clearAudioElement(this.audio);
       this.clearStandbyDeck();
       try {
         const status = await nativeAudioApi.play({
@@ -1680,17 +1697,18 @@ class MeloAudioEngine {
       store.setWasapiExclusiveDetail(null);
     }
 
-    // Fast path: promote preloaded standby deck when URL matches (instant track switch)
+    // Fast path: promote preloaded standby deck when URL and CORS mode match (instant track switch)
     if (
       !useCrossfade &&
       this.standbyAudio &&
+      !this.standbyAudio.error &&
       this.standbyPlayUrl === playUrl &&
-      this.standbyAudio.readyState >= 2
+      this.standbyAudio.readyState >= 2 &&
+      Boolean(this.standbyAudio.crossOrigin === 'anonymous') === needCors
     ) {
       const promoted = this.promoteStandbyDeck();
       if (promoted) {
-        this.audio.pause();
-        this.audio.src = '';
+        this.clearAudioElement(this.audio);
         this.audio = promoted;
         this.currentPlayUrl = playUrl;
         this.currentRawUrl = url;
@@ -1699,6 +1717,9 @@ class MeloAudioEngine {
           this.submitListenBrainz(currentTrack, 'playing_now');
         }
         this.audio.volume = store.muted ? 0 : store.volume;
+        if (needAudioDsp) {
+          this.ensureDeckDsp(this.audio);
+        }
         if (seekToSec > 0.5 && Number.isFinite(this.audio.duration)) {
           this.audio.currentTime = Math.min(seekToSec, Math.max(0, this.audio.duration - 1));
         }
@@ -1800,7 +1821,28 @@ class MeloAudioEngine {
       activeDeck.addEventListener('loadedmetadata', onMeta);
     }
 
-    await activeDeck.play();
+    try {
+      await activeDeck.play();
+    } catch (playErr: any) {
+      if (seq !== this.playSeq) return;
+      const errMsg = String(playErr?.message || '');
+      const isNoSource =
+        playErr?.name === 'NotSupportedError' ||
+        /no supported source|failed to load/i.test(errMsg);
+      if (isNoSource && useAudioProxy && isRemoteHttp) {
+        // Retry once directly without local proxy / CORS mode (avoids strict CDN or proxy MIME mismatch)
+        this.clearAudioElement(activeDeck);
+        const directDeck = this.createDeck(false);
+        this.audio = directDeck;
+        activeDeck = directDeck;
+        activeDeck.src = url;
+        activeDeck.volume = useCrossfade ? 0 : store.muted ? 0 : store.volume;
+        this.currentPlayUrl = url;
+        await activeDeck.play();
+      } else {
+        throw playErr;
+      }
+    }
     if (seq !== this.playSeq) return;
 
     if (useCrossfade) {
@@ -1890,12 +1932,15 @@ class MeloAudioEngine {
       const nextTrack = nextIdx >= 0 ? store.queue[nextIdx] : null;
       if (!nextTrack) return;
 
-      const preloadStandby = (urlToPreload: string) => {
+      const preloadStandby = (urlToPreload: string, needsCors: boolean) => {
         if (store.wasapiExclusiveEnabled || store.transitionMode !== 'off') return;
         if (this.standbyPlayUrl === urlToPreload) return;
         this.clearStandbyDeck();
         const standby = new Audio();
         standby.preload = 'auto';
+        if (needsCors) {
+          standby.crossOrigin = 'anonymous';
+        }
         const sinkId = store.audioOutputDeviceId;
         if (sinkId && sinkId !== 'default') {
           this.applySinkIdToElement(standby, sinkId);
@@ -1907,11 +1952,17 @@ class MeloAudioEngine {
         this.standbyPlayUrl = urlToPreload;
       };
 
+      const needStandbyDsp =
+        store.loudnessNormalization ||
+        store.playerSpectrumEnabled ||
+        store.eqEnabled ||
+        store.crossfeedMode !== 'off';
+
       if (nextTrack.source === 'local' && nextTrack.localPath) {
         const localUrl = store.sidecarOnline
           ? toLocalAudioStreamUrl(nextTrack.localPath)
           : toAssetUrl(nextTrack.localPath);
-        preloadStandby(localUrl);
+        preloadStandby(localUrl, needStandbyDsp);
         return;
       }
 
@@ -1929,10 +1980,11 @@ class MeloAudioEngine {
               preloadStandby(
                 withSidecarToken(
                   `${SIDECAR_BASE}/api/audio-proxy?url=${encodeURIComponent(res.url)}&cacheKey=${encodeURIComponent(cacheKey)}`
-                )
+                ),
+                true
               );
-            } else {
-              preloadStandby(withSidecarToken(res.url));
+            } else if (!needStandbyDsp) {
+              preloadStandby(withSidecarToken(res.url), false);
             }
           })
           .catch(() => {});
@@ -2188,72 +2240,135 @@ class MeloAudioEngine {
       }
 
       if (track.source === 'lx') {
-        const res = await lxApi.resolveMusicUrl({
-          platform: track.lxPlatform || 'wy',
-          quality: store.lxQuality,
-          musicInfo: {
-            songmid: track.rawId || track.id,
-            id: track.rawId || track.id,
-            name: track.title,
-            singer: track.artist,
-            albumName: track.album,
-            interval: track.durationMs,
-          },
-        });
-        const badge = resolveQualityBadge({ level: res.quality, url: res.url });
-        await this.startStreamAt(
-          res.url,
-          {
-            sourceName: res.sourceName,
-            badgeLabel: badge.label,
-            badgeTier: badge.tier,
-            detailText: res.quality.toUpperCase(),
-            level: res.quality,
-            activeEngine: 'lx',
-            lxSourceId: store.activeLxSourceId || undefined,
-            lxPlatform: track.lxPlatform || 'wy',
-          },
-          seq,
-          resumeSec,
-          fadeMs
-        );
+        const resolveLx = () =>
+          lxApi.resolveMusicUrl({
+            platform: track.lxPlatform || 'wy',
+            quality: store.lxQuality,
+            musicInfo: {
+              songmid: track.rawId || track.id,
+              id: track.rawId || track.id,
+              name: track.title,
+              singer: track.artist,
+              albumName: track.album,
+              interval: track.durationMs,
+            },
+          });
+        const startLx = async (res: { url: string; quality: string; sourceName: string }) => {
+          const badge = resolveQualityBadge({ level: res.quality, url: res.url });
+          await this.startStreamAt(
+            res.url,
+            {
+              sourceName: res.sourceName,
+              badgeLabel: badge.label,
+              badgeTier: badge.tier,
+              detailText: res.quality.toUpperCase(),
+              level: res.quality,
+              activeEngine: 'lx',
+              lxSourceId: store.activeLxSourceId || undefined,
+              lxPlatform: track.lxPlatform || 'wy',
+            },
+            seq,
+            resumeSec,
+            fadeMs
+          );
+        };
+        const res = await resolveLx();
+        try {
+          await startLx(res);
+        } catch (err: any) {
+          const msg = String(err?.message || '');
+          if (
+            seq === this.playSeq &&
+            (err?.name === 'NotSupportedError' || /no supported source|failed to load/i.test(msg))
+          ) {
+            invalidateLxUrlCache();
+            const freshRes = await resolveLx();
+            await startLx(freshRes);
+          } else {
+            throw err;
+          }
+        }
         return;
       }
 
       if (track.source === 'netease' && track.rawId) {
-        const res = await neteaseApi.songUrl(track.rawId, store.neteaseQuality);
-        if (res.url && !res.isTrial) {
+        const startNetease = async (item: {
+          url: string;
+          level: string | null;
+          type: string;
+          bitrate: number;
+        }) => {
           const badge = resolveQualityBadge({
-            level: res.level,
-            format: res.type,
-            bitrateKbps: res.bitrate,
-            url: res.url,
+            level: item.level,
+            format: item.type,
+            bitrateKbps: item.bitrate,
+            url: item.url,
           });
-          const detail = [res.type ? res.type.toUpperCase() : '', res.bitrate ? `${res.bitrate} kbps` : '']
+          const detail = [item.type ? item.type.toUpperCase() : '', item.bitrate ? `${item.bitrate} kbps` : '']
             .filter(Boolean)
             .join(' · ');
-          const resolvedLevel = res.level || inferLevelFromTier(badge.tier);
+          const resolvedLevel = item.level || inferLevelFromTier(badge.tier);
+          await this.startStreamAt(
+            item.url,
+            {
+              sourceName: '网易云',
+              badgeLabel: badge.label,
+              badgeTier: badge.tier,
+              detailText: detail,
+              level: resolvedLevel,
+              activeEngine: 'netease',
+            },
+            seq,
+            resumeSec,
+            fadeMs
+          );
+          return resolvedLevel;
+        };
+
+        const res = await neteaseApi.songUrl(track.rawId, store.neteaseQuality);
+        if (res.url && !res.isTrial) {
+          let resolvedLevel = res.level || '';
           try {
-            await this.startStreamAt(
-              res.url,
-              {
-                sourceName: '网易云',
-                badgeLabel: badge.label,
-                badgeTier: badge.tier,
-                detailText: detail,
-                level: resolvedLevel,
-                activeEngine: 'netease',
-              },
-              seq,
-              resumeSec,
-              fadeMs
-            );
-          } catch (err) {
+            resolvedLevel = await startNetease({ ...res, url: res.url });
+          } catch (err: any) {
+            const errMsg = String(err?.message || '');
+            const isNoSource =
+              err?.name === 'NotSupportedError' ||
+              /no supported source|failed to load/i.test(errMsg);
             if (isSkyLevel(resolvedLevel) && isDecodeFailure(err, this.audio.error?.code)) {
               if (await this.fallbackFromSky(track, seq, resumeSec, fadeMs)) return;
               store.showToast('沉浸环绕声无法解码，且无可用降级音质');
+              throw err;
             }
-            throw err;
+            if (isNoSource && seq === this.playSeq) {
+              // Refresh expired URL first, then step down high-tier codec if WebView2 still rejects it
+              invalidateSongUrlCache(track.rawId);
+              const fresh = await neteaseApi.songUrl(track.rawId, store.neteaseQuality, true);
+              let recovered = false;
+              if (fresh.url && !fresh.isTrial) {
+                try {
+                  resolvedLevel = await startNetease({ ...fresh, url: fresh.url });
+                  recovered = true;
+                } catch {}
+              }
+              if (!recovered && ['jymaster', 'jyeffect', 'hires', 'sky'].includes(store.neteaseQuality)) {
+                for (const fbLevel of ['lossless', 'exhigh']) {
+                  if (seq !== this.playSeq) return;
+                  try {
+                    const fb = await neteaseApi.songUrl(track.rawId, fbLevel, true);
+                    if (fb.url && !fb.isTrial) {
+                      resolvedLevel = await startNetease({ ...fb, url: fb.url });
+                      store.showToast(`当前音质无法播放，已自动切换至 ${fbLevel === 'lossless' ? '无损 FLAC' : '极高音质'}`);
+                      recovered = true;
+                      break;
+                    }
+                  } catch {}
+                }
+              }
+              if (!recovered) throw err;
+            } else {
+              throw err;
+            }
           }
           if (isSkyLevel(resolvedLevel)) this.watchSkyStall(track, seq);
           return;
@@ -2843,8 +2958,7 @@ class MeloAudioEngine {
   }
 
   stopAndClear() {
-    this.audio.pause();
-    this.audio.src = '';
+    this.clearAudioElement(this.audio);
     usePlayerStore.getState().setIsPlaying(false);
     clearSmtc();
   }
