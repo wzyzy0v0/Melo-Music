@@ -1,5 +1,8 @@
 (function () {
-  if (window.__MELO_VIEW__ === 'tray-menu') {
+  if (
+    window.__MELO_VIEW__ === 'tray-menu' ||
+    (window.location && window.location.search.indexOf('view=tray-menu') !== -1)
+  ) {
     var traySplash = document.getElementById('melo-splash');
     if (traySplash && traySplash.parentNode) traySplash.parentNode.removeChild(traySplash);
     window.__hideMeloSplash = function () {};

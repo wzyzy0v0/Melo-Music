@@ -22,6 +22,20 @@
         "transparent": true,
         "center": true,
         "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,MediaSessionService --disable-background-networking --disable-component-update --disable-domain-reliability"
+      },
+      {
+        "label": "tray-menu",
+        "title": "Melo Tray Menu",
+        "url": "index.html?view=tray-menu",
+        "width": 256,
+        "height": 334,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "shadow": true
       }
     ],
     "security": {
