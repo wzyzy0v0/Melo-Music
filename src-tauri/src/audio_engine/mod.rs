@@ -33,6 +33,7 @@ pub struct AudioEngineStatus {
     pub bit_perfect: bool,
     pub dsp_active: bool,
     pub format_label: String,
+    pub decoder_label: String,
     pub fallback_reason: Option<String>,
 }
 
@@ -382,6 +383,7 @@ fn build_status(
     active: bool,
     requested_mode: EngineOutputMode,
     source_sr: u32,
+    decoder_label: &str,
     dsp_cfg: &DspConfig,
     out_info: &wasapi_out::OutputNegotiated,
 ) -> AudioEngineStatus {
@@ -402,6 +404,7 @@ fn build_status(
         bit_perfect,
         dsp_active: dsp_cfg.has_audible_dsp() || !exact_sr,
         format_label: out_info.format.label().to_string(),
+        decoder_label: decoder_label.to_string(),
         fallback_reason: out_info.fallback_reason.clone(),
     }
 }
@@ -548,7 +551,14 @@ fn run_engine_loop(
                     if let (Some(ref o), Some(ref d)) = (&output, &active_deck) {
                         let _ = app.emit(
                             "audio-engine-status",
-                            build_status(true, requested_mode, d.source_sr, &dsp_cfg, &o.info),
+                            build_status(
+                                true,
+                                requested_mode,
+                                d.source_sr,
+                                &d.decoder_label,
+                                &dsp_cfg,
+                                &o.info,
+                            ),
                         );
                     }
                 }
@@ -560,7 +570,14 @@ fn run_engine_loop(
                     if let (Some(ref o), Some(ref d)) = (&output, &active_deck) {
                         let _ = app.emit(
                             "audio-engine-status",
-                            build_status(true, requested_mode, d.source_sr, &dsp_cfg, &o.info),
+                            build_status(
+                                true,
+                                requested_mode,
+                                d.source_sr,
+                                &d.decoder_label,
+                                &dsp_cfg,
+                                &o.info,
+                            ),
                         );
                     }
                 }
@@ -572,7 +589,14 @@ fn run_engine_loop(
                     if let (Some(ref o), Some(ref d)) = (&output, &active_deck) {
                         let _ = app.emit(
                             "audio-engine-status",
-                            build_status(true, requested_mode, d.source_sr, &dsp_cfg, &o.info),
+                            build_status(
+                                true,
+                                requested_mode,
+                                d.source_sr,
+                                &d.decoder_label,
+                                &dsp_cfg,
+                                &o.info,
+                            ),
                         );
                     }
                 }
@@ -594,7 +618,14 @@ fn run_engine_loop(
                     if let (Some(ref o), Some(ref d)) = (&output, &active_deck) {
                         let _ = app.emit(
                             "audio-engine-status",
-                            build_status(true, requested_mode, d.source_sr, &dsp_cfg, &o.info),
+                            build_status(
+                                true,
+                                requested_mode,
+                                d.source_sr,
+                                &d.decoder_label,
+                                &dsp_cfg,
+                                &o.info,
+                            ),
                         );
                     }
                 }
@@ -676,8 +707,17 @@ fn run_engine_loop(
                                 if !was_paused {
                                     let _ = new_out.start();
                                 }
-                                let status =
-                                    build_status(true, requested_mode, sr, &dsp_cfg, &new_out.info);
+                                let status = build_status(
+                                    true,
+                                    requested_mode,
+                                    sr,
+                                    active_deck
+                                        .as_ref()
+                                        .map(|d| d.decoder_label.as_str())
+                                        .unwrap_or("Symphonia 原生解码"),
+                                    &dsp_cfg,
+                                    &new_out.info,
+                                );
                                 let _ = app.emit("audio-engine-status", status.clone());
                                 output = Some(new_out);
                                 let _ = reply.send(Ok(Some(status)));
@@ -702,6 +742,10 @@ fn run_engine_loop(
                     let device_changed = device_id != new_dev;
                     device_id = new_dev;
                     requested_mode = new_mode;
+                    dsp_cfg.track_replay_gain_db = spec.replay_gain_db;
+                    if let Some(ref mut ch) = dsp {
+                        ch.update_config(dsp_cfg.clone());
+                    }
                     ab_loop = None;
                     stretch_fifo.clear();
                     if let Some(ref mut st) = stretcher {
@@ -854,6 +898,7 @@ fn run_engine_loop(
                                         true,
                                         requested_mode,
                                         new_deck.source_sr,
+                                        &new_deck.decoder_label,
                                         &dsp_cfg,
                                         &out_ref.info,
                                     );

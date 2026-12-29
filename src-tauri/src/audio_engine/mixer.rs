@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, PI};
 
 /// Reserved transition strategies for MeloFlux ONNX distilled model (Melo 2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -29,13 +29,60 @@ pub struct AbLoopRange {
     pub end_ms: u64,
 }
 
+/// 4th-order Linkwitz-Riley (LR4, 24 dB/oct) high-pass filter
+/// built from two cascaded 2nd-order Butterworth high-pass biquads.
+#[derive(Clone, Copy)]
+struct Lr4HighPass {
+    b0: f32,
+    b1: f32,
+    b2: f32,
+    a1: f32,
+    a2: f32,
+    // Two cascaded biquad stages per channel (stereo)
+    z1: [[f32; 2]; 2],
+    z2: [[f32; 2]; 2],
+}
+
+impl Lr4HighPass {
+    fn new(cutoff_hz: f32, sample_rate: u32) -> Self {
+        let sr = sample_rate.max(8000) as f32;
+        let fc = cutoff_hz.clamp(40.0, sr * 0.4).clamp(40.0, 600.0);
+        let w0 = 2.0 * PI * fc / sr;
+        let cos_w0 = w0.cos();
+        let sin_w0 = w0.sin();
+        let q = std::f32::consts::FRAC_1_SQRT_2; // Butterworth Q = 0.7071
+        let alpha = sin_w0 / (2.0 * q);
+        let a0 = 1.0 + alpha;
+        Self {
+            b0: ((1.0 + cos_w0) * 0.5) / a0,
+            b1: (-(1.0 + cos_w0)) / a0,
+            b2: ((1.0 + cos_w0) * 0.5) / a0,
+            a1: (-2.0 * cos_w0) / a0,
+            a2: (1.0 - alpha) / a0,
+            z1: [[0.0; 2]; 2],
+            z2: [[0.0; 2]; 2],
+        }
+    }
+
+    #[inline]
+    fn process_sample(&mut self, x: f32, ch: usize) -> f32 {
+        let c = ch.min(1);
+        let y1 = self.b0 * x + self.z1[c][0];
+        self.z1[c][0] = self.b1 * x - self.a1 * y1 + self.z2[c][0];
+        self.z2[c][0] = self.b2 * x - self.a2 * y1;
+
+        let y2 = self.b0 * y1 + self.z1[c][1];
+        self.z1[c][1] = self.b1 * y1 - self.a1 * y2 + self.z2[c][1];
+        self.z2[c][1] = self.b2 * y1 - self.a2 * y2;
+        y2
+    }
+}
+
 pub struct CrossfadeState {
     pub plan: TransitionPlan,
     pub total_frames: u64,
     pub elapsed_frames: u64,
-    /// One-pole lowpass state per channel for BassSwap low-end cut on incoming deck
-    hp_lp_state: [f32; 2],
-    hp_alpha: f32,
+    lr4_hp: Lr4HighPass,
 }
 
 impl CrossfadeState {
@@ -43,14 +90,11 @@ impl CrossfadeState {
         let dur_ms = plan.duration_ms.max(100) as u64;
         let total_frames = ((dur_ms * sample_rate.max(8000) as u64) / 1000).max(1);
         let swap_hz = plan.bass_swap_hz.unwrap_or(180.0).clamp(60.0, 400.0);
-        let hp_alpha =
-            (2.0 * std::f32::consts::PI * swap_hz / sample_rate.max(8000) as f32).clamp(0.005, 0.3);
         Self {
             plan,
             total_frames,
             elapsed_frames: 0,
-            hp_lp_state: [0.0; 2],
-            hp_alpha,
+            lr4_hp: Lr4HighPass::new(swap_hz, sample_rate),
         }
     }
 
@@ -88,7 +132,6 @@ impl CrossfadeState {
                     }
                 }
                 TransitionStrategy::TailRide => {
-                    // Hold outgoing longer while gently bringing incoming up
                     let og = (1.0 - t * t).clamp(0.0, 1.0);
                     let ig = (t * FRAC_PI_2).sin();
                     (og, ig)
@@ -98,7 +141,6 @@ impl CrossfadeState {
                 }
             };
 
-            // For BassSwap: attenuate sub-bass on incoming deck during first half of blend
             let bass_cut_mix = if is_bass_swap {
                 (1.0 - t * 2.0).clamp(0.0, 1.0)
             } else {
@@ -109,8 +151,7 @@ impl CrossfadeState {
                 let o_s = outgoing.get(f * ch + c).copied().unwrap_or(0.0);
                 let mut i_s = incoming.get(f * ch + c).copied().unwrap_or(0.0);
                 if is_bass_swap && bass_cut_mix > 0.01 && c < 2 {
-                    self.hp_lp_state[c] += self.hp_alpha * (i_s - self.hp_lp_state[c]);
-                    let hp = i_s - self.hp_lp_state[c];
+                    let hp = self.lr4_hp.process_sample(i_s, c);
                     i_s = i_s * (1.0 - bass_cut_mix) + hp * bass_cut_mix;
                 }
                 out.push(o_s * out_gain + i_s * in_gain);
@@ -122,8 +163,6 @@ impl CrossfadeState {
     }
 }
 
-/// Pure helper that performs gapless sample-exact concatenation from an active deck slice
-/// and a preloaded next deck slice into `out`.
 #[cfg(test)]
 pub fn gapless_concat(
     active_tail: &[f32],
@@ -183,5 +222,29 @@ mod tests {
         let pulled = gapless_concat(&tail, &next, 8, &mut out);
         assert_eq!(pulled, 4);
         assert_eq!(out, vec![0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]);
+    }
+
+    #[test]
+    fn lr4_highpass_attenuates_sub_bass_and_preserves_highs() {
+        let mut hp = Lr4HighPass::new(180.0, 48000);
+        let mut sub_energy = 0.0f32;
+        let mut hi_energy = 0.0f32;
+        for i in 0..4800 {
+            let s_sub = (2.0 * PI * 45.0 * i as f32 / 48000.0).sin();
+            let y_sub = hp.process_sample(s_sub, 0);
+            if i >= 2400 {
+                sub_energy += y_sub * y_sub;
+            }
+        }
+        let mut hp2 = Lr4HighPass::new(180.0, 48000);
+        for i in 0..4800 {
+            let s_hi = (2.0 * PI * 2000.0 * i as f32 / 48000.0).sin();
+            let y_hi = hp2.process_sample(s_hi, 0);
+            if i >= 2400 {
+                hi_energy += y_hi * y_hi;
+            }
+        }
+        assert!(sub_energy < 5.0, "expected strong 45Hz attenuation, got {sub_energy}");
+        assert!(hi_energy > 1100.0, "expected 2kHz preserved, got {hi_energy}");
     }
 }

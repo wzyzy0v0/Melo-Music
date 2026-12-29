@@ -57,6 +57,7 @@ export interface AudioEngineStatus {
   bitPerfect: boolean;
   dspActive: boolean;
   formatLabel: string;
+  decoderLabel?: string;
   fallbackReason?: string | null;
 }
 

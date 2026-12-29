@@ -74,7 +74,7 @@ export const SignalPathModal: React.FC = () => {
 
   nodes.push({
     title: '原生音频解码',
-    detail: 'symphonia 原生解码 · 32-bit Float 内部管线',
+    detail: `${audioEngineStatus?.decoderLabel || 'Symphonia'} · 32-bit Float 内部管线`,
     quality: 'lossless',
   });
 

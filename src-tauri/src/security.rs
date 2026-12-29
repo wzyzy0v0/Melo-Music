@@ -479,12 +479,35 @@ pub async fn safe_get_following_redirects_with_headers(
     timeout: Duration,
     extra_headers: Option<&reqwest::header::HeaderMap>,
 ) -> Result<reqwest::Response, String> {
-    let client = reqwest::Client::builder()
+    let bypass_proxy = url::Url::parse(raw_url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()))
+        .map(|h| {
+            [
+                "music.126.net",
+                "126.net",
+                "163.com",
+                "qq.com",
+                "gtimg.cn",
+                "qpic.cn",
+                "kugou.com",
+                "kuwo.cn",
+                "migu.cn",
+                "bilivideo.com",
+                "hdslb.com",
+            ]
+            .iter()
+            .any(|d| h == *d || h.ends_with(&format!(".{d}")))
+        })
+        .unwrap_or(false);
+    let mut builder = reqwest::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(timeout)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .timeout(timeout);
+    if bypass_proxy {
+        builder = builder.no_proxy();
+    }
+    let client = builder.build().map_err(|e| e.to_string())?;
 
     let mut current = validate_remote_url_ssrf(raw_url, https_only).await?;
     for _ in 0..=MAX_REDIRECT_HOPS {

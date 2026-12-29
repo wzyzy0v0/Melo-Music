@@ -257,7 +257,7 @@ export async function resolveTrackSource(
           isCached: true,
         };
       }
-      if (res.url && !res.isTrial && !isSkyLevel(res.level)) {
+      if (res.url && !res.isTrial) {
         return {
           spec: { trackId: track.id, url: res.url },
           playbackMeta: buildQualityMeta('网易云', 'netease', {
@@ -269,29 +269,6 @@ export async function resolveTrackSource(
           rawUrl: res.url,
           isCached: false,
         };
-      }
-
-      // Trial or sky (E-AC-3): try downgrade chain first
-      if (res.url && isSkyLevel(res.level)) {
-        for (const fbLevel of NETEASE_SKY_DOWNGRADE_LEVELS) {
-          try {
-            const fb = await neteaseApi.songUrl(track.rawId, fbLevel, true);
-            if (fb.url && !fb.isTrial && !isSkyLevel(fb.level)) {
-              return {
-                spec: { trackId: track.id, url: fb.url },
-                playbackMeta: buildQualityMeta('网易云', 'netease', {
-                  level: fb.level || fbLevel,
-                  format: fb.type,
-                  bitrateKbps: fb.bitrate,
-                  url: fb.url,
-                }),
-                rawUrl: fb.url,
-                isCached: false,
-                downgradedTo: fb.level || fbLevel,
-              };
-            }
-          } catch {}
-        }
       }
 
       if (ctx.autoLxFallback && ctx.activeLxSourceId) {

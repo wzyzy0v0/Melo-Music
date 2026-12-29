@@ -18,6 +18,7 @@ pub struct LxSearchQuery {
 fn build_client() -> reqwest::Client {
     reqwest::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+        .no_proxy()
         .timeout(Duration::from_secs(12))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())

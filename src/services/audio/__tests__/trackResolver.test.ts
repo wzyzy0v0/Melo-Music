@@ -74,7 +74,7 @@ describe('resolveTrackSource', () => {
     expect(res.playbackMeta.activeEngine).toBe('local');
   });
 
-  it('downgrades netease sky stream automatically and falls back to LX if unavailable', async () => {
+  it('passes netease sky stream directly to Rust engine and falls back to LX on trial', async () => {
     const track: Track = {
       id: 'wy-1',
       rawId: '1001',
@@ -86,31 +86,17 @@ describe('resolveTrackSource', () => {
       source: 'netease',
     };
 
-    mockSongUrl.mockImplementation((_id: string, level: string) => {
-      if (level === 'hires') {
-        return Promise.resolve({
-          url: 'https://m7.music.126.net/sky.mp4',
-          level: 'sky',
-          type: 'mp4',
-          bitrate: 999,
-          isTrial: false,
-        });
-      }
-      if (level === 'lossless') {
-        return Promise.resolve({
-          url: 'https://m7.music.126.net/flac.flac',
-          level: 'lossless',
-          type: 'flac',
-          bitrate: 920,
-          isTrial: false,
-        });
-      }
-      return Promise.resolve({ url: '', level, type: '', bitrate: 0, isTrial: false });
+    mockSongUrl.mockResolvedValueOnce({
+      url: 'https://m7.music.126.net/sky.mp4',
+      level: 'sky',
+      type: 'mp4',
+      bitrate: 999,
+      isTrial: false,
     });
 
-    const downgraded = await resolveTrackSource(track, baseCtx);
-    expect(downgraded.spec.url).toBe('https://m7.music.126.net/flac.flac');
-    expect(downgraded.downgradedTo).toBe('lossless');
+    const directSky = await resolveTrackSource(track, baseCtx);
+    expect(directSky.spec.url).toBe('https://m7.music.126.net/sky.mp4');
+    expect(directSky.downgradedTo).toBeUndefined();
 
     // Now test LX fallback when NetEase only returns trial stream
     mockSongUrl.mockResolvedValue({

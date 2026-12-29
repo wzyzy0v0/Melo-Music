@@ -49,8 +49,11 @@ window-vibrancy = "0.6"
 log = "0.4"
 symphonia = { version = "0.5", features = ["mp3", "flac", "aac", "isomp4", "wav", "ogg", "vorbis", "alac", "pcm"] }
 rubato = "0.16"
+realfft = "3.5"
+stream-download = { version = "0.25", default-features = false, features = ["reqwest-rustls", "temp-storage", "http"] }
 
 [target.'cfg(windows)'.dependencies]
+wasapi = "0.28"
 webview2-com = "0.39"
 windows-core-wv2 = { package = "windows-core", version = "0.62" }
 windows = { version = "0.58", features = [
@@ -73,6 +76,7 @@ windows = { version = "0.58", features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
+    "Win32_Media_MediaFoundation",
     "Win32_Security",
     "Win32_Security_Cryptography",
     "Win32_System_Com",

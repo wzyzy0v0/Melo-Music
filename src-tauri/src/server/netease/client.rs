@@ -38,6 +38,8 @@ impl NeteaseClient {
 
         let http = reqwest::Client::builder()
             .user_agent(USER_AGENT_WEB)
+            .no_proxy()
+            .pool_idle_timeout(Duration::from_secs(90))
             .timeout(Duration::from_secs(15))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());

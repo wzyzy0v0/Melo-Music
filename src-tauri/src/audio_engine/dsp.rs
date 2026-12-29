@@ -26,6 +26,8 @@ pub struct DspConfig {
     pub crossfeed_mode: CrossfeedMode,
     #[serde(default)]
     pub loudness_normalization: bool,
+    #[serde(default)]
+    pub track_replay_gain_db: Option<f32>,
     #[serde(default = "default_rate")]
     pub playback_rate: f32,
     #[serde(default = "default_true")]
@@ -55,6 +57,7 @@ impl Default for DspConfig {
             eq_gains: [0.0; 10],
             crossfeed_mode: CrossfeedMode::Off,
             loudness_normalization: false,
+            track_replay_gain_db: None,
             playback_rate: 1.0,
             preserve_pitch: true,
             volume: 1.0,
@@ -196,6 +199,8 @@ struct ParametricEq {
     sr: f32,
     channels: usize,
     coeffs: [BiquadCoeffs; 10],
+    current_gains: [f32; 10],
+    target_gains: [f32; 10],
     states: Vec<[BiquadState; 10]>,
 }
 
@@ -205,22 +210,51 @@ impl ParametricEq {
             sr: sr.max(8000) as f32,
             channels,
             coeffs: [BiquadCoeffs::identity(); 10],
+            current_gains: [0.0; 10],
+            target_gains: [0.0; 10],
             states: vec![[BiquadState::default(); 10]; channels],
         }
     }
 
+    fn rebuild_band(&mut self, i: usize, g: f32) {
+        self.coeffs[i] = match i {
+            0 => BiquadCoeffs::low_shelf(self.sr, EQ_FREQUENCIES[i], g),
+            9 => BiquadCoeffs::high_shelf(self.sr, EQ_FREQUENCIES[i], g),
+            _ => BiquadCoeffs::peaking(self.sr, EQ_FREQUENCIES[i], 1.4, g),
+        };
+    }
+
     fn update(&mut self, enabled: bool, gains: &[f32; 10]) {
         for i in 0..10 {
-            let g = if enabled {
+            self.target_gains[i] = if enabled {
                 gains[i].clamp(-12.0, 12.0)
             } else {
                 0.0
             };
-            self.coeffs[i] = match i {
-                0 => BiquadCoeffs::low_shelf(self.sr, EQ_FREQUENCIES[i], g),
-                9 => BiquadCoeffs::high_shelf(self.sr, EQ_FREQUENCIES[i], g),
-                _ => BiquadCoeffs::peaking(self.sr, EQ_FREQUENCIES[i], 1.4, g),
-            };
+        }
+    }
+
+    /// Snap immediately without ramp (used by unit tests or initial load).
+    #[cfg(test)]
+    fn snap_to_target(&mut self) {
+        for i in 0..10 {
+            self.current_gains[i] = self.target_gains[i];
+            self.rebuild_band(i, self.current_gains[i]);
+        }
+    }
+
+    fn step_smoothing(&mut self, frames: usize) {
+        // Exponential smoothing (~15ms time constant) prevents zipper/click noise when dragging EQ sliders
+        let alpha = (1.0 - (-(frames as f32) / (self.sr * 0.015)).exp()).clamp(0.15, 1.0);
+        for i in 0..10 {
+            let diff = self.target_gains[i] - self.current_gains[i];
+            if diff.abs() > 0.01 {
+                self.current_gains[i] += diff * alpha;
+                if (self.target_gains[i] - self.current_gains[i]).abs() <= 0.01 {
+                    self.current_gains[i] = self.target_gains[i];
+                }
+                self.rebuild_band(i, self.current_gains[i]);
+            }
         }
     }
 
@@ -229,6 +263,7 @@ impl ParametricEq {
         if ch == 0 {
             return;
         }
+        self.step_smoothing(interleaved.len() / ch);
         for frame in interleaved.chunks_exact_mut(ch) {
             for (c, sample) in frame.iter_mut().enumerate() {
                 let mut v = *sample;
@@ -471,27 +506,36 @@ impl WsolaStretcher {
     }
 }
 
-/// Pure-Rust 256-point Radix-2 FFT mapped to 64 logarithmic u8 bins for spectrum visualization.
+const SPECTRUM_FFT_SIZE: usize = 1024;
+const SPECTRUM_FFT_MASK: usize = SPECTRUM_FFT_SIZE - 1;
+
+/// High-resolution 1024-point Hann-windowed real FFT powered by `realfft`,
+/// mapped logarithmically onto 64 u8 bins for spectrum visualization.
 pub struct SpectrumAnalyzer {
-    ring: [f32; 256],
+    ring: Vec<f32>,
     write_pos: usize,
-    re: [f32; 256],
-    im: [f32; 256],
-    hann: [f32; 256],
+    hann: Vec<f32>,
+    time_buf: Vec<f32>,
+    freq_buf: Vec<realfft::num_complex::Complex<f32>>,
+    fft: std::sync::Arc<dyn realfft::RealToComplex<f32>>,
 }
 
 impl Default for SpectrumAnalyzer {
     fn default() -> Self {
-        let mut hann = [0.0f32; 256];
+        let mut planner = realfft::RealFftPlanner::<f32>::new();
+        let fft = planner.plan_fft_forward(SPECTRUM_FFT_SIZE);
+        let freq_buf = fft.make_output_vec();
+        let mut hann = vec![0.0f32; SPECTRUM_FFT_SIZE];
         for (i, h) in hann.iter_mut().enumerate() {
-            *h = 0.5 * (1.0 - (2.0 * PI * i as f32 / 255.0).cos());
+            *h = 0.5 * (1.0 - (2.0 * PI * i as f32 / (SPECTRUM_FFT_SIZE - 1) as f32).cos());
         }
         Self {
-            ring: [0.0; 256],
+            ring: vec![0.0; SPECTRUM_FFT_SIZE],
             write_pos: 0,
-            re: [0.0; 256],
-            im: [0.0; 256],
             hann,
+            time_buf: vec![0.0; SPECTRUM_FFT_SIZE],
+            freq_buf,
+            fft,
         }
     }
 }
@@ -508,80 +552,37 @@ impl SpectrumAnalyzer {
                 frame[0]
             };
             self.ring[self.write_pos] = mono;
-            self.write_pos = (self.write_pos + 1) & 255;
+            self.write_pos = (self.write_pos + 1) & SPECTRUM_FFT_MASK;
         }
     }
 
     pub fn compute_bins_64(&mut self) -> Vec<u8> {
-        for i in 0..256 {
-            let idx = (self.write_pos + i) & 255;
-            self.re[i] = self.ring[idx] * self.hann[i];
-            self.im[i] = 0.0;
+        for i in 0..SPECTRUM_FFT_SIZE {
+            let idx = (self.write_pos + i) & SPECTRUM_FFT_MASK;
+            self.time_buf[i] = self.ring[idx] * self.hann[i];
         }
-        fft_256_in_place(&mut self.re, &mut self.im);
+        let _ = self.fft.process(&mut self.time_buf, &mut self.freq_buf);
 
+        let max_k = (SPECTRUM_FFT_SIZE / 2) - 1;
         let mut bins = Vec::with_capacity(64);
         for b in 0..64 {
-            let start = ((1.0 + (b as f32 / 64.0).powf(1.65) * 124.0).floor() as usize).min(126);
-            let end = ((1.0 + ((b + 1) as f32 / 64.0).powf(1.65) * 124.0).ceil() as usize)
-                .clamp(start + 1, 127);
+            let start = ((1.0 + (b as f32 / 64.0).powf(1.85) * (max_k as f32 - 2.0)).floor() as usize)
+                .min(max_k - 1);
+            let end = ((1.0 + ((b + 1) as f32 / 64.0).powf(1.85) * (max_k as f32 - 2.0)).ceil() as usize)
+                .clamp(start + 1, max_k);
             let mut max_mag = 0.0f32;
             for k in start..end {
-                let mag = (self.re[k] * self.re[k] + self.im[k] * self.im[k]).sqrt();
+                let c = self.freq_buf[k];
+                let mag = (c.re * c.re + c.im * c.im).sqrt();
                 if mag > max_mag {
                     max_mag = mag;
                 }
             }
-            // Convert magnitude to perceptually pleasing 0..=255 range
-            let db = 20.0 * (max_mag / 64.0).max(1e-5).log10();
+            let db = 20.0 * (max_mag / 256.0).max(1e-5).log10();
             let norm = ((db + 66.0) / 60.0).clamp(0.0, 1.0);
             bins.push((norm * 255.0).round() as u8);
         }
         bins
-    }
-}
-
-fn fft_256_in_place(re: &mut [f32; 256], im: &mut [f32; 256]) {
-    let n = 256usize;
-    let mut j = 0usize;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while (j & bit) != 0 {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j ^= bit;
-        if i < j {
-            re.swap(i, j);
-            im.swap(i, j);
-        }
-    }
-    let mut len = 2usize;
-    while len <= n {
-        let ang = -2.0 * PI / len as f32;
-        let wlen_re = ang.cos();
-        let wlen_im = ang.sin();
-        let half = len >> 1;
-        let mut i = 0;
-        while i < n {
-            let mut wr = 1.0f32;
-            let mut wi = 0.0f32;
-            for k in 0..half {
-                let u_re = re[i + k];
-                let u_im = im[i + k];
-                let v_re = re[i + k + half] * wr - im[i + k + half] * wi;
-                let v_im = re[i + k + half] * wi + im[i + k + half] * wr;
-                re[i + k] = u_re + v_re;
-                im[i + k] = u_im + v_im;
-                re[i + k + half] = u_re - v_re;
-                im[i + k + half] = u_im - v_im;
-                let next_wr = wr * wlen_re - wi * wlen_im;
-                wi = wr * wlen_im + wi * wlen_re;
-                wr = next_wr;
-            }
-            i += len;
-        }
-        len <<= 1;
     }
 }
 
@@ -646,7 +647,14 @@ impl DspChain {
             self.crossfeed.process_in_place(interleaved);
         }
         if self.config.loudness_normalization {
-            self.loudness.process_in_place(interleaved);
+            if let Some(rg_db) = self.config.track_replay_gain_db {
+                let rg_gain = 10.0_f32.powf(rg_db.clamp(-18.0, 12.0) / 20.0);
+                for s in interleaved.iter_mut() {
+                    *s *= rg_gain;
+                }
+            } else {
+                self.loudness.process_in_place(interleaved);
+            }
         }
 
         let gain = if self.config.muted {
@@ -689,6 +697,7 @@ mod tests {
         let mut gains = [0.0; 10];
         gains[5] = 9.0; // +9 dB at 1 kHz
         eq.update(true, &gains);
+        eq.snap_to_target();
         let mut boosted = orig.clone();
         eq.process_in_place(&mut boosted);
         let e_orig: f32 = orig.iter().map(|v| v * v).sum();
@@ -751,8 +760,8 @@ mod tests {
     #[test]
     fn fft_spectrum_detects_single_tone_peak() {
         let mut sp = SpectrumAnalyzer::default();
-        let mut buf = Vec::with_capacity(512);
-        for i in 0..256 {
+        let mut buf = Vec::with_capacity(2048);
+        for i in 0..1024 {
             let v = (2.0 * PI * 2000.0 * i as f32 / 48000.0).sin() * 0.8;
             buf.push(v);
             buf.push(v);
