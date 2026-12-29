@@ -12,19 +12,189 @@ const MAX_RAM_PRELOAD_BYTES: u64 = 160 * 1024 * 1024;
 const INITIAL_HTTP_PREBUFFER_BYTES: u64 = 12 * 1024;
 const TAIL_SKIP_THRESHOLD_BYTES: u64 = 262_144;
 
-fn shared_http_client() -> &'static reqwest::Client {
+fn build_http_client(no_proxy: bool) -> reqwest::Client {
+    let mut builder = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .pool_idle_timeout(Duration::from_secs(90))
+        .pool_max_idle_per_host(8)
+        .tcp_keepalive(Duration::from_secs(30))
+        .connect_timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(30));
+    if no_proxy {
+        builder = builder.no_proxy();
+    }
+    builder.build().unwrap_or_else(|_| reqwest::Client::new())
+}
+
+fn direct_http_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-            .pool_idle_timeout(Duration::from_secs(90))
-            .pool_max_idle_per_host(8)
-            .tcp_keepalive(Duration::from_secs(30))
-            .connect_timeout(Duration::from_secs(6))
-            .timeout(Duration::from_secs(30))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new())
-    })
+    CLIENT.get_or_init(|| build_http_client(true))
+}
+
+fn proxied_http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| build_http_client(false))
+}
+
+fn extract_host(raw_url: &str) -> String {
+    url::Url::parse(raw_url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()))
+        .unwrap_or_default()
+}
+
+fn host_matches(host: &str, domain: &str) -> bool {
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
+
+fn is_local_gateway_url(raw_url: &str) -> bool {
+    raw_url.starts_with(&format!("http://127.0.0.1:{}/", crate::sidecar::GATEWAY_PORT))
+        || raw_url.starts_with(&format!("http://localhost:{}/", crate::sidecar::GATEWAY_PORT))
+}
+
+fn is_cn_or_local_direct_host(host: &str) -> bool {
+    if host.is_empty() {
+        return false;
+    }
+    if host == "127.0.0.1" || host == "localhost" || host == "::1" {
+        return true;
+    }
+    const CN_DOMAINS: &[&str] = &[
+        "music.126.net",
+        "126.net",
+        "163.com",
+        "qq.com",
+        "gtimg.cn",
+        "kugou.com",
+        "kuwo.cn",
+        "migu.cn",
+        "bilivideo.com",
+        "hdslb.com",
+        "bilibili.com",
+    ];
+    CN_DOMAINS.iter().any(|d| host_matches(host, d))
+}
+
+fn infer_referer_for_url(raw_url: &str) -> Option<&'static str> {
+    let host = extract_host(raw_url);
+    if host_matches(&host, "music.126.net") || host_matches(&host, "163.com") {
+        Some("https://music.163.com/")
+    } else if host_matches(&host, "qq.com") || host_matches(&host, "gtimg.cn") {
+        Some("https://y.qq.com/")
+    } else if host_matches(&host, "bilivideo.com") || host_matches(&host, "hdslb.com") || host_matches(&host, "bilibili.com") {
+        Some("https://www.bilibili.com/")
+    } else if host_matches(&host, "kugou.com") {
+        Some("https://www.kugou.com/")
+    } else if host_matches(&host, "kuwo.cn") {
+        Some("https://www.kuwo.cn/")
+    } else if host_matches(&host, "migu.cn") {
+        Some("https://music.migu.cn/")
+    } else {
+        None
+    }
+}
+
+fn netease_http_fallback_url(raw_url: &str) -> Option<String> {
+    let rest = raw_url.strip_prefix("https://")?;
+    let host = extract_host(raw_url);
+    if host_matches(&host, "music.126.net") {
+        Some(format!("http://{rest}"))
+    } else {
+        None
+    }
+}
+
+async fn send_audio_attempt(
+    client: &reqwest::Client,
+    url: &str,
+    referer: Option<&str>,
+    is_local: bool,
+) -> Result<reqwest::Response, reqwest::Error> {
+    let mut req = client
+        .get(url)
+        .header(reqwest::header::ACCEPT, "*/*")
+        .header(reqwest::header::ACCEPT_LANGUAGE, "zh-CN,zh;q=0.9");
+    if let Some(ref_val) = referer {
+        req = req.header(reqwest::header::REFERER, ref_val);
+    }
+    if is_local {
+        let token = crate::sidecar::current_sidecar_token();
+        if !token.is_empty() {
+            req = req.header("X-Melo-Token", token);
+        }
+    }
+    req.send().await
+}
+
+async fn fetch_audio_response(
+    url: &str,
+    dl_state: &ProgressiveState,
+) -> Result<reqwest::Response, String> {
+    let host = extract_host(url);
+    let is_local = is_local_gateway_url(url);
+    let prefer_direct = is_local || is_cn_or_local_direct_host(&host);
+    let primary = if prefer_direct {
+        direct_http_client()
+    } else {
+        proxied_http_client()
+    };
+    let secondary = if is_local {
+        None
+    } else if prefer_direct {
+        Some(proxied_http_client())
+    } else {
+        Some(direct_http_client())
+    };
+    let inferred_ref = infer_referer_for_url(url);
+    let http_alt = netease_http_fallback_url(url);
+
+    let mut attempts: Vec<(&reqwest::Client, &str, Option<&str>)> = Vec::with_capacity(6);
+    attempts.push((primary, url, inferred_ref));
+    if inferred_ref.is_some() {
+        attempts.push((primary, url, None));
+    }
+    if let Some(ref alt_url) = http_alt {
+        attempts.push((primary, alt_url.as_str(), inferred_ref));
+        if inferred_ref.is_some() {
+            attempts.push((primary, alt_url.as_str(), None));
+        }
+    }
+    if let Some(sec) = secondary {
+        attempts.push((sec, url, inferred_ref));
+        if let Some(ref alt_url) = http_alt {
+            attempts.push((sec, alt_url.as_str(), None));
+        }
+    }
+
+    let mut last_err = String::new();
+    for (idx, (client, target_url, referer)) in attempts.into_iter().enumerate() {
+        if dl_state.is_cancelled() {
+            return Err("已取消旧曲目加载".to_string());
+        }
+        match send_audio_attempt(client, target_url, referer, is_local).await {
+            Ok(resp) if resp.status().is_success() => return Ok(resp),
+            Ok(resp) => {
+                let status = resp.status();
+                let host_label = extract_host(target_url);
+                last_err = if host_label.is_empty() {
+                    format!("音频流返回 HTTP {status}")
+                } else {
+                    format!("音频流返回 HTTP {status} ({host_label})")
+                };
+                // Retry on 403/400/5xx or when switching URL/proxy may recover
+                let retryable = status == reqwest::StatusCode::FORBIDDEN
+                    || status == reqwest::StatusCode::BAD_REQUEST
+                    || status.is_server_error();
+                if !retryable && idx > 0 {
+                    break;
+                }
+            }
+            Err(e) => {
+                last_err = format!("音频拉取失败: {e}");
+            }
+        }
+    }
+    Err(last_err)
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -135,52 +305,13 @@ impl ProgressiveFileSource {
 
         let dl_state = Arc::clone(&state);
         tauri::async_runtime::spawn(async move {
-            let client = shared_http_client();
-            let mut req = client.get(&url);
-            if url.starts_with(&format!(
-                "http://127.0.0.1:{}/",
-                crate::sidecar::GATEWAY_PORT
-            )) {
-                let token = crate::sidecar::current_sidecar_token();
-                if !token.is_empty() {
-                    req = req.header("X-Melo-Token", token);
-                }
-            }
-
-            if dl_state.is_cancelled() {
-                mark_dl_error(&dl_state, "已取消旧曲目加载".to_string());
-                return;
-            }
-
-            let resp = match req.send().await {
+            let resp = match fetch_audio_response(&url, &dl_state).await {
                 Ok(r) => r,
-                Err(e) => {
-                    // Fallback HTTPS -> HTTP for music.126.net if TLS fails
-                    if let Some(rest) = url.strip_prefix("https://") {
-                        if rest.contains(".music.126.net/") || rest.starts_with("music.126.net/") {
-                            let http_url = format!("http://{rest}");
-                            match client.get(&http_url).send().await {
-                                Ok(r2) => r2,
-                                Err(_) => {
-                                    mark_dl_error(&dl_state, format!("音频拉取失败: {e}"));
-                                    return;
-                                }
-                            }
-                        } else {
-                            mark_dl_error(&dl_state, format!("音频拉取失败: {e}"));
-                            return;
-                        }
-                    } else {
-                        mark_dl_error(&dl_state, format!("音频拉取失败: {e}"));
-                        return;
-                    }
+                Err(msg) => {
+                    mark_dl_error(&dl_state, msg);
+                    return;
                 }
             };
-
-            if !resp.status().is_success() {
-                mark_dl_error(&dl_state, format!("音频流返回 HTTP {}", resp.status()));
-                return;
-            }
 
             if let Ok(mut g) = dl_state.lock.lock() {
                 g.total_len = resp.content_length();
@@ -513,5 +644,27 @@ mod tests {
         let res = src.seek(SeekFrom::Start(2 * 1024 * 1024));
         assert!(start.elapsed() < Duration::from_millis(500));
         assert_eq!(res.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
+    }
+
+    #[test]
+    fn detects_direct_cn_hosts_and_infers_referer() {
+        assert!(is_cn_or_local_direct_host("127.0.0.1"));
+        assert!(is_cn_or_local_direct_host("m801.music.126.net"));
+        assert!(is_cn_or_local_direct_host("isure.stream.qqmusic.qq.com"));
+        assert!(!is_cn_or_local_direct_host("cdn.example.org"));
+
+        assert_eq!(
+            infer_referer_for_url("https://m801.music.126.net/a/b.flac?vuutv=1"),
+            Some("https://music.163.com/")
+        );
+        assert_eq!(
+            infer_referer_for_url("https://isure.stream.qqmusic.qq.com/test.m4a"),
+            Some("https://y.qq.com/")
+        );
+        assert_eq!(
+            infer_referer_for_url("https://upos-sz.bilivideo.com/x.m4s"),
+            Some("https://www.bilibili.com/")
+        );
+        assert_eq!(infer_referer_for_url("https://cdn.example.org/song.mp3"), None);
     }
 }

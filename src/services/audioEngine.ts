@@ -892,22 +892,49 @@ class MeloAudioEngine {
         await invokeRustPlay(resolved);
       } catch (playErr) {
         if (seq !== this.playSeq) return;
+        const firstMsg = String((playErr as Error)?.message || playErr || '');
+        if (firstMsg.includes('已切换至新曲目') || firstMsg.includes('已取消旧曲目加载')) {
+          return;
+        }
         if (track.source === 'netease' || track.source === 'lx') {
-          // Retry once with fresh URL / downgrade chain
-          const retryResolved = await resolveTrackSource(
-            track,
-            this.buildResolveContext({
-              forceFresh: true,
-              forceDowngrade: track.source === 'netease',
-            })
-          );
-          if (seq !== this.playSeq) return;
-          await invokeRustPlay(retryResolved);
-          if (retryResolved.downgradedTo) {
-            store.showToast(`已自动切换至 ${retryResolved.playbackMeta.badgeLabel}`);
-          } else if (retryResolved.fallbackUsedLx) {
-            store.showToast('已自动换源播放');
+          let recovered = false;
+          // 1) Refresh same quality URL first (handles expired signed URL 403 without downgrading)
+          try {
+            const freshResolved = await resolveTrackSource(
+              track,
+              this.buildResolveContext({
+                forceFresh: true,
+                forceDowngrade: false,
+              })
+            );
+            if (seq !== this.playSeq) return;
+            await invokeRustPlay(freshResolved);
+            recovered = true;
+          } catch (freshErr) {
+            const freshMsg = String((freshErr as Error)?.message || freshErr || '');
+            if (freshMsg.includes('已切换至新曲目') || freshMsg.includes('已取消旧曲目加载')) {
+              return;
+            }
           }
+          // 2) For NetEase, fall back to downgrade chain / LX source if fresh same-quality URL still fails
+          if (!recovered && track.source === 'netease') {
+            const retryResolved = await resolveTrackSource(
+              track,
+              this.buildResolveContext({
+                forceFresh: true,
+                forceDowngrade: true,
+              })
+            );
+            if (seq !== this.playSeq) return;
+            await invokeRustPlay(retryResolved);
+            if (retryResolved.downgradedTo) {
+              store.showToast(`已自动切换至 ${retryResolved.playbackMeta.badgeLabel}`);
+            } else if (retryResolved.fallbackUsedLx) {
+              store.showToast('已自动换源播放');
+            }
+            recovered = true;
+          }
+          if (!recovered) throw playErr;
         } else {
           throw playErr;
         }
