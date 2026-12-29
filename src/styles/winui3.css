@@ -786,8 +786,8 @@ body.melo-tray-menu-doc #root {
   justify-content: center;
   gap: 1px;
   border-radius: 8px;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  background: rgba(242, 242, 244, 0.78);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  background: transparent;
   color: rgba(22, 22, 24, 0.92);
   font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
   user-select: none;
@@ -795,10 +795,9 @@ body.melo-tray-menu-doc #root {
 }
 
 [data-theme='dark'] .win-tray-menu-shell {
-  border-color: rgba(255, 255, 255, 0.09);
-  background: rgba(42, 42, 46, 0.72);
+  border-color: rgba(255, 255, 255, 0.08);
+  background: transparent;
   color: rgba(255, 255, 255, 0.94);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .win-tray-menu-shell .win-ctx-item {
@@ -1906,7 +1905,7 @@ body.melo-tray-menu-doc #root {
 
 .home-hero-card {
   position: relative;
-  flex: 0 0 clamp(168px, calc((100% - 70px) / 5.35), 210px);
+  flex: 0 0 calc((100% - 56px) / 5);
   border-radius: 14px;
   isolation: isolate;
   background-clip: padding-box;
@@ -2061,7 +2060,7 @@ body.melo-tray-menu-doc #root {
 }
 
 .home-pl-card {
-  flex: 0 0 clamp(152px, calc((100% - 80px) / 6), 196px);
+  flex: 0 0 calc((100% - 64px) / 5);
   display: flex;
   flex-direction: column;
   cursor: pointer;
@@ -2086,7 +2085,7 @@ body.melo-tray-menu-doc #root {
   display: grid;
   grid-auto-flow: column;
   grid-template-rows: repeat(3, minmax(0, auto));
-  grid-auto-columns: clamp(280px, calc((100% - 40px) / 3.12), 380px);
+  grid-auto-columns: calc((100% - 44px) / 3);
   column-gap: 22px;
   row-gap: 2px;
   overflow-x: auto;
@@ -2220,7 +2219,7 @@ body.melo-tray-menu-doc #root {
 }
 
 .home-radar-card {
-  flex: 0 0 clamp(156px, calc((100% - 80px) / 6), 198px);
+  flex: 0 0 calc((100% - 64px) / 5);
   display: flex;
   flex-direction: column;
   cursor: pointer;

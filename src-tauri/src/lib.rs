@@ -227,10 +227,11 @@ fn emit_tray_menu_state(app: &AppHandle, snap: &TrayMenuState) {
 fn apply_tray_menu_vibrancy(win: &tauri::WebviewWindow, is_dark: bool) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{
-        DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWM_SYSTEMBACKDROP_TYPE,
-        DWM_WINDOW_CORNER_PREFERENCE,
+        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE,
+        DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+        DWM_SYSTEMBACKDROP_TYPE, DWM_WINDOW_CORNER_PREFERENCE,
     };
+    use windows::Win32::UI::Controls::MARGINS;
     use window_vibrancy::{apply_acrylic, clear_acrylic, clear_mica};
 
     let _ = clear_acrylic(win);
@@ -240,6 +241,14 @@ fn apply_tray_menu_vibrancy(win: &tauri::WebviewWindow, is_dark: bool) {
     if let Ok(raw_hwnd) = win.hwnd() {
         let hwnd = HWND(raw_hwnd.0);
         unsafe {
+            let margins = MARGINS {
+                cxLeftWidth: -1,
+                cxRightWidth: -1,
+                cyTopHeight: -1,
+                cyBottomHeight: -1,
+            };
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+
             let corner: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
             let _ = DwmSetWindowAttribute(
                 hwnd,
