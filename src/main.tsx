@@ -7,7 +7,8 @@ import './styles/winui3.css';
 
 const isTrayMenuView =
   typeof window !== 'undefined' &&
-  new URLSearchParams(window.location.search).get('view') === 'tray-menu';
+  ((window as unknown as { __MELO_VIEW__?: string }).__MELO_VIEW__ === 'tray-menu' ||
+    new URLSearchParams(window.location.search).get('view') === 'tray-menu');
 
 if (isTrayMenuView) {
   import('./components/TrayMenuApp').then(({ TrayMenuApp }) => {

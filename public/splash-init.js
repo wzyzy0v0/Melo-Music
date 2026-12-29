@@ -1,4 +1,10 @@
 (function () {
+  if (window.__MELO_VIEW__ === 'tray-menu') {
+    var traySplash = document.getElementById('melo-splash');
+    if (traySplash && traySplash.parentNode) traySplash.parentNode.removeChild(traySplash);
+    window.__hideMeloSplash = function () {};
+    return;
+  }
   try {
     var el = document.getElementById('melo-splash');
     var raw = localStorage.getItem('melo_persisted_v1');

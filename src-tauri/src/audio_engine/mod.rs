@@ -457,6 +457,8 @@ fn run_engine_loop(
     let mut buf_b: Vec<f32> = Vec::with_capacity(8192);
     let mut mix_buf: Vec<f32> = Vec::with_capacity(8192);
     let mut stretch_fifo: Vec<f32> = Vec::with_capacity(16384);
+    let mut fade_in_frames_total: usize = 0;
+    let mut fade_in_frames_done: usize = 0;
 
     let mut last_clock_emit = Instant::now();
     let mut last_spectrum_emit = Instant::now();
@@ -531,6 +533,8 @@ fn run_engine_loop(
                             st.reset();
                         }
                         if let Some(ref o) = output {
+                            fade_in_frames_total = (o.info.sample_rate_hz as usize * 8) / 1000;
+                            fade_in_frames_done = 0;
                             if !paused {
                                 o.stop();
                                 o.reset();
@@ -830,23 +834,13 @@ fn run_engine_loop(
                                         ));
                                         stretcher =
                                             Some(WsolaStretcher::new(out_sr, out_ch as usize));
-                                        new_out.prime_silence();
-                                        let _ = new_out.start();
+                                        // Delay prime_silence + start() until decoder is built & warmed up
                                         output = Some(new_out);
                                     }
                                     Err(e) => {
                                         let _ = reply.send(Err(e));
                                         continue;
                                     }
-                                }
-                            } else if let Some(ref o) = output {
-                                if transition.is_none() {
-                                    o.stop();
-                                    o.reset();
-                                    o.prime_silence();
-                                    let _ = o.start();
-                                } else if paused {
-                                    let _ = o.start();
                                 }
                             }
 
@@ -883,15 +877,34 @@ fn run_engine_loop(
                             };
 
                             match new_deck_res {
-                                Ok(new_deck) => {
+                                Ok(mut new_deck) => {
+                                    // Warm up ~125ms into FIFO so network first packet & resampler never underrun WASAPI
+                                    new_deck.warmup_frames((out_sr as usize / 8).max(2048));
+
+                                    if need_reopen {
+                                        out_ref.prime_silence();
+                                        let _ = out_ref.start();
+                                    } else if transition.is_none() {
+                                        out_ref.stop();
+                                        out_ref.reset();
+                                        out_ref.prime_silence();
+                                        let _ = out_ref.start();
+                                    } else if paused {
+                                        let _ = out_ref.start();
+                                    }
+
                                     if let Some(plan) = transition {
                                         if let Some(prev) = active_deck.take() {
                                             outgoing_deck = Some(prev);
                                             crossfade = Some(CrossfadeState::new(plan, out_sr));
                                         }
+                                        fade_in_frames_total = 0;
+                                        fade_in_frames_done = 0;
                                     } else {
                                         outgoing_deck = None;
                                         crossfade = None;
+                                        fade_in_frames_total = (out_sr as usize * 8) / 1000;
+                                        fade_in_frames_done = 0;
                                     }
                                     paused = false;
                                     let status = build_status(
@@ -1031,6 +1044,20 @@ fn run_engine_loop(
 
         if let Some(ref mut ch) = dsp {
             ch.process_in_place(&mut mix_buf);
+        }
+
+        if fade_in_frames_done < fade_in_frames_total {
+            let total = fade_in_frames_total.max(1) as f32;
+            for frame in mix_buf.chunks_exact_mut(out_ch) {
+                if fade_in_frames_done >= fade_in_frames_total {
+                    break;
+                }
+                let gain = fade_in_frames_done as f32 / total;
+                for s in frame.iter_mut() {
+                    *s *= gain;
+                }
+                fade_in_frames_done += 1;
+            }
         }
 
         if let Err(e) = out_ref.write_frames(avail_frames as u32, &mix_buf) {

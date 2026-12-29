@@ -14,7 +14,7 @@ use symphonia::core::io::MediaSource;
 use symphonia::core::probe::Hint;
 
 const MAX_RAM_PRELOAD_BYTES: u64 = 160 * 1024 * 1024;
-const STREAM_PREFETCH_BYTES: u64 = 16 * 1024;
+const STREAM_PREFETCH_BYTES: u64 = 128 * 1024;
 const STREAM_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

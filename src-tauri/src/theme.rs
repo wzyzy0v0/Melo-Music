@@ -112,22 +112,25 @@ fn mix_rgb(c1: (u8, u8, u8), c2: (u8, u8, u8), ratio: f32) -> (u8, u8, u8) {
     (mix(c1.0, c2.0), mix(c1.1, c2.1), mix(c1.2, c2.2))
 }
 
-pub fn build_adaptive_logo_icon(colors: &SystemThemeColors) -> tauri::image::Image<'static> {
-    let base = (colors.r, colors.g, colors.b);
+pub(crate) fn adaptive_logo_rgb(base: (u8, u8, u8), taskbar_dark: bool) -> (u8, u8, u8) {
     let lum = srgb_luminance(base.0, base.1, base.2);
-    let (r, g, b) = if colors.is_dark {
-        if lum < 0.44 {
-            let ratio = ((0.50 - lum) / 0.50).clamp(0.28, 0.85);
-            mix_rgb(base, (238, 244, 252), ratio)
+    if taskbar_dark {
+        if lum < 0.56 {
+            let ratio = ((0.64 - lum) / 0.64).clamp(0.45, 0.88);
+            mix_rgb(base, (234, 243, 255), ratio)
         } else {
             base
         }
-    } else if lum > 0.40 {
-        let ratio = ((lum - 0.30) / 0.70).clamp(0.25, 0.78);
-        mix_rgb(base, (34, 44, 62), ratio)
+    } else if lum > 0.32 {
+        let ratio = ((lum - 0.24) / 0.76).clamp(0.32, 0.80);
+        mix_rgb(base, (28, 42, 66), ratio)
     } else {
         base
-    };
+    }
+}
+
+pub fn build_adaptive_logo_icon(colors: &SystemThemeColors) -> tauri::image::Image<'static> {
+    let (r, g, b) = adaptive_logo_rgb((colors.r, colors.g, colors.b), is_windows_taskbar_dark());
     build_tinted_logo_icon(r, g, b)
 }
 
@@ -170,4 +173,26 @@ pub fn is_windows_taskbar_dark() -> bool {
 #[cfg(not(target_os = "windows"))]
 pub fn is_windows_taskbar_dark() -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adaptive_logo_stays_high_contrast_on_dark_and_light_taskbars() {
+        let dark_accent = (0x1B, 0x2A, 0x4A); // very dark navy
+        let on_dark = adaptive_logo_rgb(dark_accent, true);
+        assert!(
+            srgb_luminance(on_dark.0, on_dark.1, on_dark.2) > 0.50,
+            "dark taskbar logo too dim: {on_dark:?}"
+        );
+
+        let bright_accent = (0xE0, 0xF2, 0xFE);
+        let on_light = adaptive_logo_rgb(bright_accent, false);
+        assert!(
+            srgb_luminance(on_light.0, on_light.1, on_light.2) < 0.35,
+            "light taskbar logo too pale: {on_light:?}"
+        );
+    }
 }

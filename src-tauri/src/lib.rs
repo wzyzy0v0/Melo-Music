@@ -73,6 +73,7 @@ struct AppState {
     close_to_tray: AtomicBool,
     is_quitting: AtomicBool,
     tray_state: Mutex<TrayMenuState>,
+    tray_shown_at: Mutex<Option<std::time::Instant>>,
     mini_restore_bounds: Mutex<Option<(i32, i32, u32, u32)>>,
 }
 
@@ -266,11 +267,12 @@ fn ensure_tray_menu_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
         return Some(existing);
     }
     let is_dark = is_windows_taskbar_dark();
-    let win = tauri::WebviewWindowBuilder::new(
+    let built = tauri::WebviewWindowBuilder::new(
         app,
         "tray-menu",
-        tauri::WebviewUrl::App("index.html?view=tray-menu".into()),
+        tauri::WebviewUrl::App("index.html".into()),
     )
+    .initialization_script("window.__MELO_VIEW__ = 'tray-menu';")
     .title("Melo Tray Menu")
     .inner_size(TRAY_MENU_W, TRAY_MENU_H)
     .resizable(false)
@@ -280,8 +282,14 @@ fn ensure_tray_menu_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     .skip_taskbar(true)
     .visible(false)
     .shadow(true)
-    .build()
-    .ok()?;
+    .build();
+    let win = match built {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("[tray-menu] failed to create window: {e}");
+            return None;
+        }
+    };
     #[cfg(target_os = "windows")]
     apply_tray_menu_vibrancy(&win, is_dark);
     Some(win)
@@ -335,10 +343,35 @@ fn compute_tray_menu_position(click_pos: PhysicalPosition<f64>, scale: f64) -> (
     )
 }
 
-fn show_tray_menu(app: &AppHandle, click_pos: PhysicalPosition<f64>) {
+fn resolve_tray_click_point(click_pos: PhysicalPosition<f64>) -> PhysicalPosition<f64> {
+    #[cfg(target_os = "windows")]
+    {
+        if click_pos.x <= 0.0 && click_pos.y <= 0.0 {
+            use windows::Win32::Foundation::POINT;
+            use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+            let mut pt = POINT::default();
+            if unsafe { GetCursorPos(&mut pt).is_ok() } {
+                return PhysicalPosition::new(pt.x as f64, pt.y as f64);
+            }
+        }
+    }
+    click_pos
+}
+
+fn toggle_or_show_tray_menu(app: &AppHandle, click_pos: PhysicalPosition<f64>) {
+    if let Some(existing) = app.get_webview_window("tray-menu") {
+        if existing.is_visible().unwrap_or(false) {
+            let _ = existing.hide();
+            return;
+        }
+    }
+
     let is_dark = is_windows_taskbar_dark();
     let snap = {
         let state = app.state::<AppState>();
+        if let Ok(mut ts) = state.tray_shown_at.lock() {
+            *ts = Some(std::time::Instant::now());
+        }
         let mut g = state.tray_state.lock().unwrap_or_else(|e| e.into_inner());
         g.is_dark = is_dark;
         g.clone()
@@ -349,17 +382,26 @@ fn show_tray_menu(app: &AppHandle, click_pos: PhysicalPosition<f64>) {
     #[cfg(target_os = "windows")]
     apply_tray_menu_vibrancy(&win, is_dark);
 
+    let effective_pos = resolve_tray_click_point(click_pos);
     let scale = win
         .current_monitor()
         .ok()
         .flatten()
         .map(|m| m.scale_factor())
         .unwrap_or(1.0);
-    let (x, y) = compute_tray_menu_position(click_pos, scale);
+    let (x, y) = compute_tray_menu_position(effective_pos, scale);
     let _ = win.set_position(PhysicalPosition::new(x, y));
     emit_tray_menu_state(app, &snap);
     let _ = win.show();
     let _ = win.set_focus();
+    #[cfg(target_os = "windows")]
+    if let Ok(raw_hwnd) = win.hwnd() {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+        unsafe {
+            let _ = SetForegroundWindow(HWND(raw_hwnd.0));
+        }
+    }
 }
 
 fn hide_tray_menu_window(app: &AppHandle) {
@@ -1602,8 +1644,12 @@ pub fn run() {
                         button: MouseButton::Left,
                         ..
                     } => {
-                        hide_tray_menu_window(tray.app_handle());
-                        show_main_window(tray.app_handle());
+                        let app_handle = tray.app_handle().clone();
+                        let app_for_cb = app_handle.clone();
+                        let _ = app_handle.run_on_main_thread(move || {
+                            hide_tray_menu_window(&app_for_cb);
+                            show_main_window(&app_for_cb);
+                        });
                     }
                     TrayIconEvent::Click {
                         button: MouseButton::Right,
@@ -1611,7 +1657,11 @@ pub fn run() {
                         position,
                         ..
                     } => {
-                        show_tray_menu(tray.app_handle(), position);
+                        let app_handle = tray.app_handle().clone();
+                        let app_for_cb = app_handle.clone();
+                        let _ = app_handle.run_on_main_thread(move || {
+                            toggle_or_show_tray_menu(&app_for_cb, position);
+                        });
                     }
                     _ => {}
                 });
@@ -1635,6 +1685,7 @@ pub fn run() {
                     is_dark: is_windows_taskbar_dark(),
                     ..Default::default()
                 }),
+                tray_shown_at: Mutex::new(None),
                 mini_restore_bounds: Mutex::new(None),
             });
 
@@ -1673,7 +1724,17 @@ pub fn run() {
             if window.label() == "tray-menu" {
                 match event {
                     tauri::WindowEvent::Focused(false) => {
-                        let _ = window.hide();
+                        let state = window.state::<AppState>();
+                        let recently_shown = state
+                            .tray_shown_at
+                            .lock()
+                            .ok()
+                            .and_then(|g| *g)
+                            .map(|t| t.elapsed() < std::time::Duration::from_millis(280))
+                            .unwrap_or(false);
+                        if !recently_shown {
+                            let _ = window.hide();
+                        }
                     }
                     tauri::WindowEvent::CloseRequested { api, .. } => {
                         let state = window.state::<AppState>();

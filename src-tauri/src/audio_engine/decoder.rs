@@ -749,6 +749,14 @@ impl AudioDeckDecoder {
         self.position_frames = (clamped * self.out_sr as u64) / 1000;
     }
 
+    pub fn warmup_frames(&mut self, target_frames: usize) {
+        let ch = self.out_ch as usize;
+        if ch == 0 || target_frames == 0 {
+            return;
+        }
+        self.fill_fifo_until(target_frames * ch);
+    }
+
     pub fn read_frames(&mut self, needed_frames: usize, out: &mut Vec<f32>) -> (usize, bool) {
         let ch = self.out_ch as usize;
         let needed_samples = needed_frames * ch;
@@ -758,6 +766,37 @@ impl AudioDeckDecoder {
             self.fifo_read_idx = 0;
         }
 
+        self.fill_fifo_until(needed_samples);
+
+        let avail_samples = self.fifo.len() - self.fifo_read_idx;
+        let mut take_samples = avail_samples.min(needed_samples);
+        let mut hit_cue_end = false;
+
+        if let Some(end_ms) = self.cue_end_ms {
+            let max_frames = (end_ms.saturating_sub(self.cue_start_ms) * self.out_sr as u64) / 1000;
+            let rem_frames = max_frames.saturating_sub(self.position_frames) as usize;
+            let rem_samples = rem_frames * ch;
+            if take_samples >= rem_samples {
+                take_samples = rem_samples;
+                hit_cue_end = true;
+                self.eof = true;
+            }
+        }
+
+        let take_frames = take_samples / ch;
+        let actual_samples = take_frames * ch;
+        if actual_samples > 0 {
+            out.extend_from_slice(&self.fifo[self.fifo_read_idx..self.fifo_read_idx + actual_samples]);
+            self.fifo_read_idx += actual_samples;
+            self.position_frames += take_frames as u64;
+        }
+
+        let done = self.eof && (hit_cue_end || self.fifo_read_idx >= self.fifo.len());
+        (take_frames, done)
+    }
+
+    fn fill_fifo_until(&mut self, needed_samples: usize) {
+        let ch = self.out_ch as usize;
         while !self.eof && (self.fifo.len() - self.fifo_read_idx) < needed_samples {
             match &mut self.backend {
                 DecoderBackend::Symphonia {
@@ -912,32 +951,6 @@ impl AudioDeckDecoder {
                 }
             }
         }
-
-        let avail_samples = self.fifo.len() - self.fifo_read_idx;
-        let mut take_samples = avail_samples.min(needed_samples);
-        let mut hit_cue_end = false;
-
-        if let Some(end_ms) = self.cue_end_ms {
-            let max_frames = (end_ms.saturating_sub(self.cue_start_ms) * self.out_sr as u64) / 1000;
-            let rem_frames = max_frames.saturating_sub(self.position_frames) as usize;
-            let rem_samples = rem_frames * ch;
-            if take_samples >= rem_samples {
-                take_samples = rem_samples;
-                hit_cue_end = true;
-                self.eof = true;
-            }
-        }
-
-        let take_frames = take_samples / ch;
-        let actual_samples = take_frames * ch;
-        if actual_samples > 0 {
-            out.extend_from_slice(&self.fifo[self.fifo_read_idx..self.fifo_read_idx + actual_samples]);
-            self.fifo_read_idx += actual_samples;
-            self.position_frames += take_frames as u64;
-        }
-
-        let done = self.eof && (hit_cue_end || self.fifo_read_idx >= self.fifo.len());
-        (take_frames, done)
     }
 }
 

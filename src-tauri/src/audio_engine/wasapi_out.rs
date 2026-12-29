@@ -166,7 +166,7 @@ impl WasapiOutput {
             .get_mixformat()
             .map_err(|e| format!("无法读取系统混音格式: {e}"))?;
         let (def_period, _) = audio_client.get_device_period().unwrap_or((100_000, 30_000));
-        let buf_hns = def_period.max(200_000); // ~20ms minimum cushion for glitch-free shared playback
+        let buf_hns = def_period.max(800_000); // ~80ms cushion prevents cold-start shared-mode underrun static
         let mode = wasapi::StreamMode::EventsShared {
             autoconvert: false,
             buffer_duration_hns: buf_hns,
@@ -336,7 +336,11 @@ impl WasapiOutput {
             if avail > 0 {
                 let bytes = avail as usize * self.info.channels as usize * self.info.format.bytes_per_sample();
                 let zeros = vec![0u8; bytes];
-                let _ = self.render_client.write_to_device(&zeros, None);
+                let silent_flag = wasapi::BufferFlags {
+                    silent: true,
+                    ..wasapi::BufferFlags::none()
+                };
+                let _ = self.render_client.write_to_device(&zeros, Some(silent_flag));
             }
         }
     }
