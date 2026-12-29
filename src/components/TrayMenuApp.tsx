@@ -3,6 +3,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
   ArrowSwap16Regular,
+  Checkmark16Regular,
+  ChevronRight16Regular,
   LockClosed16Regular,
   LockOpen16Regular,
   Next16Regular,
@@ -184,12 +186,11 @@ export const TrayMenuApp: React.FC = () => {
         onClick={() => trigger('lyrics_toggle')}
       >
         <span className="win-ctx-icon">
-          <TextBulletListLtr16Regular />
+          {state.lyricsEnabled ? <Checkmark16Regular /> : <TextBulletListLtr16Regular />}
         </span>
         <span className="win-ctx-label">
-          {state.lyricsEnabled ? '关闭桌面歌词' : '开启桌面歌词'}
+          {state.lyricsEnabled ? '桌面歌词' : '开启桌面歌词'}
         </span>
-        {state.lyricsEnabled && <span className="win-tray-badge">已开</span>}
       </button>
 
       <button
@@ -201,8 +202,11 @@ export const TrayMenuApp: React.FC = () => {
         <span className="win-ctx-icon">
           <ArrowSwap16Regular />
         </span>
-        <span className="win-ctx-label">切换歌词模式</span>
-        <span className="win-tray-pill">{formatLyricsModeTag(state.lyricsMode)}</span>
+        <span className="win-ctx-label">歌词模式</span>
+        <span className="win-tray-trailing">
+          {formatLyricsModeTag(state.lyricsMode)}
+          <ChevronRight16Regular style={{ width: 12, height: 12 }} />
+        </span>
       </button>
 
       <button

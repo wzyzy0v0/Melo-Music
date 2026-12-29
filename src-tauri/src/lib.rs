@@ -227,11 +227,16 @@ fn emit_tray_menu_state(app: &AppHandle, snap: &TrayMenuState) {
 fn apply_tray_menu_vibrancy(win: &tauri::WebviewWindow, is_dark: bool) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{
-        DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
-        DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
+        DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWM_SYSTEMBACKDROP_TYPE,
+        DWM_WINDOW_CORNER_PREFERENCE,
     };
-    use window_vibrancy::{apply_acrylic, apply_mica, clear_acrylic, clear_mica};
+    use window_vibrancy::{apply_acrylic, clear_acrylic, clear_mica};
 
+    let _ = clear_acrylic(win);
+    let _ = clear_mica(win);
+
+    let mut applied_dwm = false;
     if let Ok(raw_hwnd) = win.hwnd() {
         let hwnd = HWND(raw_hwnd.0);
         unsafe {
@@ -249,15 +254,25 @@ fn apply_tray_menu_vibrancy(win: &tauri::WebviewWindow, is_dark: bool) {
                 std::ptr::from_ref(&dark_val).cast(),
                 std::mem::size_of_val(&dark_val) as u32,
             );
+            // 3 = DWMSBT_TRANSIENTWINDOW (official Win11 MenuFlyout / TranslucentTB backdrop)
+            let backdrop = DWM_SYSTEMBACKDROP_TYPE(3);
+            if DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                std::ptr::from_ref(&backdrop).cast(),
+                std::mem::size_of_val(&backdrop) as u32,
+            )
+            .is_ok()
+            {
+                applied_dwm = true;
+            }
         }
     }
-    let _ = clear_acrylic(win);
-    let _ = clear_mica(win);
-    if apply_mica(win, Some(is_dark)).is_err() {
+    if !applied_dwm {
         let tint = if is_dark {
-            Some((32, 32, 36, 185))
+            Some((36, 36, 40, 210))
         } else {
-            Some((248, 248, 250, 195))
+            Some((244, 244, 246, 220))
         };
         let _ = apply_acrylic(win, tint);
     }
