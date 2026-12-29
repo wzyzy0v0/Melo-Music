@@ -170,6 +170,56 @@ pub fn netease_http_fallback_url(raw_url: &str) -> Option<String> {
     }
 }
 
+pub fn normalize_netease_cdn_url(raw_url: &str) -> String {
+    let Ok(mut parsed) = url::Url::parse(raw_url) else {
+        return raw_url.to_string();
+    };
+    let host = parsed
+        .host_str()
+        .map(|h| h.trim_end_matches('.').to_ascii_lowercase())
+        .unwrap_or_default();
+    let replacement = match host.as_str() {
+        "m704.music.126.net" => Some("m701.music.126.net"),
+        "m804.music.126.net" => Some("m801.music.126.net"),
+        _ => None,
+    };
+    if let Some(new_host) = replacement {
+        if parsed.set_host(Some(new_host)).is_ok() {
+            return parsed.to_string();
+        }
+    }
+    raw_url.to_string()
+}
+
+pub fn netease_alternate_edge_urls(raw_url: &str) -> Vec<String> {
+    let normalized = normalize_netease_cdn_url(raw_url);
+    let Ok(mut parsed) = url::Url::parse(&normalized) else {
+        return Vec::new();
+    };
+    let host = parsed
+        .host_str()
+        .map(|h| h.trim_end_matches('.').to_ascii_lowercase())
+        .unwrap_or_default();
+    let alt_host = match host.as_str() {
+        "m801.music.126.net" => Some("m701.music.126.net"),
+        "m701.music.126.net" => Some("m801.music.126.net"),
+        _ => None,
+    };
+    if let Some(new_host) = alt_host {
+        if parsed.set_host(Some(new_host)).is_ok() {
+            return vec![parsed.to_string()];
+        }
+    }
+    Vec::new()
+}
+
+fn summarize_stream_error(raw: &str) -> String {
+    match raw.split_once(" for url (") {
+        Some((head, _)) => head.trim().to_string(),
+        None => raw.trim().to_string(),
+    }
+}
+
 pub struct StreamDownloadMediaSource {
     inner: StreamDownload<TempStorageProvider>,
     external_cancel: Option<Arc<AtomicBool>>,
@@ -188,28 +238,42 @@ impl StreamDownloadMediaSource {
         url: String,
         external_cancel: Option<Arc<AtomicBool>>,
     ) -> Result<Self, String> {
-        let host = extract_host(&url);
-        let is_local = is_local_gateway_url(&url);
+        let primary_url = normalize_netease_cdn_url(&url);
+        let host = extract_host(&primary_url);
+        let is_local = is_local_gateway_url(&primary_url);
         let prefer_direct = is_local || is_cn_or_local_direct_host(&host);
-        let inferred_ref = infer_referer_for_url(&url);
-        let http_alt = netease_http_fallback_url(&url);
+        let inferred_ref = infer_referer_for_url(&primary_url);
+        let http_alt = netease_http_fallback_url(&primary_url);
+        let alt_edges = netease_alternate_edge_urls(&primary_url);
 
-        let mut attempts: Vec<(bool, String, Option<&'static str>)> = Vec::with_capacity(6);
-        attempts.push((prefer_direct, url.clone(), inferred_ref));
+        let mut attempts: Vec<(bool, String, Option<&'static str>)> = Vec::with_capacity(10);
+        let mut push_attempt = |no_proxy: bool, target_url: String, referer: Option<&'static str>| {
+            if !attempts
+                .iter()
+                .any(|(np, u, r)| *np == no_proxy && u == &target_url && *r == referer)
+            {
+                attempts.push((no_proxy, target_url, referer));
+            }
+        };
+
+        push_attempt(prefer_direct, primary_url.clone(), inferred_ref);
         if inferred_ref.is_some() {
-            attempts.push((prefer_direct, url.clone(), None));
+            push_attempt(prefer_direct, primary_url.clone(), None);
         }
         if let Some(ref alt) = http_alt {
-            attempts.push((prefer_direct, alt.clone(), inferred_ref));
+            push_attempt(prefer_direct, alt.clone(), inferred_ref);
             if inferred_ref.is_some() {
-                attempts.push((prefer_direct, alt.clone(), None));
+                push_attempt(prefer_direct, alt.clone(), None);
+            }
+        }
+        for edge_url in alt_edges {
+            push_attempt(prefer_direct, edge_url.clone(), inferred_ref);
+            if let Some(edge_http) = netease_http_fallback_url(&edge_url) {
+                push_attempt(prefer_direct, edge_http, inferred_ref);
             }
         }
         if !is_local {
-            attempts.push((!prefer_direct, url.clone(), inferred_ref));
-            if let Some(ref alt) = http_alt {
-                attempts.push((!prefer_direct, alt.clone(), None));
-            }
+            push_attempt(!prefer_direct, primary_url.clone(), inferred_ref);
         }
 
         let cancel_check = external_cancel.clone();
@@ -246,7 +310,7 @@ impl StreamDownloadMediaSource {
                             }
                             Err(e) => {
                                 let host_label = extract_host(&target_url);
-                                let err_msg = e.to_string();
+                                let err_msg = summarize_stream_error(&e.to_string());
                                 last_err = if host_label.is_empty() {
                                     format!("音频流初始化失败: {err_msg}")
                                 } else {
@@ -257,7 +321,7 @@ impl StreamDownloadMediaSource {
                     }
                     Err(e) => {
                         let host_label = extract_host(&target_url);
-                        let err_msg = e.to_string();
+                        let err_msg = summarize_stream_error(&e.to_string());
                         last_err = if host_label.is_empty() {
                             format!("音频流拉取失败: {err_msg}")
                         } else {
@@ -390,5 +454,45 @@ mod tests {
             Some("http://m704.music.126.net/a.flac".to_string())
         );
         assert_eq!(netease_http_fallback_url("https://example.com/a.mp3"), None);
+    }
+
+    #[test]
+    fn rewrites_restricted_netease_edges_and_provides_alternate() {
+        assert_eq!(
+            normalize_netease_cdn_url("http://m804.music.126.net/path/song.flac?vuutv=abc&authSecret=1"),
+            "http://m801.music.126.net/path/song.flac?vuutv=abc&authSecret=1"
+        );
+        assert_eq!(
+            normalize_netease_cdn_url("https://m704.music.126.net/path/song.flac?vuutv=abc"),
+            "https://m701.music.126.net/path/song.flac?vuutv=abc"
+        );
+        assert_eq!(
+            normalize_netease_cdn_url("https://m801.music.126.net/path/song.flac"),
+            "https://m801.music.126.net/path/song.flac"
+        );
+        assert_eq!(
+            normalize_netease_cdn_url("https://cdn.example.org/song.mp3"),
+            "https://cdn.example.org/song.mp3"
+        );
+
+        assert_eq!(
+            netease_alternate_edge_urls("https://m804.music.126.net/a.flac?k=1"),
+            vec!["https://m701.music.126.net/a.flac?k=1".to_string()]
+        );
+        assert_eq!(
+            netease_alternate_edge_urls("http://m701.music.126.net/a.flac?k=1"),
+            vec!["http://m801.music.126.net/a.flac?k=1".to_string()]
+        );
+        assert!(netease_alternate_edge_urls("https://cdn.example.org/song.mp3").is_empty());
+    }
+
+    #[test]
+    fn summarizes_stream_error_without_leaking_signed_url() {
+        let raw = "Failed to get response: Failed to fetch: HTTP status client error (403 Forbidden) for url (http://m804.music.126.net/a.flac?vuutv=secret&authSecret=123)";
+        assert_eq!(
+            summarize_stream_error(raw),
+            "Failed to get response: Failed to fetch: HTTP status client error (403 Forbidden)"
+        );
+        assert_eq!(summarize_stream_error("connection reset"), "connection reset");
     }
 }

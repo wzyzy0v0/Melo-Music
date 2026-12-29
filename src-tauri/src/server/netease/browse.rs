@@ -77,11 +77,12 @@ pub async fn song_url_handler(
             } else {
                 raw_url.to_string()
             };
+            let normalized_url = crate::audio_engine::source::normalize_netease_cdn_url(&https_url);
             let br = item.get("br").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let trial_info = item.get("freeTrialInfo").cloned().unwrap_or(Value::Null);
             let is_trial = !trial_info.is_null();
             let payload = json!({
-                "url": https_url,
+                "url": normalized_url,
                 "level": item.get("level").cloned().unwrap_or(Value::Null),
                 "bitrate": (br / 1000.0).round() as u64,
                 "type": item.get("type").and_then(|v| v.as_str()).unwrap_or("mp3"),

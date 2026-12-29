@@ -1,4 +1,4 @@
-use super::source::{infer_referer_for_url, is_cn_or_local_direct_host, extract_host, open_media_source_cancellable, AudioSourceSpec};
+use super::source::{infer_referer_for_url, is_cn_or_local_direct_host, extract_host, normalize_netease_cdn_url, open_media_source_cancellable, AudioSourceSpec};
 use rubato::{FftFixedIn, Resampler};
 use std::io::Read;
 use std::path::PathBuf;
@@ -503,7 +503,7 @@ pub fn open_symphonia_cancellable(
     } else if let Some(ref u) = spec.url {
         let t = u.trim();
         if !t.is_empty() {
-            (t.to_string(), true)
+            (normalize_netease_cdn_url(t), true)
         } else {
             return Err(first_err);
         }

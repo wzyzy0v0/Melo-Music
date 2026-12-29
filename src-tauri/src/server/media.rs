@@ -394,6 +394,7 @@ pub async fn audio_proxy_handler(
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return StatusCode::BAD_REQUEST.into_response();
     }
+    let url = crate::audio_engine::source::normalize_netease_cdn_url(&url);
 
     if !cache_key.is_empty() {
         media

@@ -259,7 +259,9 @@ impl AudioCacheService {
         let part_file = self.part_file_for_key(cache_key);
         let meta_file = self.meta_file_for_key(cache_key);
 
-        let mut resp = security::safe_get_following_redirects(url, false, timeout).await?;
+        let normalized_url = crate::audio_engine::source::normalize_netease_cdn_url(url);
+        let mut resp =
+            security::safe_get_following_redirects(&normalized_url, false, timeout).await?;
         if !resp.status().is_success() {
             return Err(format!("Upstream returned HTTP {}", resp.status()));
         }
