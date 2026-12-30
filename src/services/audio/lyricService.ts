@@ -36,6 +36,8 @@ export interface LyricServiceCallbacks {
 }
 
 const LYRIC_CACHE_MAX = 80;
+const QQ_TTML_ID_RE = /^[A-Za-z0-9_-]{3,64}$/;
+const QQ_SONGMID_RE = /^00[A-Za-z0-9]{10,18}$/;
 const resolvedLyricCache = new Map<string, { lines: LyricLine[]; label: string }>();
 
 function setResolvedLyricCache(trackId: string, lines: LyricLine[], label: string) {
@@ -105,7 +107,11 @@ export async function tryProviderLyrics(
       if (meta.source === 'netease' && meta.rawId && /^\d+$/.test(meta.rawId)) {
         directPlatform = 'ncm';
         directId = meta.rawId;
-      } else if (meta.source === 'qq' && meta.rawId && /^\d+$/.test(meta.rawId)) {
+      } else if (
+        meta.rawId &&
+        ((meta.source === 'qq' && QQ_TTML_ID_RE.test(meta.rawId)) ||
+          (meta.source === 'lx' && QQ_SONGMID_RE.test(meta.rawId)))
+      ) {
         directPlatform = 'qq';
         directId = meta.rawId;
       }
@@ -145,11 +151,15 @@ export async function tryProviderLyrics(
         qqSongs = retry.songs || [];
       }
 
-      const pickBestStrict = (songs: Track[], excludeSamePlatform: boolean) => {
+      const pickBestStrict = (
+        songs: Track[],
+        excludeSamePlatform: boolean,
+        idRe: RegExp
+      ) => {
         let bestSong: Track | null = null;
         let bestScore = -1e9;
         for (const cand of songs) {
-          if (!cand?.rawId || !/^\d+$/.test(cand.rawId)) continue;
+          if (!cand?.rawId || !idRe.test(cand.rawId)) continue;
           if (excludeSamePlatform && cand.rawId === directId) continue;
           const sc = scoreStrictCrossSourceTtmlMatch(clean, cand);
           if (sc > bestScore) {
@@ -162,8 +172,8 @@ export async function tryProviderLyrics(
           : null;
       };
 
-      const ncmBest = pickBestStrict(ncmSongs, directPlatform === 'ncm');
-      const qqBest = pickBestStrict(qqSongs, directPlatform === 'qq');
+      const ncmBest = pickBestStrict(ncmSongs, directPlatform === 'ncm', /^\d+$/);
+      const qqBest = pickBestStrict(qqSongs, directPlatform === 'qq', QQ_TTML_ID_RE);
 
       const probePromises: Array<
         Promise<{ lines: ReturnType<typeof parseLyricBundle>; score: number } | null>
@@ -684,7 +694,9 @@ export async function fetchLyricCandidatesService(track?: Track): Promise<LyricC
     const directTtmlPlatform: 'ncm' | 'qq' | null =
       target.source === 'netease' && target.rawId && /^\d+$/.test(target.rawId)
         ? 'ncm'
-        : (target.source as string) === 'qq' && target.rawId && /^\d+$/.test(target.rawId)
+        : target.rawId &&
+          (((target.source as string) === 'qq' && QQ_TTML_ID_RE.test(target.rawId)) ||
+            (target.source === 'lx' && QQ_SONGMID_RE.test(target.rawId)))
         ? 'qq'
         : null;
 
