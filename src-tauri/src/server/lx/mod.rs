@@ -17,8 +17,11 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const LX_URL_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+const LX_URL_CACHE_MAX: usize = 120;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct RegistryFile {
@@ -73,6 +76,8 @@ pub struct LxManager {
     meta_file: PathBuf,
     mem_limit_bytes: usize,
     state: Arc<RwLock<LxState>>,
+    warm_workers: Arc<Mutex<HashMap<String, sandbox::LxWarmWorker>>>,
+    url_cache: Arc<RwLock<HashMap<String, (Instant, String, String, String)>>>,
 }
 
 impl LxManager {
@@ -88,9 +93,35 @@ impl LxManager {
                 active_id: None,
                 entries: Vec::new(),
             })),
+            warm_workers: Arc::new(Mutex::new(HashMap::new())),
+            url_cache: Arc::new(RwLock::new(HashMap::new())),
         };
         mgr.load_saved();
         mgr
+    }
+
+    fn invalidate_runtime_for(&self, id: &str) {
+        if let Ok(mut w) = self.warm_workers.lock() {
+            w.remove(id);
+        }
+        if let Ok(mut c) = self.url_cache.write() {
+            let prefix = format!("{id}:");
+            c.retain(|k, _| !k.starts_with(&prefix));
+        }
+    }
+
+    fn get_or_spawn_worker(&self, entry: &LxEntry) -> Result<sandbox::LxWarmWorker, String> {
+        let mut guard = self.warm_workers.lock().map_err(|_| "沙箱池锁异常".to_string())?;
+        if let Some(existing) = guard.get(&entry.id) {
+            return Ok(existing.clone());
+        }
+        let worker = sandbox::LxWarmWorker::spawn(
+            entry.raw_script.clone(),
+            entry.meta.clone(),
+            self.mem_limit_bytes,
+        )?;
+        guard.insert(entry.id.clone(), worker.clone());
+        Ok(worker)
     }
 
     fn load_saved(&self) {
@@ -264,6 +295,7 @@ impl LxManager {
     }
 
     pub fn remove(&self, id: &str) {
+        self.invalidate_runtime_for(id);
         if let Ok(mut st) = self.state.write() {
             st.entries.retain(|e| e.id != id);
             if st.active_id.as_deref() == Some(id) {
@@ -338,6 +370,7 @@ impl LxManager {
     }
 
     pub async fn reinit(&self, id: &str) -> Result<Value, String> {
+        self.invalidate_runtime_for(id);
         let entry = self.get_entry_snapshot(Some(id))?;
         let (status, error, sources, update_alert) =
             match sandbox::init_lx_script(&entry.raw_script, &entry.meta, self.mem_limit_bytes).await
@@ -447,23 +480,238 @@ impl LxManager {
             }
         }
 
-        match sandbox::resolve_lx_music_url_candidates(
-            &entry.raw_script,
-            &entry.meta,
-            platform,
-            normalized,
-            ordered,
-            self.mem_limit_bytes,
-        )
-        .await
+        let cache_key = format!("{}:{}:{}:{}", entry.id, platform, raw_id, quality);
+        if !raw_id.is_empty() {
+            if let Ok(c) = self.url_cache.read() {
+                if let Some((exp, cached_url, cached_q, cached_name)) = c.get(&cache_key) {
+                    if *exp > Instant::now() {
+                        return Ok((cached_url.clone(), cached_q.clone(), cached_name.clone()));
+                    }
+                }
+            }
+        }
+
+        let worker = self.get_or_spawn_worker(&entry)?;
+        let resolved = match worker
+            .resolve(platform.to_string(), normalized.clone(), ordered.clone(), 16)
+            .await
         {
+            Ok(ok) => Ok(ok),
+            Err(e) if e.contains("通道已关闭") || e.contains("未返回结果") => {
+                self.invalidate_runtime_for(&entry.id);
+                let fresh = self.get_or_spawn_worker(&entry)?;
+                fresh.resolve(platform.to_string(), normalized, ordered, 16).await
+            }
+            Err(e) => Err(e),
+        };
+
+        match resolved {
             Ok((url, matched_q)) => {
                 let normalized_url = crate::audio_engine::source::normalize_netease_cdn_url(&url);
+                if !raw_id.is_empty() {
+                    if let Ok(mut c) = self.url_cache.write() {
+                        if c.len() >= LX_URL_CACHE_MAX && !c.contains_key(&cache_key) {
+                            if let Some(oldest) = c
+                                .iter()
+                                .min_by_key(|(_, (exp, _, _, _))| *exp)
+                                .map(|(k, _)| k.clone())
+                            {
+                                c.remove(&oldest);
+                            }
+                        }
+                        c.insert(
+                            cache_key,
+                            (
+                                Instant::now() + LX_URL_CACHE_TTL,
+                                normalized_url.clone(),
+                                matched_q.clone(),
+                                entry.meta.name.clone(),
+                            ),
+                        );
+                    }
+                }
                 Ok((normalized_url, matched_q, entry.meta.name))
             }
             Err(e) => Err(e),
         }
     }
+
+    pub async fn probe_source(&self, id: &str) -> Value {
+        let started = Instant::now();
+        let entry = match self.get_entry_snapshot(Some(id)) {
+            Ok(e) => e,
+            Err(e) => {
+                return json!({
+                    "id": id,
+                    "name": id,
+                    "reachable": false,
+                    "latencyMs": 0,
+                    "platform": "",
+                    "quality": "",
+                    "reason": e,
+                });
+            }
+        };
+
+        let probe_targets: &[(&str, &str, &str, &str)] = &[
+            ("wy", "186016", "晴天", "周杰伦"),
+            ("tx", "0039MnYb0qxYhV", "晴天", "周杰伦"),
+            ("kw", "228908", "晴天", "周杰伦"),
+            ("kg", "C4F3A3D587B47F97E8D05B9D64579A5A", "晴天", "周杰伦"),
+            ("mg", "60054701923", "晴天", "周杰伦"),
+        ];
+        let picked = probe_targets
+            .iter()
+            .find(|(p, _, _, _)| entry.sources.get(*p).is_some())
+            .copied()
+            .unwrap_or(("wy", "186016", "晴天", "周杰伦"));
+
+        let (platform, song_id, title, singer) = picked;
+        let music_info = json!({
+            "name": title,
+            "singer": singer,
+            "albumName": "叶惠美",
+            "songmid": song_id,
+            "id": song_id,
+            "hash": song_id,
+            "strMediaMid": song_id,
+            "interval": "04:29",
+        });
+
+        let qualitys: Vec<String> = entry
+            .sources
+            .get(platform)
+            .and_then(|s| s.get("qualitys"))
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut try_qualities: Vec<String> = Vec::new();
+        for cand in ["320k", "128k", "flac"] {
+            if qualitys.is_empty() || qualitys.iter().any(|q| q == cand) {
+                try_qualities.push(cand.to_string());
+            }
+        }
+        if try_qualities.is_empty() {
+            try_qualities.push("128k".to_string());
+        }
+
+        let worker = match self.get_or_spawn_worker(&entry) {
+            Ok(w) => w,
+            Err(e) => {
+                return json!({
+                    "id": entry.id,
+                    "name": entry.meta.name,
+                    "reachable": false,
+                    "latencyMs": started.elapsed().as_millis() as u64,
+                    "platform": platform,
+                    "quality": "",
+                    "reason": e,
+                });
+            }
+        };
+
+        let (raw_url, matched_q) = match worker
+            .resolve(platform.to_string(), music_info, try_qualities, 9)
+            .await
+        {
+            Ok(pair) => pair,
+            Err(e) => {
+                return json!({
+                    "id": entry.id,
+                    "name": entry.meta.name,
+                    "reachable": false,
+                    "latencyMs": started.elapsed().as_millis() as u64,
+                    "platform": platform,
+                    "quality": "",
+                    "reason": e,
+                });
+            }
+        };
+
+        let url = crate::audio_engine::source::normalize_netease_cdn_url(&raw_url);
+        let probe_res = verify_audio_url_reachable(&url).await;
+        let latency_ms = started.elapsed().as_millis() as u64;
+        match probe_res {
+            Ok(()) => json!({
+                "id": entry.id,
+                "name": entry.meta.name,
+                "reachable": true,
+                "latencyMs": latency_ms,
+                "platform": platform,
+                "quality": matched_q,
+                "reason": format!("直链可用 ({matched_q})"),
+            }),
+            Err(reason) => json!({
+                "id": entry.id,
+                "name": entry.meta.name,
+                "reachable": false,
+                "latencyMs": latency_ms,
+                "platform": platform,
+                "quality": matched_q,
+                "reason": reason,
+            }),
+        }
+    }
+
+    pub async fn probe_all(&self) -> Vec<Value> {
+        let ids: Vec<String> = self
+            .state
+            .read()
+            .map(|st| st.entries.iter().map(|e| e.id.clone()).collect())
+            .unwrap_or_default();
+        let mut handles = Vec::with_capacity(ids.len());
+        for id in ids {
+            let mgr = self.clone();
+            handles.push(tokio::spawn(async move { mgr.probe_source(&id).await }));
+        }
+        let mut results = Vec::with_capacity(handles.len());
+        for h in handles {
+            if let Ok(v) = h.await {
+                results.push(v);
+            }
+        }
+        results
+    }
+}
+
+async fn verify_audio_url_reachable(url: &str) -> Result<(), String> {
+    let valid_url = security::validate_remote_url_ssrf(url, false).await?;
+    let host = crate::audio_engine::source::extract_host(valid_url.as_str());
+    let mut builder = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+        .timeout(Duration::from_secs(5));
+    if crate::audio_engine::source::is_cn_or_local_direct_host(&host) {
+        builder = builder.no_proxy();
+    }
+    let client = builder.build().map_err(|e| format!("探测客户端错误: {e}"))?;
+    let mut req = client
+        .get(valid_url.clone())
+        .header(reqwest::header::RANGE, "bytes=0-63");
+    if let Some(referer) = crate::audio_engine::source::infer_referer_for_url(valid_url.as_str()) {
+        req = req.header(reqwest::header::REFERER, referer);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("音频直链无法连接: {}", e.without_url()))?;
+    let status = resp.status();
+    if !(status.is_success() || status == StatusCode::PARTIAL_CONTENT) {
+        return Err(format!("音频直链返回 HTTP {}", status.as_u16()));
+    }
+    let ct = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ct.contains("text/html") || ct.contains("application/json") || ct.contains("text/plain") {
+        return Err("直链返回非音频页面/错误响应".to_string());
+    }
+    Ok(())
 }
 
 pub fn router(mgr: LxManager) -> Router {
@@ -475,9 +723,33 @@ pub fn router(mgr: LxManager) -> Router {
         .route("/api/lx/sources/{id}/export", get(export_handler))
         .route("/api/lx/export-all", get(export_all_handler))
         .route("/api/lx/reinit/{id}", post(reinit_handler))
+        .route("/api/lx/probe", post(probe_handler))
         .route("/api/lx/music-url", post(music_url_handler))
         .route("/api/lx/search", get(search::search_handler))
         .with_state(mgr)
+}
+
+#[derive(Debug, Deserialize)]
+struct ProbeReq {
+    #[serde(rename = "sourceId")]
+    source_id: Option<String>,
+}
+
+async fn probe_handler(
+    State(mgr): State<LxManager>,
+    body: Option<Json<ProbeReq>>,
+) -> impl IntoResponse {
+    let target = body
+        .and_then(|b| b.0.source_id)
+        .filter(|s| !s.trim().is_empty());
+    let results = match target {
+        Some(id) => vec![mgr.probe_source(&id).await],
+        None => mgr.probe_all().await,
+    };
+    Json(json!({
+        "ok": true,
+        "results": results,
+    }))
 }
 
 async fn list_handler(State(mgr): State<LxManager>) -> impl IntoResponse {

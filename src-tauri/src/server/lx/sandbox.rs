@@ -1056,7 +1056,7 @@ async fn resolve_lx_music_url_candidates_inner(
         }
     }
 
-    let overall_deadline = Instant::now() + Duration::from_secs(22);
+    let overall_deadline = Instant::now() + Duration::from_secs(16);
     let mut last_err = "当前音源解析失败，请尝试切换其他平台或音源".to_string();
 
     for q in qualities {
@@ -1087,6 +1087,141 @@ async fn resolve_lx_music_url_candidates_inner(
     Err(last_err)
 }
 
+struct WarmResolveJob {
+    platform: String,
+    normalized_music_info: Value,
+    qualities: Vec<String>,
+    overall_timeout_secs: u64,
+    reply: tokio::sync::oneshot::Sender<Result<(String, String), String>>,
+}
+
+/// Persistent warm QuickJS worker for a single LX script.
+/// Evaluates and initializes the script ONCE, then serves subsequent musicUrl
+/// requests without cold-starting QuickJS or re-evaluating obfuscated scripts.
+#[derive(Clone)]
+pub struct LxWarmWorker {
+    tx: tokio::sync::mpsc::UnboundedSender<WarmResolveJob>,
+}
+
+impl LxWarmWorker {
+    pub fn spawn(raw_script: String, meta: ScriptMeta, mem_limit_bytes: usize) -> Result<Self, String> {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<WarmResolveJob>();
+        std::thread::Builder::new()
+            .name(format!("melo-lx-warm-{}", meta.name.chars().take(12).collect::<String>()))
+            .spawn(move || {
+                let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return;
+                };
+                rt.block_on(async move {
+                    let mut cached: Option<(AsyncRuntime, AsyncContext, Arc<Mutex<SharedState>>, Arc<Mutex<Instant>>)> = None;
+                    while let Some(job) = rx.recv().await {
+                        if cached.is_none() {
+                            match setup_runtime_and_eval(&raw_script, &meta, mem_limit_bytes, false).await {
+                                Ok(bundle) => {
+                                    let failed = bundle
+                                        .2
+                                        .lock()
+                                        .ok()
+                                        .and_then(|st| {
+                                            st.inited_data
+                                                .as_ref()
+                                                .and_then(|d| d.get("status"))
+                                                .and_then(|b| b.as_bool())
+                                        })
+                                        == Some(false);
+                                    if failed {
+                                        let _ = job.reply.send(Err("音源脚本返回初始化失败".to_string()));
+                                        continue;
+                                    }
+                                    cached = Some(bundle);
+                                }
+                                Err(e) => {
+                                    let _ = job.reply.send(Err(e));
+                                    continue;
+                                }
+                            }
+                        }
+
+                        let Some((ref runtime, ref context, _, ref deadline)) = cached else {
+                            let _ = job.reply.send(Err("LX 沙箱未就绪".to_string()));
+                            continue;
+                        };
+
+                        let overall_deadline = Instant::now() + Duration::from_secs(job.overall_timeout_secs.clamp(4, 20));
+                        let mut last_err = "当前音源解析失败，请尝试切换其他平台或音源".to_string();
+                        let mut resolved: Option<(String, String)> = None;
+
+                        for q in job.qualities {
+                            if Instant::now() > overall_deadline {
+                                break;
+                            }
+                            let payload = json!({
+                                "source": job.platform,
+                                "action": "musicUrl",
+                                "info": {
+                                    "type": q,
+                                    "musicInfo": job.normalized_music_info,
+                                }
+                            });
+                            match invoke_single_request(runtime, context, deadline, payload, overall_deadline).await {
+                                Ok(url) if url.starts_with("http://") || url.starts_with("https://") => {
+                                    resolved = Some((url, q));
+                                    break;
+                                }
+                                Ok(_) => {
+                                    last_err = "音源未返回有效音频 URL".to_string();
+                                }
+                                Err(e) => {
+                                    last_err = e;
+                                }
+                            }
+                        }
+
+                        match resolved {
+                            Some(ok) => {
+                                let _ = job.reply.send(Ok(ok));
+                            }
+                            None => {
+                                // Drop cached runtime if it hit a fatal timeout so next call gets a clean VM
+                                if last_err.contains("超时") || last_err.contains("异常") {
+                                    cached = None;
+                                }
+                                let _ = job.reply.send(Err(last_err));
+                            }
+                        }
+                    }
+                });
+            })
+            .map_err(|e| format!("启动 LX 常驻沙箱线程失败: {e}"))?;
+        Ok(Self { tx })
+    }
+
+    pub async fn resolve(
+        &self,
+        platform: String,
+        normalized_music_info: Value,
+        qualities: Vec<String>,
+        overall_timeout_secs: u64,
+    ) -> Result<(String, String), String> {
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.tx
+            .send(WarmResolveJob {
+                platform,
+                normalized_music_info,
+                qualities,
+                overall_timeout_secs,
+                reply: reply_tx,
+            })
+            .map_err(|_| "LX 常驻沙箱通道已关闭".to_string())?;
+        reply_rx
+            .await
+            .map_err(|_| "LX 常驻沙箱未返回结果".to_string())?
+    }
+}
+
 async fn invoke_single_request(
     runtime: &AsyncRuntime,
     context: &AsyncContext,
@@ -1094,7 +1229,7 @@ async fn invoke_single_request(
     payload: Value,
     overall_deadline: Instant,
 ) -> Result<String, String> {
-    let per_req_deadline = (Instant::now() + Duration::from_secs(12)).min(overall_deadline);
+    let per_req_deadline = (Instant::now() + Duration::from_secs(8)).min(overall_deadline);
     *deadline.lock().unwrap() = per_req_deadline + Duration::from_secs(1);
     let payload_str = payload.to_string();
     let (tx, mut rx) = tokio::sync::oneshot::channel::<Result<String, String>>();

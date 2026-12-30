@@ -53,6 +53,20 @@ export const LxSourceView: React.FC = () => {
   const [testPlatform, setTestPlatform] = useState('wy');
   const [testTracks, setTestTracks] = useState<Track[]>([]);
   const [searching, setSearching] = useState(false);
+  const [probingAll, setProbingAll] = useState(false);
+  const [probingIds, setProbingIds] = useState<Record<string, boolean>>({});
+  const [probeResults, setProbeResults] = useState<
+    Record<
+      string,
+      {
+        reachable: boolean;
+        latencyMs: number;
+        platform: string;
+        quality: string;
+        reason: string;
+      }
+    >
+  >({});
   const fileInputRef = useRef<HTMLInputElement>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
 
@@ -145,6 +159,57 @@ export const LxSourceView: React.FC = () => {
       if (res) setLxState(res.activeId, res.sources);
     }
     showToast('已重新检测所有音源');
+  };
+
+  const handleProbeOne = async (id: string, name: string) => {
+    setProbingIds((prev) => ({ ...prev, [id]: true }));
+    try {
+      const res = await lxApi.probeSources(id);
+      const item = res.results?.[0];
+      if (item) {
+        setProbeResults((prev) => ({ ...prev, [id]: item }));
+        showToast(
+          item.reachable
+            ? `${name} 可用 · ${item.latencyMs}ms (${item.quality})`
+            : `${name} 不可用：${item.reason}`
+        );
+      }
+    } catch (err: any) {
+      showToast(err?.message || `探测 ${name} 失败`);
+    } finally {
+      setProbingIds((prev) => ({ ...prev, [id]: false }));
+    }
+  };
+
+  const handleProbeAll = async () => {
+    if (lxSources.length === 0 || probingAll) return;
+    setProbingAll(true);
+    const nextBusy: Record<string, boolean> = {};
+    for (const s of lxSources) nextBusy[s.id] = true;
+    setProbingIds(nextBusy);
+    try {
+      const res = await lxApi.probeSources();
+      const map: typeof probeResults = { ...probeResults };
+      for (const item of res.results || []) {
+        map[item.id] = item;
+      }
+      setProbeResults(map);
+      const okList = (res.results || [])
+        .filter((r) => r.reachable)
+        .sort((a, b) => a.latencyMs - b.latencyMs);
+      if (okList.length > 0) {
+        showToast(
+          `探测完成：${okList.length}/${res.results.length} 个源可用，最快 ${okList[0].name} (${okList[0].latencyMs}ms)`
+        );
+      } else {
+        showToast(`探测完成：当前 ${res.results.length} 个源均不可用`);
+      }
+    } catch (err: any) {
+      showToast(err?.message || '批量探测失败');
+    } finally {
+      setProbingAll(false);
+      setProbingIds({});
+    }
   };
 
   const downloadBlobText = (filename: string, text: string) => {
@@ -257,6 +322,14 @@ export const LxSourceView: React.FC = () => {
           </button>
           {lxSources.length > 0 && (
             <>
+              <button
+                className="win-btn-subtle"
+                onClick={handleProbeAll}
+                disabled={probingAll}
+              >
+                <Globe20Regular />
+                <span>{probingAll ? '探测中…' : '探测可用性'}</span>
+              </button>
               <button className="win-btn-subtle" onClick={handleExportAll}>
                 <ArrowExportUp20Regular />
                 <span>导出全部</span>
@@ -384,6 +457,27 @@ export const LxSourceView: React.FC = () => {
                     <span className={`win-source-tag ${src.status === 'ready' ? 'lx' : 'netease'}`}>
                       {src.status === 'ready' ? '就绪' : src.status === 'loading' ? '加载中' : '失败'}
                     </span>
+                    {probingIds[src.id] ? (
+                      <span className="win-source-tag local">探测中…</span>
+                    ) : probeResults[src.id] ? (
+                      <span
+                        className="win-source-tag"
+                        style={{
+                          background: probeResults[src.id].reachable
+                            ? 'rgba(16, 185, 129, 0.14)'
+                            : 'rgba(239, 68, 68, 0.14)',
+                          color: probeResults[src.id].reachable ? '#10b981' : '#ef4444',
+                          borderColor: probeResults[src.id].reachable
+                            ? 'rgba(16, 185, 129, 0.35)'
+                            : 'rgba(239, 68, 68, 0.35)',
+                        }}
+                        title={probeResults[src.id].reason}
+                      >
+                        {probeResults[src.id].reachable
+                          ? `可用 · ${probeResults[src.id].latencyMs}ms${probeResults[src.id].quality ? ` (${probeResults[src.id].quality})` : ''}`
+                          : `不可用 · ${probeResults[src.id].reason}`}
+                      </span>
+                    ) : null}
                   </div>
                   {(src.error || src.author) && (
                     <div style={{ fontSize: 12, color: 'var(--win-text-secondary)', marginTop: 4 }}>
@@ -407,6 +501,14 @@ export const LxSourceView: React.FC = () => {
                       启用
                     </Button>
                   )}
+                  <Button
+                    appearance="subtle"
+                    size="small"
+                    disabled={Boolean(probingIds[src.id])}
+                    onClick={() => handleProbeOne(src.id, src.name)}
+                  >
+                    {probingIds[src.id] ? '探测中…' : '探测'}
+                  </Button>
                   <Button
                     appearance="subtle"
                     size="small"

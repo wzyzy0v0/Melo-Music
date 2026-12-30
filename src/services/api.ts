@@ -1159,6 +1159,22 @@ export const lxApi = {
       `/api/lx/reinit/${encodeURIComponent(id)}`,
       { method: 'POST' }
     ),
+  probeSources: (sourceId?: string) =>
+    sidecarFetch<{
+      ok: boolean;
+      results: Array<{
+        id: string;
+        name: string;
+        reachable: boolean;
+        latencyMs: number;
+        platform: string;
+        quality: string;
+        reason: string;
+      }>;
+    }>('/api/lx/probe', {
+      method: 'POST',
+      body: JSON.stringify(sourceId ? { sourceId } : {}),
+    }),
   resolveMusicUrl: (payload: {
     sourceId?: string;
     platform?: string;
