@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarLtr20Filled,
-  ChevronLeft16Regular,
   ChevronRight16Regular,
   ChevronRight20Regular,
   Headphones16Regular,
@@ -230,11 +229,6 @@ export const HomeView: React.FC = () => {
   );
   const [showAllDaily, setShowAllDaily] = useState(false);
 
-  const heroStripRef = useRef<HTMLDivElement | null>(null);
-  const plStripRef = useRef<HTMLDivElement | null>(null);
-  const forYouStripRef = useRef<HTMLDivElement | null>(null);
-  const radarStripRef = useRef<HTMLDivElement | null>(null);
-
   useEffect(() => {
     if (!initialCache) return;
     if (neteaseDailySongs.length === 0 && initialCache.dailySongs?.length) {
@@ -244,12 +238,6 @@ export const HomeView: React.FC = () => {
       setNeteaseRecommendPlaylists(initialCache.playlists);
     }
   }, [initialCache]);
-
-  const scrollStrip = (ref: React.RefObject<HTMLDivElement | null>, dir: -1 | 1) => {
-    const el = ref.current;
-    if (!el) return;
-    el.scrollBy({ left: dir * Math.max(320, el.clientWidth * 0.72), behavior: 'smooth' });
-  };
 
   useEffect(() => {
     if (!sidecarOnline) return;
@@ -558,16 +546,9 @@ export const HomeView: React.FC = () => {
 
   return (
     <div className="home-gallery">
-      {/* Section 1: 6 Tall Cover Personalized Hero Cards */}
-      <section className="home-carousel-wrap">
-        <button
-          className="home-carousel-nav left"
-          aria-label="向左滚动推荐卡片"
-          onClick={() => scrollStrip(heroStripRef, -1)}
-        >
-          <ChevronLeft16Regular />
-        </button>
-        <div ref={heroStripRef} className="home-hero-strip">
+      {/* Section 1: 6 Tall Cover Personalized Hero Cards (Full Flat Grid) */}
+      <section>
+        <div className="home-hero-strip">
           {heroCards.map((card) => (
             <div
               key={card.id}
@@ -610,16 +591,9 @@ export const HomeView: React.FC = () => {
             </div>
           ))}
         </div>
-        <button
-          className="home-carousel-nav right"
-          aria-label="向右滚动推荐卡片"
-          onClick={() => scrollStrip(heroStripRef, 1)}
-        >
-          <ChevronRight16Regular />
-        </button>
       </section>
 
-      {/* Section 2: Primary Source Recommended Playlists Horizontal Carousel */}
+      {/* Section 2: Primary Source Recommended Playlists (5-Column Flat Grid) */}
       <section>
         <div className="home-sec-head">
           <button
@@ -632,61 +606,45 @@ export const HomeView: React.FC = () => {
         </div>
 
         {displayPlaylists.length > 0 ? (
-          <div className="home-carousel-wrap">
-            <button
-              className="home-carousel-nav left"
-              aria-label="向左滚动推荐歌单"
-              onClick={() => scrollStrip(plStripRef, -1)}
-            >
-              <ChevronLeft16Regular />
-            </button>
-            <div ref={plStripRef} className="home-playlist-strip">
-              {displayPlaylists.map((pl) => {
-                const playLabel = formatPlayCount(pl.playCount);
-                return (
-                  <div
-                    key={pl.id}
-                    className="home-pl-card"
-                    onMouseEnter={() => scheduleHomePlaylistPrefetch(pl)}
-                    onMouseLeave={cancelHomePlaylistPrefetch}
-                    onClick={() =>
-                      openDetail({
-                        type: 'playlist',
-                        id: pl.id,
-                        name: pl.name,
-                        coverUrl: pl.coverUrl,
-                        source: pl.source,
-                      })
-                    }
-                  >
-                    <div className="home-pl-cover-wrap">
-                      <img src={pl.coverUrl} alt={pl.name} loading="lazy" decoding="async" />
-                      {playLabel && (
-                        <span className="home-pl-playcount">
-                          <Headphones16Regular style={{ width: 12, height: 12 }} />
-                          <span>{playLabel}</span>
-                        </span>
-                      )}
-                      <button
-                        className="home-pl-play-btn"
-                        aria-label={`播放 ${pl.name}`}
-                        onClick={(e) => playPlaylistDirect(e, pl)}
-                      >
-                        <Play20Filled style={{ marginLeft: 2 }} />
-                      </button>
-                    </div>
-                    <div className="home-pl-name">{pl.name}</div>
+          <div className="home-playlist-strip">
+            {displayPlaylists.slice(0, 10).map((pl) => {
+              const playLabel = formatPlayCount(pl.playCount);
+              return (
+                <div
+                  key={pl.id}
+                  className="home-pl-card"
+                  onMouseEnter={() => scheduleHomePlaylistPrefetch(pl)}
+                  onMouseLeave={cancelHomePlaylistPrefetch}
+                  onClick={() =>
+                    openDetail({
+                      type: 'playlist',
+                      id: pl.id,
+                      name: pl.name,
+                      coverUrl: pl.coverUrl,
+                      source: pl.source,
+                    })
+                  }
+                >
+                  <div className="home-pl-cover-wrap">
+                    <img src={pl.coverUrl} alt={pl.name} loading="lazy" decoding="async" />
+                    {playLabel && (
+                      <span className="home-pl-playcount">
+                        <Headphones16Regular style={{ width: 12, height: 12 }} />
+                        <span>{playLabel}</span>
+                      </span>
+                    )}
+                    <button
+                      className="home-pl-play-btn"
+                      aria-label={`播放 ${pl.name}`}
+                      onClick={(e) => playPlaylistDirect(e, pl)}
+                    >
+                      <Play20Filled style={{ marginLeft: 2 }} />
+                    </button>
                   </div>
-                );
-              })}
-            </div>
-            <button
-              className="home-carousel-nav right"
-              aria-label="向右滚动推荐歌单"
-              onClick={() => scrollStrip(plStripRef, 1)}
-            >
-              <ChevronRight16Regular />
-            </button>
+                  <div className="home-pl-name">{pl.name}</div>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div className="win-card" style={{ color: 'var(--win-text-secondary)', fontSize: 13 }}>
@@ -695,7 +653,7 @@ export const HomeView: React.FC = () => {
         )}
       </section>
 
-      {/* Section 2.5: 3-Row Horizontal Personalized Song Picks */}
+      {/* Section 2.5: 3×3 Flat Personalized Song Picks */}
       {forYouTracks.length > 0 && (
         <section>
           <div className="home-sec-head">
@@ -709,125 +667,89 @@ export const HomeView: React.FC = () => {
               播放全部
             </button>
           </div>
-          <div className="home-carousel-wrap">
-            <button
-              type="button"
-              className="home-carousel-nav left"
-              aria-label="向左滚动推荐歌曲"
-              onClick={() => scrollStrip(forYouStripRef, -1)}
-            >
-              <ChevronLeft16Regular />
-            </button>
-            <div ref={forYouStripRef} className="home-mini-tracks-grid">
-              {forYouTracks.map((track) => (
-                <div
-                  key={track.id}
-                  className="home-mini-track-row"
-                  onClick={() => audioEngine.playTrack(track, forYouTracks)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
+          <div className="home-mini-tracks-grid">
+            {forYouTracks.slice(0, 9).map((track) => (
+              <div
+                key={track.id}
+                className="home-mini-track-row"
+                onClick={() => audioEngine.playTrack(track, forYouTracks)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  openContextMenu(e.clientX, e.clientY, track);
+                }}
+              >
+                <div className="home-mini-track-cover">
+                  {track.coverUrl && (
+                    <img src={track.coverUrl} alt={track.title} loading="lazy" decoding="async" />
+                  )}
+                  <span className="home-mini-track-play" aria-hidden="true">
+                    <Play16Filled />
+                  </span>
+                </div>
+                <div className="home-mini-track-info">
+                  <div className="home-mini-track-title">{track.title}</div>
+                  <div className="home-mini-track-artist">{track.artist}</div>
+                </div>
+                <button
+                  type="button"
+                  className="home-mini-track-more"
+                  aria-label={`更多操作：${track.title}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
                     openContextMenu(e.clientX, e.clientY, track);
                   }}
                 >
-                  <div className="home-mini-track-cover">
-                    {track.coverUrl && (
-                      <img src={track.coverUrl} alt={track.title} loading="lazy" decoding="async" />
-                    )}
-                    <span className="home-mini-track-play" aria-hidden="true">
-                      <Play16Filled />
-                    </span>
-                  </div>
-                  <div className="home-mini-track-info">
-                    <div className="home-mini-track-title">{track.title}</div>
-                    <div className="home-mini-track-artist">{track.artist}</div>
-                  </div>
-                  <button
-                    type="button"
-                    className="home-mini-track-more"
-                    aria-label={`更多操作：${track.title}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openContextMenu(e.clientX, e.clientY, track);
-                    }}
-                  >
-                    <MoreHorizontal20Regular />
-                  </button>
-                </div>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="home-carousel-nav right"
-              aria-label="向右滚动推荐歌曲"
-              onClick={() => scrollStrip(forYouStripRef, 1)}
-            >
-              <ChevronRight16Regular />
-            </button>
+                  <MoreHorizontal20Regular />
+                </button>
+              </div>
+            ))}
           </div>
         </section>
       )}
 
-      {/* Section 2.8: Official Radar Playlists Strip */}
+      {/* Section 2.8: Official Radar Playlists (6-Column Flat Grid) */}
       <section>
         <div className="home-sec-head">
           <h2 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>雷达歌单 | 丰富你的每日推荐</h2>
         </div>
-        <div className="home-carousel-wrap">
-          <button
-            type="button"
-            className="home-carousel-nav left"
-            aria-label="向左滚动雷达歌单"
-            onClick={() => scrollStrip(radarStripRef, -1)}
-          >
-            <ChevronLeft16Regular />
-          </button>
-          <div ref={radarStripRef} className="home-radar-strip">
-            {RADAR_PLAYLISTS.map((r) => (
-              <div
-                key={r.id}
-                className="home-radar-card"
-                onMouseEnter={() =>
-                  scheduleHomePlaylistPrefetch({ id: r.id, name: r.name, source: 'netease' })
-                }
-                onMouseLeave={cancelHomePlaylistPrefetch}
-                onClick={() =>
-                  openDetail({
-                    type: 'playlist',
-                    id: r.id,
-                    name: r.name,
-                    source: 'netease',
-                  })
-                }
-              >
-                <div className="home-radar-art" style={{ background: r.gradient }}>
-                  <div className="home-radar-orb" style={{ background: r.orb }} />
-                  <span className="home-radar-tag">{r.enTag}</span>
-                  {r.motif}
-                  <span className="home-radar-art-title">{r.name}</span>
-                  <button
-                    type="button"
-                    className="home-radar-play-btn"
-                    aria-label={`播放 ${r.name}`}
-                    onClick={(e) =>
-                      playPlaylistDirect(e, { id: r.id, name: r.name, source: 'netease' })
-                    }
-                  >
-                    <Play16Filled style={{ marginLeft: 1 }} />
-                  </button>
-                </div>
-                <div className="home-radar-title">{r.name}</div>
-                <div className="home-radar-sub">{r.subtitle}</div>
+        <div className="home-radar-strip">
+          {RADAR_PLAYLISTS.map((r) => (
+            <div
+              key={r.id}
+              className="home-radar-card"
+              onMouseEnter={() =>
+                scheduleHomePlaylistPrefetch({ id: r.id, name: r.name, source: 'netease' })
+              }
+              onMouseLeave={cancelHomePlaylistPrefetch}
+              onClick={() =>
+                openDetail({
+                  type: 'playlist',
+                  id: r.id,
+                  name: r.name,
+                  source: 'netease',
+                })
+              }
+            >
+              <div className="home-radar-art" style={{ background: r.gradient }}>
+                <div className="home-radar-orb" style={{ background: r.orb }} />
+                <span className="home-radar-tag">{r.enTag}</span>
+                {r.motif}
+                <span className="home-radar-art-title">{r.name}</span>
+                <button
+                  type="button"
+                  className="home-radar-play-btn"
+                  aria-label={`播放 ${r.name}`}
+                  onClick={(e) =>
+                    playPlaylistDirect(e, { id: r.id, name: r.name, source: 'netease' })
+                  }
+                >
+                  <Play16Filled style={{ marginLeft: 1 }} />
+                </button>
               </div>
-            ))}
-          </div>
-          <button
-            type="button"
-            className="home-carousel-nav right"
-            aria-label="向右滚动雷达歌单"
-            onClick={() => scrollStrip(radarStripRef, 1)}
-          >
-            <ChevronRight16Regular />
-          </button>
+              <div className="home-radar-title">{r.name}</div>
+              <div className="home-radar-sub">{r.subtitle}</div>
+            </div>
+          ))}
         </div>
       </section>
 
