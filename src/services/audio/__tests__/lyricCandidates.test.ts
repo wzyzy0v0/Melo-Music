@@ -154,11 +154,11 @@ describe('QQ lyric source retention', () => {
     expect(mockTtml).toHaveBeenCalledWith('ncm', '186016');
     expect(mockSetLyrics).toHaveBeenCalled();
     expect(mockSetActiveLyricLabel).toHaveBeenCalledWith('网易云 · 逐字');
-    expect(mockSetActiveLyricLabel).toHaveBeenCalledWith('精校逐字 · TTML');
+    expect(mockSetActiveLyricLabel).toHaveBeenCalledWith('AMLL · 逐字');
     expect(mockSaveCached).toHaveBeenCalledWith(
       track.id,
       expect.any(Array),
-      '精校逐字 · TTML',
+      'AMLL · 逐字',
       expect.objectContaining({ source: 'ttml' })
     );
     vi.unstubAllGlobals();

@@ -118,7 +118,7 @@ export async function tryProviderLyrics(
           if (lines.length > 0 && sc.validCount >= 3) {
             return {
               lines,
-              label: '精校逐字 · TTML',
+              label: 'AMLL · 逐字',
               matchScore: 220,
               exactId: true,
             };
@@ -746,7 +746,7 @@ export async function fetchLyricCandidatesService(track?: Track): Promise<LyricC
         title: target.title,
         artist: target.artist,
         album: target.album,
-        sourceLabel: '精校逐字 · TTML',
+        sourceLabel: 'AMLL · 逐字',
         type: 'ttml',
         lrcText: resolvedTtml,
       });

@@ -1170,6 +1170,15 @@ export const lxApi = {
         platform: string;
         quality: string;
         reason: string;
+        verifiedQualities?: Array<{
+          quality: string;
+          ok: boolean;
+          format: string;
+          sizeMB: number;
+          latencyMs: number;
+          fakeLossless?: boolean;
+          reason?: string;
+        }>;
       }>;
     }>('/api/lx/probe', {
       method: 'POST',

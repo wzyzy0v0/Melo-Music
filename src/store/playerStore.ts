@@ -70,6 +70,8 @@ interface PersistedPrefs {
   neteaseQuality: string;
   lxQuality: string;
   autoLxFallback: boolean;
+  lxAutoSelectFastest: boolean;
+  neteaseScrobbleEnabled: boolean;
   backdrop: BackdropMode;
   darkMode: boolean;
   showTranslation: boolean;
@@ -728,6 +730,8 @@ export interface PlayerStore {
   activeLxSourceId: string | null;
   lxQuality: string;
   autoLxFallback: boolean;
+  lxAutoSelectFastest: boolean;
+  neteaseScrobbleEnabled: boolean;
   smtcStatus: SmtcStatus | null;
 
   // Actions
@@ -900,6 +904,8 @@ export interface PlayerStore {
   setLxState: (activeId: string | null, sources: LxSourceInfo[]) => void;
   setLxQuality: (q: string) => void;
   setAutoLxFallback: (v: boolean) => void;
+  setLxAutoSelectFastest: (v: boolean) => void;
+  setNeteaseScrobbleEnabled: (v: boolean) => void;
   setSmtcStatus: (status: SmtcStatus | null) => void;
 }
 
@@ -1073,6 +1079,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   activeLxSourceId: null,
   lxQuality: initialPrefs.lxQuality ?? 'flac',
   autoLxFallback: initialPrefs.autoLxFallback ?? true,
+  lxAutoSelectFastest: initialPrefs.lxAutoSelectFastest ?? true,
+  neteaseScrobbleEnabled: initialPrefs.neteaseScrobbleEnabled ?? true,
   smtcStatus: null,
 
   setActiveTab: (activeTab) =>
@@ -2036,6 +2044,14 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   setAutoLxFallback: (autoLxFallback) => {
     savePrefs({ autoLxFallback });
     set({ autoLxFallback });
+  },
+  setLxAutoSelectFastest: (lxAutoSelectFastest) => {
+    savePrefs({ lxAutoSelectFastest });
+    set({ lxAutoSelectFastest });
+  },
+  setNeteaseScrobbleEnabled: (neteaseScrobbleEnabled) => {
+    savePrefs({ neteaseScrobbleEnabled });
+    set({ neteaseScrobbleEnabled });
   },
   setSmtcStatus: (smtcStatus) => set({ smtcStatus }),
 }));

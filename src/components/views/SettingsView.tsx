@@ -237,6 +237,8 @@ export const SettingsView: React.FC = () => {
   const setDiscordRpc = usePlayerStore((s) => s.setDiscordRpc);
   const lastFm = usePlayerStore((s) => s.lastFm);
   const setLastFm = usePlayerStore((s) => s.setLastFm);
+  const neteaseScrobbleEnabled = usePlayerStore((s) => s.neteaseScrobbleEnabled);
+  const setNeteaseScrobbleEnabled = usePlayerStore((s) => s.setNeteaseScrobbleEnabled);
   const primarySource = usePlayerStore((s) => s.primarySource);
   const setPrimarySource = usePlayerStore((s) => s.setPrimarySource);
   const visibleSources = usePlayerStore((s) => s.visibleSources);
@@ -1377,7 +1379,7 @@ export const SettingsView: React.FC = () => {
               >
                 <SettingsSubRow
                   title="自动使用最佳歌词"
-                  description="优先采用网易云、QQ、酷狗与 LRCLIB 中的逐字歌词"
+                  description="优先采用 AMLL TTML、网易云、QQ 音乐、酷狗与 LRCLIB 中的逐字歌词"
                   control={
                     <Switch checked={autoBestLyrics} onChange={(_, d) => setAutoBestLyrics(d.checked)} />
                   }
@@ -1693,6 +1695,16 @@ export const SettingsView: React.FC = () => {
                         onChange={(_, d) => setDiscordRpc(d.checked)}
                       />
                     </>
+                  }
+                />
+                <SettingsSubRow
+                  title="网易云听歌记录上报"
+                  description="播放达标时自动同步至网易云音乐「最近播放」与听歌排行"
+                  control={
+                    <Switch
+                      checked={neteaseScrobbleEnabled}
+                      onChange={(_, d) => setNeteaseScrobbleEnabled(d.checked)}
+                    />
                   }
                 />
                 <SettingsSubRow

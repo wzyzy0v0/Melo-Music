@@ -85,6 +85,21 @@ const TrackRow: React.FC<TrackRowProps> = React.memo(
         className={`win-track-row ${isCurrent ? 'playing' : ''}`}
         onClick={() => onRowClick(track)}
         onContextMenu={(e) => onRowContextMenu(e, track)}
+        onMouseEnter={() => {
+          if (track.source === 'local') return;
+          const el = (window as unknown as { __meloHoverPrefetch?: number });
+          if (el.__meloHoverPrefetch) window.clearTimeout(el.__meloHoverPrefetch);
+          el.__meloHoverPrefetch = window.setTimeout(() => {
+            audioEngine.prefetchTrackUrl(track);
+          }, 240);
+        }}
+        onMouseLeave={() => {
+          const el = (window as unknown as { __meloHoverPrefetch?: number });
+          if (el.__meloHoverPrefetch) {
+            window.clearTimeout(el.__meloHoverPrefetch);
+            el.__meloHoverPrefetch = undefined;
+          }
+        }}
       >
         <div
           style={{

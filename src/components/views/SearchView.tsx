@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Search16Regular } from '@fluentui/react-icons';
 import { lxApi, neteaseApi } from '../../services/api';
+import { audioEngine } from '../../services/audioEngine';
 import { usePlayerStore } from '../../store/playerStore';
 import type { Track } from '../../types/music';
 import { TrackTable } from '../TrackTable';
@@ -45,8 +46,12 @@ export const SearchView: React.FC = () => {
           ? lxApi.search(keyword, platform, 30).catch(() => ({ songs: [] }))
           : Promise.resolve({ songs: [] }),
       ]);
-      setNeteaseResults(ncmRes.songs || []);
-      setLxResults(lxRes.songs || []);
+      const ncmSongs = ncmRes.songs || [];
+      const lxSongs = lxRes.songs || [];
+      setNeteaseResults(ncmSongs);
+      setLxResults(lxSongs);
+      const preList = scope === 'lx' ? lxSongs : ncmSongs;
+      preList.slice(0, 2).forEach((t) => audioEngine.prefetchTrackUrl(t));
     } catch (err: any) {
       showToast(err?.message || '搜索失败');
     } finally {
@@ -66,7 +71,9 @@ export const SearchView: React.FC = () => {
     setLoading(true);
     try {
       const res = await lxApi.search(searchQuery.trim(), nextPlat, 30).catch(() => ({ songs: [] }));
-      setLxResults(res.songs || []);
+      const lxSongs = res.songs || [];
+      setLxResults(lxSongs);
+      lxSongs.slice(0, 2).forEach((t) => audioEngine.prefetchTrackUrl(t));
     } finally {
       setLoading(false);
     }

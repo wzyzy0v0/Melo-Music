@@ -45,6 +45,7 @@ export const StatsView: React.FC = () => {
   const stats = usePlayerStore((s) => s.listeningStats);
   const clearListeningStats = usePlayerStore((s) => s.clearListeningStats);
   const neteaseProfile = usePlayerStore((s) => s.neteaseProfile);
+  const sidecarOnline = usePlayerStore((s) => s.sidecarOnline);
   const setActiveTab = usePlayerStore((s) => s.setActiveTab);
   const openDetail = usePlayerStore((s) => s.openDetail);
   const showToast = usePlayerStore((s) => s.showToast);
@@ -62,7 +63,7 @@ export const StatsView: React.FC = () => {
   const [ncmAll, setNcmAll] = useState<NeteaseRecordItem[]>([]);
 
   useEffect(() => {
-    if (!neteaseProfile) {
+    if (!neteaseProfile || !sidecarOnline) {
       setNcmWeek([]);
       setNcmAll([]);
       return;
@@ -79,7 +80,7 @@ export const StatsView: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [neteaseProfile?.userId]);
+  }, [neteaseProfile?.userId, sidecarOnline]);
 
   const localReport = useMemo(() => computeLocalReport(stats, period), [stats, period]);
   const ncmForPeriod = period === '7d' ? ncmWeek : ncmAll;

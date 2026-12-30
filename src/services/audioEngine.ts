@@ -96,6 +96,23 @@ class MeloAudioEngine {
   private sleepTimerTickId: number | null = null;
   private sleepFadeBaseVolume: number | null = null;
   private lastFallbackToastReason = '';
+  private urlPrefetchedAt = new Map<string, number>();
+
+  /** Silently pre-resolve playback URL into 5-min cache (search top hits / row hover) */
+  prefetchTrackUrl(track: Track) {
+    if (!track || track.source === 'local') return;
+    const st = usePlayerStore.getState();
+    if (!st.sidecarOnline) return;
+    const key = `${track.id}:${st.neteaseQuality}:${st.lxQuality}:${st.activeLxSourceId || ''}`;
+    const last = this.urlPrefetchedAt.get(key) || 0;
+    if (Date.now() - last < 180_000) return;
+    this.urlPrefetchedAt.set(key, Date.now());
+    if (this.urlPrefetchedAt.size > 160) {
+      const oldest = this.urlPrefetchedAt.keys().next().value;
+      if (oldest) this.urlPrefetchedAt.delete(oldest);
+    }
+    void resolveTrackSource(track, this.buildResolveContext()).catch(() => {});
+  }
 
   /**
    * Returns continuous sub-millisecond playback position extrapolated from Rust audio engine anchors.
@@ -492,6 +509,7 @@ class MeloAudioEngine {
 
   private flushNeteaseScrobble(endReason: 'playend' | 'ui') {
     const store = usePlayerStore.getState();
+    if (!store.neteaseScrobbleEnabled) return;
     const track = this.activeTrackRef;
     if (!track || !store.sidecarOnline || !store.neteaseProfile?.userId) return;
     const rawId = this.extractNeteaseSongId(track);

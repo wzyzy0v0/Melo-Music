@@ -589,14 +589,14 @@ impl LxManager {
                     .collect()
             })
             .unwrap_or_default();
-        let mut try_qualities: Vec<String> = Vec::new();
-        for cand in ["320k", "128k", "flac"] {
+        let mut probe_tiers: Vec<String> = Vec::new();
+        for cand in ["flac24bit", "flac", "320k", "128k"] {
             if qualitys.is_empty() || qualitys.iter().any(|q| q == cand) {
-                try_qualities.push(cand.to_string());
+                probe_tiers.push(cand.to_string());
             }
         }
-        if try_qualities.is_empty() {
-            try_qualities.push("128k".to_string());
+        if probe_tiers.is_empty() {
+            probe_tiers.push("128k".to_string());
         }
 
         let worker = match self.get_or_spawn_worker(&entry) {
@@ -609,52 +609,108 @@ impl LxManager {
                     "latencyMs": started.elapsed().as_millis() as u64,
                     "platform": platform,
                     "quality": "",
+                    "verifiedQualities": [],
                     "reason": e,
                 });
             }
         };
 
-        let (raw_url, matched_q) = match worker
-            .resolve(platform.to_string(), music_info, try_qualities, 9)
-            .await
-        {
-            Ok(pair) => pair,
-            Err(e) => {
-                return json!({
-                    "id": entry.id,
-                    "name": entry.meta.name,
-                    "reachable": false,
-                    "latencyMs": started.elapsed().as_millis() as u64,
-                    "platform": platform,
-                    "quality": "",
-                    "reason": e,
-                });
-            }
-        };
+        let mut verified_qualities: Vec<Value> = Vec::new();
+        let mut best_latency_ms: Option<u64> = None;
+        let mut highest_ok_quality = String::new();
+        let mut last_err = "上游音源无可用档位".to_string();
+        let mut ok_summaries: Vec<String> = Vec::new();
 
-        let url = crate::audio_engine::source::normalize_netease_cdn_url(&raw_url);
-        let probe_res = verify_audio_url_reachable(&url).await;
-        let latency_ms = started.elapsed().as_millis() as u64;
-        match probe_res {
-            Ok(()) => json!({
-                "id": entry.id,
-                "name": entry.meta.name,
-                "reachable": true,
-                "latencyMs": latency_ms,
-                "platform": platform,
-                "quality": matched_q,
-                "reason": format!("直链可用 ({matched_q})"),
-            }),
-            Err(reason) => json!({
-                "id": entry.id,
-                "name": entry.meta.name,
-                "reachable": false,
-                "latencyMs": latency_ms,
-                "platform": platform,
-                "quality": matched_q,
-                "reason": reason,
-            }),
+        for tier in &probe_tiers {
+            let tier_start = Instant::now();
+            match worker
+                .resolve(
+                    platform.to_string(),
+                    music_info.clone(),
+                    vec![tier.clone()],
+                    7,
+                )
+                .await
+            {
+                Ok((raw_url, _)) => {
+                    let url = crate::audio_engine::source::normalize_netease_cdn_url(&raw_url);
+                    match probe_audio_stream_meta(&url).await {
+                        Ok(meta) => {
+                            let ms = tier_start.elapsed().as_millis() as u64;
+                            let is_lossless_req = tier == "flac" || tier == "flac24bit";
+                            let fake_lossless = is_lossless_req
+                                && (meta.format == "MP3"
+                                    || (meta.size_mb > 0.0 && meta.size_mb < 12.0));
+                            if best_latency_ms.map(|b| ms < b).unwrap_or(true) {
+                                best_latency_ms = Some(ms);
+                            }
+                            if highest_ok_quality.is_empty() {
+                                highest_ok_quality = tier.clone();
+                            }
+                            let label = if meta.size_mb > 0.0 {
+                                if fake_lossless {
+                                    format!("{tier}→{}(伪无损 {:.1}MB)", meta.format, meta.size_mb)
+                                } else {
+                                    format!("{tier}({} {:.1}MB)", meta.format, meta.size_mb)
+                                }
+                            } else {
+                                format!("{tier}({})", meta.format)
+                            };
+                            ok_summaries.push(label);
+                            verified_qualities.push(json!({
+                                "quality": tier,
+                                "ok": true,
+                                "format": meta.format,
+                                "sizeMB": (meta.size_mb * 10.0).round() / 10.0,
+                                "latencyMs": ms,
+                                "fakeLossless": fake_lossless,
+                            }));
+                        }
+                        Err(reason) => {
+                            last_err = reason.clone();
+                            verified_qualities.push(json!({
+                                "quality": tier,
+                                "ok": false,
+                                "format": "",
+                                "sizeMB": 0.0,
+                                "latencyMs": tier_start.elapsed().as_millis() as u64,
+                                "fakeLossless": false,
+                                "reason": reason,
+                            }));
+                        }
+                    }
+                }
+                Err(e) => {
+                    last_err = e.clone();
+                    verified_qualities.push(json!({
+                        "quality": tier,
+                        "ok": false,
+                        "format": "",
+                        "sizeMB": 0.0,
+                        "latencyMs": tier_start.elapsed().as_millis() as u64,
+                        "fakeLossless": false,
+                        "reason": e,
+                    }));
+                    // If the highest tier timed out or all upstreams failed, skip lower tiers quickly
+                    if e.contains("all ") || e.contains("所有音源") {
+                        break;
+                    }
+                }
+            }
         }
+
+        let reachable = !ok_summaries.is_empty();
+        let latency_ms = best_latency_ms.unwrap_or_else(|| started.elapsed().as_millis() as u64);
+        json!({
+            "id": entry.id,
+            "name": entry.meta.name,
+            "reachable": reachable,
+            "latencyMs": latency_ms,
+            "platform": platform,
+            "quality": highest_ok_quality,
+            "verifiedQualities": verified_qualities,
+            "reason": if reachable { ok_summaries.join(" · ") } else { last_err },
+        })
     }
 
     pub async fn probe_all(&self) -> Vec<Value> {
@@ -678,7 +734,60 @@ impl LxManager {
     }
 }
 
-async fn verify_audio_url_reachable(url: &str) -> Result<(), String> {
+struct AudioProbeMeta {
+    format: String,
+    size_mb: f64,
+}
+
+fn sniff_audio_format(bytes: &[u8], ct: &str, url: &str) -> String {
+    if bytes.len() >= 4 && &bytes[0..4] == b"fLaC" {
+        return "FLAC".to_string();
+    }
+    if bytes.len() >= 8 && &bytes[4..8] == b"ftyp" {
+        return "M4A".to_string();
+    }
+    if bytes.len() >= 4 && &bytes[0..4] == b"OggS" {
+        return "OGG".to_string();
+    }
+    if bytes.len() >= 4 && &bytes[0..4] == b"RIFF" {
+        return "WAV".to_string();
+    }
+    if (bytes.len() >= 3 && &bytes[0..3] == b"ID3")
+        || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0)
+    {
+        return "MP3".to_string();
+    }
+    if ct.contains("flac") || url.to_ascii_lowercase().contains(".flac") {
+        return "FLAC".to_string();
+    }
+    if ct.contains("mpeg") || url.to_ascii_lowercase().contains(".mp3") {
+        return "MP3".to_string();
+    }
+    if ct.contains("mp4") || ct.contains("aac") || url.to_ascii_lowercase().contains(".m4a") {
+        return "M4A".to_string();
+    }
+    "AUDIO".to_string()
+}
+
+fn parse_total_bytes_from_headers(headers: &reqwest::header::HeaderMap) -> u64 {
+    if let Some(cr) = headers
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Some((_, total_str)) = cr.rsplit_once('/') {
+            if let Ok(total) = total_str.trim().parse::<u64>() {
+                return total;
+            }
+        }
+    }
+    headers
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+async fn probe_audio_stream_meta(url: &str) -> Result<AudioProbeMeta, String> {
     let valid_url = security::validate_remote_url_ssrf(url, false).await?;
     let host = crate::audio_engine::source::extract_host(valid_url.as_str());
     let mut builder = reqwest::Client::builder()
@@ -711,7 +820,15 @@ async fn verify_audio_url_reachable(url: &str) -> Result<(), String> {
     if ct.contains("text/html") || ct.contains("application/json") || ct.contains("text/plain") {
         return Err("直链返回非音频页面/错误响应".to_string());
     }
-    Ok(())
+    let total_bytes = parse_total_bytes_from_headers(resp.headers());
+    let head = resp.bytes().await.unwrap_or_default();
+    let format = sniff_audio_format(&head, &ct, valid_url.as_str());
+    let size_mb = if total_bytes > 0 {
+        total_bytes as f64 / (1024.0 * 1024.0)
+    } else {
+        0.0
+    };
+    Ok(AudioProbeMeta { format, size_mb })
 }
 
 pub fn router(mgr: LxManager) -> Router {

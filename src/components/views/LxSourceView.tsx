@@ -39,6 +39,8 @@ export const LxSourceView: React.FC = () => {
   const setLxState = usePlayerStore((s) => s.setLxState);
   const autoLxFallback = usePlayerStore((s) => s.autoLxFallback);
   const setAutoLxFallback = usePlayerStore((s) => s.setAutoLxFallback);
+  const lxAutoSelectFastest = usePlayerStore((s) => s.lxAutoSelectFastest);
+  const setLxAutoSelectFastest = usePlayerStore((s) => s.setLxAutoSelectFastest);
   const lxQuality = usePlayerStore((s) => s.lxQuality);
   const setLxQuality = usePlayerStore((s) => s.setLxQuality);
   const showToast = usePlayerStore((s) => s.showToast);
@@ -64,6 +66,15 @@ export const LxSourceView: React.FC = () => {
         platform: string;
         quality: string;
         reason: string;
+        verifiedQualities?: Array<{
+          quality: string;
+          ok: boolean;
+          format: string;
+          sizeMB: number;
+          latencyMs: number;
+          fakeLossless?: boolean;
+          reason?: string;
+        }>;
       }
     >
   >({});
@@ -198,9 +209,18 @@ export const LxSourceView: React.FC = () => {
         .filter((r) => r.reachable)
         .sort((a, b) => a.latencyMs - b.latencyMs);
       if (okList.length > 0) {
-        showToast(
-          `探测完成：${okList.length}/${res.results.length} 个源可用，最快 ${okList[0].name} (${okList[0].latencyMs}ms)`
-        );
+        const fastest = okList[0];
+        if (lxAutoSelectFastest && fastest.id !== activeLxSourceId) {
+          const switched = await lxApi.setActive(fastest.id).catch(() => null);
+          if (switched) setLxState(switched.activeId, switched.sources);
+          showToast(
+            `探测完成：${okList.length}/${res.results.length} 可用，已自动切到最快源 ${fastest.name} (${fastest.latencyMs}ms)`
+          );
+        } else {
+          showToast(
+            `探测完成：${okList.length}/${res.results.length} 个源可用，最快 ${fastest.name} (${fastest.latencyMs}ms)`
+          );
+        }
       } else {
         showToast(`探测完成：当前 ${res.results.length} 个源均不可用`);
       }
@@ -365,6 +385,14 @@ export const LxSourceView: React.FC = () => {
           </div>
         </div>
         <div className="win-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+          <div style={{ fontSize: 12, color: 'var(--win-text-secondary)', marginBottom: 4 }}>探测后自动切最快源</div>
+          <Switch
+            checked={lxAutoSelectFastest}
+            onChange={(_, d) => setLxAutoSelectFastest(d.checked)}
+            label={lxAutoSelectFastest ? '已开启' : '已关闭'}
+          />
+        </div>
+        <div className="win-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
           <div style={{ fontSize: 12, color: 'var(--win-text-secondary)', marginBottom: 4 }}>目标音质</div>
           <Dropdown
             size="small"
@@ -484,6 +512,35 @@ export const LxSourceView: React.FC = () => {
                       {src.error || `${src.author} · ${src.description}`}
                     </div>
                   )}
+                  {probeResults[src.id]?.verifiedQualities &&
+                    probeResults[src.id].verifiedQualities!.length > 0 && (
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                        {probeResults[src.id].verifiedQualities!.map((vq) => (
+                          <span
+                            key={vq.quality}
+                            className="win-source-tag"
+                            style={{
+                              background: !vq.ok
+                                ? 'rgba(148, 163, 184, 0.12)'
+                                : vq.fakeLossless
+                                  ? 'rgba(245, 158, 11, 0.16)'
+                                  : 'rgba(16, 185, 129, 0.14)',
+                              color: !vq.ok
+                                ? 'var(--win-text-tertiary)'
+                                : vq.fakeLossless
+                                  ? '#d97706'
+                                  : '#10b981',
+                              textDecoration: vq.ok ? undefined : 'line-through',
+                            }}
+                            title={vq.reason || `${vq.quality} · ${vq.format} ${vq.sizeMB}MB · ${vq.latencyMs}ms`}
+                          >
+                            {vq.ok
+                              ? `${vq.quality}${vq.fakeLossless ? `→${vq.format}(伪无损)` : ` · ${vq.format}`}${vq.sizeMB > 0 ? ` ${vq.sizeMB}MB` : ''}`
+                              : `${vq.quality} 不可用`}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   {platforms.length > 0 && (
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
                       {platforms.map(([code, cfg]) => (
