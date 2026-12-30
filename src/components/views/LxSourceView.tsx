@@ -392,11 +392,23 @@ export const LxSourceView: React.FC = () => {
             label={lxAutoSelectFastest ? '已开启' : '已关闭'}
           />
         </div>
-        <div className="win-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+        <div
+          className="win-card"
+          style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', minWidth: 0 }}
+        >
           <div style={{ fontSize: 12, color: 'var(--win-text-secondary)', marginBottom: 4 }}>目标音质</div>
           <Dropdown
             size="small"
-            value={lxQuality}
+            style={{ width: '100%', minWidth: 0 }}
+            value={
+              lxQuality === 'flac24bit'
+                ? 'FLAC 24-bit (Hi-Res)'
+                : lxQuality === 'flac'
+                  ? 'FLAC (SQ)'
+                  : lxQuality === '320k'
+                    ? '320k (HQ)'
+                    : '128k (标准)'
+            }
             selectedOptions={[lxQuality]}
             onOptionSelect={(_, d) => setLxQuality(d.optionValue || 'flac')}
           >
