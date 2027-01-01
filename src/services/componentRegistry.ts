@@ -1,11 +1,11 @@
 /**
- * Melo Component SDK & Unified Extension Registry (API v2, backward-compatible with v1)
- * -------------------------------------------------------------------------------------
+ * Melo Pulse Component SDK & Unified Extension Registry
+ * -----------------------------------------------------
  * Provides a single contract for both built-in optional components and third-party
  * external components imported via `melo-component.json`:
  * - Declarative `contributes` (settings schema & command palette commands)
  * - Scoped `permissions` enforced at runtime by `componentRuntime.ts`
- * - Zero-code `webhooks` for OBS / Home Assistant / ESP32 / external bridges
+ * - Zero-code `webhooks` & domain-allowlisted `network:fetch`
  * - Optional `entryScript` lifecycle (`activate(ctx)` / `deactivate()`)
  */
 
@@ -20,17 +20,56 @@ export type MeloComponentPermission =
   | 'playback:control'
   | 'queue:read'
   | 'queue:write'
+  | 'library:read'
+  | 'library:write'
   | 'lyrics:read'
+  | 'lyrics:write'
   | 'audio:features'
+  | 'audio:transition'
+  | 'audio:dsp'
   | 'storage'
   | 'network:webhook'
-  | 'ui:commands';
+  | 'network:fetch'
+  | 'ui:commands'
+  | 'ui:menus'
+  | 'ui:customize';
+
+export interface MeloPermissionMeta {
+  label: string;
+  scope: string;
+  risk: 'normal' | 'sensitive' | 'high';
+}
+
+export const PERMISSION_META: Record<MeloComponentPermission, MeloPermissionMeta> = {
+  'playback:read': { label: '读取播放状态', scope: '当前曲目、进度、音量与播放模式', risk: 'normal' },
+  'playback:control': { label: '控制播放', scope: '切歌、暂停、跳转、音量、倍速与定时', risk: 'sensitive' },
+  'queue:read': { label: '读取播放队列', scope: '读取当前待播列表', risk: 'normal' },
+  'queue:write': { label: '修改播放队列', scope: '排序、移除或触发 FlowRank 重排', risk: 'sensitive' },
+  'library:read': { label: '读取曲库与听歌统计', scope: '本地曲库、歌单、最近播放、红心与听歌时长', risk: 'high' },
+  'library:write': { label: '修改喜欢状态', scope: '切换歌曲红心喜欢状态', risk: 'normal' },
+  'lyrics:read': { label: '读取歌词', scope: '当前歌词行与完整歌词时间轴', risk: 'normal' },
+  'lyrics:write': { label: '调整歌词偏移', scope: '写入单曲歌词时间偏移', risk: 'normal' },
+  'audio:features': { label: '读取音频特征', scope: '频谱、封面主题色、引擎状态与过渡配置', risk: 'normal' },
+  'audio:transition': { label: '控制智能过渡与维度', scope: '切换过渡模式、FlowMix 档位与随机维度', risk: 'sensitive' },
+  'audio:dsp': { label: '控制均衡器与声场', scope: '修改 10 段 EQ 增益与耳机空间声场', risk: 'sensitive' },
+  storage: { label: '组件独立存储', scope: '仅限本组件隔离的键值持久化空间', risk: 'normal' },
+  'network:webhook': { label: '事件 Webhook 推送', scope: '向指定地址单向推送播放事件', risk: 'high' },
+  'network:fetch': { label: '白名单网络请求', scope: '仅限声明的域名（20 次/分，响应 ≤ 2 MB）', risk: 'high' },
+  'ui:commands': { label: '注册命令与提示', scope: '注册命令、弹窗提示与页面跳转', risk: 'normal' },
+  'ui:menus': { label: '扩展歌曲右键菜单', scope: '向歌曲右键菜单追加自定义动作', risk: 'normal' },
+  'ui:customize': { label: '定制外观与主题色', scope: '切换深浅色、材质与白名单 CSS 变量', risk: 'sensitive' },
+};
 
 export type MeloComponentEventName =
   | 'track:change'
   | 'playback:state'
+  | 'time:tick'
+  | 'queue:change'
   | 'lyric:line'
-  | 'accent:change';
+  | 'accent:change'
+  | 'like:change'
+  | 'volume:change'
+  | 'theme:change';
 
 export interface MeloSettingSchema {
   key: string;
@@ -75,6 +114,7 @@ export interface MeloComponentManifest {
   requiresDownload?: boolean;
   minAppVersion?: string;
   permissions: MeloComponentPermission[];
+  allowedDomains?: string[];
   homepage?: string;
   contributes?: MeloComponentContributes;
   webhooks?: MeloWebhookRule[];
@@ -96,7 +136,7 @@ export const BUILTIN_COMPONENTS: MeloComponentManifest[] = [
     apiVersion: MELO_COMPONENT_API_VERSION,
     id: 'melo.netease-source',
     name: '网易云音乐',
-    version: '2.1.0',
+    version: '2.2.0',
     author: 'Melo',
     category: 'integration',
     description: '账号登录、同步歌单、每日推荐、私人漫游与音乐云盘',
@@ -104,13 +144,14 @@ export const BUILTIN_COMPONENTS: MeloComponentManifest[] = [
     sizeLabel: '内置',
     defaultEnabled: false,
     requiresDownload: false,
-    permissions: ['playback:read', 'queue:read', 'queue:write'],
+    permissions: ['playback:read', 'queue:read', 'queue:write', 'library:read', 'library:write'],
   },
   {
+    sdk: MELO_COMPONENT_SDK_CODENAME,
     apiVersion: MELO_COMPONENT_API_VERSION,
     id: 'melo.lx-source',
     name: 'LX 自定义音源',
-    version: '2.1.0',
+    version: '2.2.0',
     author: 'Melo',
     category: 'integration',
     description: '导入自定义音源脚本，支持多平台搜索与无损换源',
@@ -121,10 +162,11 @@ export const BUILTIN_COMPONENTS: MeloComponentManifest[] = [
     permissions: ['playback:read', 'queue:read'],
   },
   {
+    sdk: MELO_COMPONENT_SDK_CODENAME,
     apiVersion: MELO_COMPONENT_API_VERSION,
     id: 'melo.desktop-lyrics',
     name: '状态栏与桌面歌词',
-    version: '2.1.0',
+    version: '2.2.0',
     author: 'Melo',
     category: 'lyrics',
     description: '任务栏与桌面逐字歌词浮窗',
@@ -135,6 +177,7 @@ export const BUILTIN_COMPONENTS: MeloComponentManifest[] = [
     permissions: ['playback:read', 'lyrics:read'],
   },
   {
+    sdk: MELO_COMPONENT_SDK_CODENAME,
     apiVersion: MELO_COMPONENT_API_VERSION,
     id: 'melo.clap-fingerprint',
     name: '智能风格分析（CLAP）',
@@ -149,6 +192,7 @@ export const BUILTIN_COMPONENTS: MeloComponentManifest[] = [
     permissions: ['audio:features', 'queue:read'],
   },
   {
+    sdk: MELO_COMPONENT_SDK_CODENAME,
     apiVersion: MELO_COMPONENT_API_VERSION,
     id: 'melo.automix-ultra',
     name: '智能过渡 Ultra',
@@ -163,10 +207,11 @@ export const BUILTIN_COMPONENTS: MeloComponentManifest[] = [
     permissions: ['audio:features', 'playback:read'],
   },
   {
+    sdk: MELO_COMPONENT_SDK_CODENAME,
     apiVersion: MELO_COMPONENT_API_VERSION,
     id: 'melo.discord-rpc',
     name: 'Discord 状态同步',
-    version: '2.1.0',
+    version: '2.2.0',
     author: 'Melo',
     category: 'integration',
     description: '在 Discord 个人状态实时展示当前播放曲目',
@@ -177,10 +222,11 @@ export const BUILTIN_COMPONENTS: MeloComponentManifest[] = [
     permissions: ['playback:read'],
   },
   {
+    sdk: MELO_COMPONENT_SDK_CODENAME,
     apiVersion: MELO_COMPONENT_API_VERSION,
     id: 'melo.scrobbler-sync',
     name: '第三方听歌足迹同步',
-    version: '2.1.0',
+    version: '2.2.0',
     author: 'Melo',
     category: 'integration',
     description: '同步播放记录到 Last.fm 与 ListenBrainz',
@@ -191,10 +237,11 @@ export const BUILTIN_COMPONENTS: MeloComponentManifest[] = [
     permissions: ['playback:read'],
   },
   {
+    sdk: MELO_COMPONENT_SDK_CODENAME,
     apiVersion: MELO_COMPONENT_API_VERSION,
     id: 'melo.lan-remote',
     name: '局域网遥控器',
-    version: '2.1.0',
+    version: '2.2.0',
     author: 'Melo',
     category: 'integration',
     description: '局域网内用手机浏览器扫码切歌与调音量',
@@ -202,9 +249,10 @@ export const BUILTIN_COMPONENTS: MeloComponentManifest[] = [
     sizeLabel: '内置',
     defaultEnabled: false,
     requiresDownload: false,
-    permissions: ['playback:read', 'playback:control', 'queue:read'],
+    permissions: ['playback:read', 'playback:control', 'queue:read', 'queue:write'],
   },
   {
+    sdk: MELO_COMPONENT_SDK_CODENAME,
     apiVersion: MELO_COMPONENT_API_VERSION,
     id: 'melo.autoeq-spatial',
     name: 'AutoEQ 耳机补偿与声场',
@@ -216,9 +264,10 @@ export const BUILTIN_COMPONENTS: MeloComponentManifest[] = [
     sizeLabel: '内置',
     defaultEnabled: false,
     requiresDownload: false,
-    permissions: ['audio:features'],
+    permissions: ['audio:features', 'audio:dsp'],
   },
   {
+    sdk: MELO_COMPONENT_SDK_CODENAME,
     apiVersion: MELO_COMPONENT_API_VERSION,
     id: 'melo.spectrum-widget',
     name: '频谱氛围屏',
@@ -230,9 +279,10 @@ export const BUILTIN_COMPONENTS: MeloComponentManifest[] = [
     sizeLabel: '内置',
     defaultEnabled: false,
     requiresDownload: false,
-    permissions: ['playback:read', 'audio:features'],
+    permissions: ['playback:read', 'audio:features', 'lyrics:read'],
   },
   {
+    sdk: MELO_COMPONENT_SDK_CODENAME,
     apiVersion: MELO_COMPONENT_API_VERSION,
     id: 'melo.ai-radio',
     name: 'AI 氛围电台',
@@ -244,9 +294,10 @@ export const BUILTIN_COMPONENTS: MeloComponentManifest[] = [
     sizeLabel: '内置',
     defaultEnabled: false,
     requiresDownload: false,
-    permissions: ['playback:control', 'queue:write'],
+    permissions: ['playback:control', 'queue:write', 'library:read'],
   },
   {
+    sdk: MELO_COMPONENT_SDK_CODENAME,
     apiVersion: MELO_COMPONENT_API_VERSION,
     id: 'melo.local-scraper',
     name: '本地曲库批量刮削',
@@ -258,9 +309,10 @@ export const BUILTIN_COMPONENTS: MeloComponentManifest[] = [
     sizeLabel: '内置',
     defaultEnabled: false,
     requiresDownload: false,
-    permissions: ['audio:features'],
+    permissions: ['library:read', 'library:write'],
   },
   {
+    sdk: MELO_COMPONENT_SDK_CODENAME,
     apiVersion: MELO_COMPONENT_API_VERSION,
     id: 'melo.cloud-sync',
     name: '多端云同步',
@@ -272,9 +324,10 @@ export const BUILTIN_COMPONENTS: MeloComponentManifest[] = [
     sizeLabel: '内置',
     defaultEnabled: false,
     requiresDownload: false,
-    permissions: ['queue:read', 'queue:write'],
+    permissions: ['library:read', 'library:write', 'network:fetch'],
   },
   {
+    sdk: MELO_COMPONENT_SDK_CODENAME,
     apiVersion: MELO_COMPONENT_API_VERSION,
     id: 'melo.ambient-lighting',
     name: '智能灯光律动',
@@ -303,18 +356,31 @@ const VALID_PERMISSIONS = new Set<MeloComponentPermission>([
   'playback:control',
   'queue:read',
   'queue:write',
+  'library:read',
+  'library:write',
   'lyrics:read',
+  'lyrics:write',
   'audio:features',
+  'audio:transition',
+  'audio:dsp',
   'storage',
   'network:webhook',
+  'network:fetch',
   'ui:commands',
+  'ui:menus',
+  'ui:customize',
 ]);
 
 const VALID_EVENTS = new Set<MeloComponentEventName>([
   'track:change',
   'playback:state',
+  'time:tick',
+  'queue:change',
   'lyric:line',
   'accent:change',
+  'like:change',
+  'volume:change',
+  'theme:change',
 ]);
 
 const VALID_SETTING_TYPES = new Set<MeloSettingSchema['type']>([
@@ -327,7 +393,6 @@ const VALID_SETTING_TYPES = new Set<MeloSettingSchema['type']>([
 function isSafeWebhookUrl(rawUrl: string): boolean {
   const trimmed = rawUrl.trim();
   if (!trimmed) return false;
-  // Allow template URLs like {{settings.endpoint}}/hook
   if (/^\{\{settings\.[a-z0-9_.-]+\}\}/i.test(trimmed)) return true;
   try {
     const parsed = new URL(trimmed);
@@ -373,7 +438,20 @@ export function validateExternalManifest(raw: unknown): MeloComponentManifest {
     )
   );
 
-  // Parse optional contributes (v2)
+  // Optional domain allowlist for `network:fetch`
+  let allowedDomains: string[] | undefined;
+  if (Array.isArray(obj.allowedDomains)) {
+    const cleaned = Array.from(
+      new Set(
+        obj.allowedDomains
+          .map((d) => String(d || '').trim().toLowerCase())
+          .filter((d) => /^[a-z0-9.*:-]{2,128}$/.test(d))
+      )
+    ).slice(0, 24);
+    if (cleaned.length > 0) allowedDomains = cleaned;
+  }
+
+  // Optional contributes
   let contributes: MeloComponentContributes | undefined;
   if (obj.contributes && typeof obj.contributes === 'object') {
     const cObj = obj.contributes as Record<string, unknown>;
@@ -433,7 +511,7 @@ export function validateExternalManifest(raw: unknown): MeloComponentManifest {
     }
   }
 
-  // Parse optional webhooks (v2)
+  // Optional webhooks
   let webhooks: MeloWebhookRule[] | undefined;
   if (Array.isArray(obj.webhooks)) {
     const validHooks: MeloWebhookRule[] = [];
@@ -488,6 +566,7 @@ export function validateExternalManifest(raw: unknown): MeloComponentManifest {
     minAppVersion:
       typeof obj.minAppVersion === 'string' ? obj.minAppVersion.trim().slice(0, 24) : undefined,
     permissions,
+    allowedDomains,
     homepage: typeof obj.homepage === 'string' ? obj.homepage.trim() : undefined,
     contributes,
     webhooks,
@@ -548,9 +627,12 @@ export function setComponentSettings(
   return next;
 }
 
-export function installExternalComponentFromJson(jsonText: string): InstalledExternalComponent {
+export function parseExternalManifestFromJson(jsonText: string): MeloComponentManifest {
   const parsed = JSON.parse(jsonText);
-  const manifest = validateExternalManifest(parsed);
+  return validateExternalManifest(parsed);
+}
+
+export function installExternalComponent(manifest: MeloComponentManifest): InstalledExternalComponent {
   const existing = loadExternalComponents();
   const prev = existing.find((c) => c.id === manifest.id);
   const item: InstalledExternalComponent = {
@@ -562,6 +644,10 @@ export function installExternalComponentFromJson(jsonText: string): InstalledExt
   const next = [item, ...existing.filter((c) => c.id !== item.id)];
   saveExternalComponents(next);
   return item;
+}
+
+export function installExternalComponentFromJson(jsonText: string): InstalledExternalComponent {
+  return installExternalComponent(parseExternalManifestFromJson(jsonText));
 }
 
 export function toggleExternalComponent(id: string, enabled: boolean): InstalledExternalComponent[] {

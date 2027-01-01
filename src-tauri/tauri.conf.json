@@ -40,7 +40,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' http://tauri.localhost https://tauri.localhost tauri://localhost; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost http://127.0.0.1:41920 https: http:; media-src 'self' blob: data: asset: http://asset.localhost https://asset.localhost http://127.0.0.1:41920 https: http:; connect-src 'self' http://127.0.0.1:41920 ws://localhost:1420 http://localhost:1420 https:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+      "csp": "default-src 'self' http://tauri.localhost https://tauri.localhost tauri://localhost; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost http://127.0.0.1:41920 https: http:; media-src 'self' blob: data: asset: http://asset.localhost https://asset.localhost http://127.0.0.1:41920 https: http:; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://localhost:1420 https:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
       "dangerousDisableAssetCspModification": ["style-src"],
       "assetProtocol": {
         "enable": true,

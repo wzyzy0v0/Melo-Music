@@ -1,5 +1,6 @@
 /**
  * Melo Pulse Component SDK TypeScript Definitions
+ * Online Docs: https://wiki.wzy0v0.fun/
  * Repository: https://github.com/wzyzy0v0/Melo-Music
  * License: GNU AGPL-3.0
  */
@@ -11,17 +12,30 @@ export type MeloComponentPermission =
   | 'playback:control'
   | 'queue:read'
   | 'queue:write'
+  | 'library:read'
+  | 'library:write'
   | 'lyrics:read'
+  | 'lyrics:write'
   | 'audio:features'
+  | 'audio:transition'
+  | 'audio:dsp'
   | 'storage'
   | 'network:webhook'
-  | 'ui:commands';
+  | 'network:fetch'
+  | 'ui:commands'
+  | 'ui:menus'
+  | 'ui:customize';
 
 export type MeloComponentEventName =
   | 'track:change'
   | 'playback:state'
+  | 'time:tick'
+  | 'queue:change'
   | 'lyric:line'
-  | 'accent:change';
+  | 'accent:change'
+  | 'like:change'
+  | 'volume:change'
+  | 'theme:change';
 
 export interface MeloSettingSchema {
   key: string;
@@ -41,10 +55,8 @@ export interface MeloCommandSchema {
 
 export interface MeloWebhookRule {
   event: MeloComponentEventName;
-  /** Supports http://, https://, or {{settings.key}} template */
   url: string;
   headers?: Record<string, string>;
-  /** Minimum interval between pushes in ms (default 500, range 100..60000) */
   throttleMs?: number;
 }
 
@@ -59,6 +71,7 @@ export interface MeloComponentManifest {
   sizeLabel?: string;
   minAppVersion?: string;
   permissions?: MeloComponentPermission[];
+  allowedDomains?: string[];
   homepage?: string;
   contributes?: {
     settings?: MeloSettingSchema[];
@@ -72,21 +85,32 @@ export interface MeloDisposable {
   dispose(): void;
 }
 
+export interface MeloTrackSnapshot {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationMs: number;
+  coverUrl?: string;
+  source: string;
+}
+
 export interface MeloPlaybackSnapshot {
-  track: {
-    id: string;
-    title: string;
-    artist: string;
-    album: string;
-    durationMs: number;
-    coverUrl?: string;
-    source: string;
-  } | null;
+  track: MeloTrackSnapshot | null;
   isPlaying: boolean;
   currentTimeMs: number;
   durationMs: number;
   volume: number;
   playMode: string;
+  playbackRate: number;
+}
+
+export interface MeloPlaylistSnapshot {
+  id: string;
+  name: string;
+  source: string;
+  trackCount: number;
+  coverUrl?: string;
 }
 
 export interface MeloLyricLineSnapshot {
@@ -95,8 +119,47 @@ export interface MeloLyricLineSnapshot {
   translation?: string;
 }
 
+export interface MeloEngineStatusSnapshot {
+  sampleRateHz: number;
+  sourceSampleRateHz: number;
+  channels: number;
+  mode: string;
+  deviceName: string;
+}
+
+export interface MeloTransitionConfig {
+  mode: 'off' | 'crossfade' | 'smart';
+  flowMixProfile: 'lite' | 'pro' | 'ultra';
+  crossfadeSeconds: number;
+  expressive: boolean;
+}
+
+export interface MeloSmartShuffleDimsSnapshot {
+  familiarity: number;
+  styleJump: number;
+}
+
+export interface MeloThemeSnapshot {
+  darkMode: boolean;
+  accentHex: string;
+  backdrop: string;
+}
+
+export interface MeloThemePatch {
+  darkMode?: boolean;
+  accentColorMode?: 'cover' | 'system' | 'custom';
+  customAccentColor?: string;
+  backdrop?: 'mica' | 'mica-alt' | 'acrylic' | 'none';
+}
+
+export interface MeloTrackMenuItemDef {
+  id: string;
+  label: string;
+  onClick(track: MeloTrackSnapshot): void | Promise<void>;
+}
+
 export interface MeloPluginContext {
-  readonly apiVersion: number;
+  readonly sdk: string;
   readonly manifest: Readonly<MeloComponentManifest>;
   readonly subscriptions: MeloDisposable[];
   readonly settings: {
@@ -104,14 +167,12 @@ export interface MeloPluginContext {
     getAll(): Record<string, string | number | boolean>;
     onChange(handler: (values: Record<string, string | number | boolean>) => void): MeloDisposable;
   };
-  /** Available when `storage` permission is declared */
   readonly storage?: {
     get<T = unknown>(key: string): T | undefined;
     set(key: string, value: unknown): void;
     remove(key: string): void;
     clear(): void;
   };
-  /** Available when `playback:read` or `playback:control` permission is declared */
   readonly playback?: {
     getState?(): MeloPlaybackSnapshot;
     play?(): void;
@@ -121,25 +182,53 @@ export interface MeloPluginContext {
     previous?(): void;
     seek?(ms: number): void;
     setVolume?(vol: number): void;
+    setPlayMode?(mode: 'sequence' | 'loop' | 'single' | 'shuffle'): void;
+    setRate?(rate: number, preservePitch?: boolean): void;
+    setSleepTimer?(minutes: number | null): void;
   };
-  /** Available when `queue:read` permission is declared */
   readonly queue?: {
-    getQueue?(): MeloPlaybackSnapshot['track'][];
+    getQueue?(): MeloTrackSnapshot[];
+    playIndex?(index: number): void;
+    removeAt?(index: number): void;
+    reorder?(fromIndex: number, toIndex: number): void;
+    optimizeFlowRank?(): Promise<void>;
   };
-  /** Available when `lyrics:read` permission is declared */
+  readonly library?: {
+    getLocalTracks?(): MeloTrackSnapshot[];
+    getPlaylists?(): MeloPlaylistSnapshot[];
+    getRecentTracks?(): MeloTrackSnapshot[];
+    isLiked?(trackId: string): boolean;
+    getListeningStats?(): { totalPlays: number; totalSec: number };
+    toggleLike?(trackId?: string): void;
+  };
   readonly lyrics?: {
-    getCurrentLine(): MeloLyricLineSnapshot | null;
-    getLines(): MeloLyricLineSnapshot[];
+    getCurrentLine?(): MeloLyricLineSnapshot | null;
+    getLines?(): MeloLyricLineSnapshot[];
+    getOffset?(trackId: string): number;
+    setOffset?(trackId: string, offsetMs: number): void;
   };
-  /** Available when `audio:features` permission is declared */
   readonly audio?: {
-    getSpectrum(): number[];
-    getAccentColor(): string;
+    getSpectrum?(): number[];
+    getAccentColor?(): string;
+    getEngineStatus?(): MeloEngineStatusSnapshot | null;
+    getTransition?(): MeloTransitionConfig;
+    getSmartShuffleDims?(): MeloSmartShuffleDimsSnapshot;
+    setEq?(enabled: boolean, gains: number[]): void;
+    setCrossfeed?(mode: 'off' | 'gentle' | 'standard' | 'spatial'): void;
+    setTransition?(patch: Partial<MeloTransitionConfig>): void;
+    setSmartShuffleDims?(patch: Partial<MeloSmartShuffleDimsSnapshot>): void;
   };
-  /** Available when `ui:commands` permission is declared */
+  readonly network?: {
+    fetch(url: string, init?: RequestInit): Promise<Response>;
+  };
   readonly ui?: {
-    showToast(message: string): void;
-    registerCommand(commandId: string, handler: () => void | Promise<void>): MeloDisposable;
+    getTheme(): MeloThemeSnapshot;
+    showToast?(message: string): void;
+    navigate?(tab: string): void;
+    registerCommand?(commandId: string, handler: () => void | Promise<void>): MeloDisposable;
+    registerTrackMenuItem?(item: MeloTrackMenuItemDef): MeloDisposable;
+    setTheme?(patch: MeloThemePatch): void;
+    setCssVars?(vars: Record<string, string>): MeloDisposable;
   };
   on(event: MeloComponentEventName, handler: (payload: unknown) => void): MeloDisposable;
 }

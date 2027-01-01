@@ -692,7 +692,7 @@
 
       <div class="nav-group">接口参考</div>
       <a class="nav-link" href="#manifest"><span>清单规范</span></a>
-      <a class="nav-link" href="#permissions"><span>权限体系</span><span class="nav-count">9</span></a>
+      <a class="nav-link" href="#permissions"><span>权限体系</span><span class="nav-count">16</span></a>
       <a class="nav-link" href="#runtime"><span>运行时 API</span></a>
       <a class="nav-link" href="#webhooks"><span>免代码 Webhook</span></a>
 
@@ -716,8 +716,9 @@
         </p>
         <div class="meta-row">
           <span class="pill">代号 Pulse</span>
-          <span class="pill">TypeScript 声明完备</span>
-          <span class="pill">14 项内置可选组件</span>
+          <span class="pill">17 项细粒度权限</span>
+          <span class="pill">9 大事件</span>
+          <span class="pill">支持 UI / 过渡定制</span>
           <span class="pill">GNU AGPL-3.0</span>
         </div>
         <div class="hero-actions">
@@ -814,7 +815,8 @@
               <tr><th><code>name</code></th><td data-label="类型"><code>string</code></td><td data-label="必填">是</td><td data-label="说明">组件显示名，上限 48 字</td></tr>
               <tr><th><code>version</code></th><td data-label="类型"><code>string</code></td><td data-label="必填">否</td><td data-label="说明">语义化版本号，默认 <code>"1.0.0"</code></td></tr>
               <tr><th><code>category</code></th><td data-label="类型"><code>string</code></td><td data-label="必填">否</td><td data-label="说明"><code>lyrics</code> / <code>ai</code> / <code>audio</code> / <code>integration</code> / <code>other</code></td></tr>
-              <tr><th><code>permissions</code></th><td data-label="类型"><code>string[]</code></td><td data-label="必填">否</td><td data-label="说明">运行权限声明列表</td></tr>
+              <tr><th><code>permissions</code></th><td data-label="类型"><code>string[]</code></td><td data-label="必填">否</td><td data-label="说明">运行权限声明列表（共 17 项）</td></tr>
+              <tr><th><code>allowedDomains</code></th><td data-label="类型"><code>string[]</code></td><td data-label="必填">否</td><td data-label="说明"><code>network:fetch</code> 允许访问的域名白名单（支持 <code>*.example.com</code>）</td></tr>
               <tr><th><code>contributes.settings</code></th><td data-label="类型"><code>MeloSettingSchema[]</code></td><td data-label="必填">否</td><td data-label="说明">在组件库自动渲染配置表单，支持 <code>string</code> / <code>number</code> / <code>boolean</code> / <code>select</code></td></tr>
               <tr><th><code>contributes.commands</code></th><td data-label="类型"><code>MeloCommandSchema[]</code></td><td data-label="必填">否</td><td data-label="说明">启用后注入命令面板的快捷指令</td></tr>
               <tr><th><code>webhooks</code></th><td data-label="类型"><code>MeloWebhookRule[]</code></td><td data-label="必填">否</td><td data-label="说明">事件触发 POST 规则，支持 <code>{{settings.key}}</code> 模板</td></tr>
@@ -837,15 +839,23 @@
               </tr>
             </thead>
             <tbody>
-              <tr><th><code>playback:read</code></th><td data-label="能力"><code>ctx.playback.getState()</code>、事件 <code>track:change</code> / <code>playback:state</code></td></tr>
-              <tr><th><code>playback:control</code></th><td data-label="能力"><code>play</code> / <code>pause</code> / <code>togglePlay</code> / <code>next</code> / <code>previous</code> / <code>seek</code> / <code>setVolume</code></td></tr>
-              <tr><th><code>queue:read</code></th><td data-label="能力"><code>ctx.queue.getQueue()</code></td></tr>
-              <tr><th><code>queue:write</code></th><td data-label="能力">队列重排与写入能力</td></tr>
-              <tr><th><code>lyrics:read</code></th><td data-label="能力"><code>ctx.lyrics.getCurrentLine()</code> / <code>getLines()</code>、事件 <code>lyric:line</code></td></tr>
-              <tr><th><code>audio:features</code></th><td data-label="能力"><code>ctx.audio.getSpectrum()</code> / <code>getAccentColor()</code>、事件 <code>accent:change</code></td></tr>
+              <tr><th><code>playback:read</code></th><td data-label="能力"><code>ctx.playback.getState()</code>；事件 <code>track:change</code> / <code>playback:state</code> / <code>time:tick</code> / <code>volume:change</code></td></tr>
+              <tr><th><code>playback:control</code></th><td data-label="能力"><code>play</code> / <code>pause</code> / <code>togglePlay</code> / <code>next</code> / <code>previous</code> / <code>seek</code> / <code>setVolume</code> / <code>setPlayMode</code> / <code>setRate</code> / <code>setSleepTimer</code></td></tr>
+              <tr><th><code>queue:read</code></th><td data-label="能力"><code>ctx.queue.getQueue()</code>；事件 <code>queue:change</code></td></tr>
+              <tr><th><code>queue:write</code></th><td data-label="能力"><code>playIndex</code> / <code>removeAt</code> / <code>reorder</code> / <code>optimizeFlowRank</code></td></tr>
+              <tr><th><code>library:read</code></th><td data-label="能力"><code>getLocalTracks</code> / <code>getPlaylists</code> / <code>getRecentTracks</code> / <code>isLiked</code> / <code>getListeningStats</code>；事件 <code>like:change</code></td></tr>
+              <tr><th><code>library:write</code></th><td data-label="能力"><code>ctx.library.toggleLike(trackId?)</code></td></tr>
+              <tr><th><code>lyrics:read</code></th><td data-label="能力"><code>getCurrentLine</code> / <code>getLines</code> / <code>getOffset</code>；事件 <code>lyric:line</code></td></tr>
+              <tr><th><code>lyrics:write</code></th><td data-label="能力"><code>ctx.lyrics.setOffset(trackId, offsetMs)</code></td></tr>
+              <tr><th><code>audio:features</code></th><td data-label="能力"><code>getSpectrum</code> / <code>getAccentColor</code> / <code>getEngineStatus</code> / <code>getTransition</code> / <code>getSmartShuffleDims</code>；事件 <code>accent:change</code></td></tr>
+              <tr><th><code>audio:transition</code></th><td data-label="能力"><code>setTransition</code>（FlowMix <code>lite|pro|ultra</code> 与秒数） / <code>setSmartShuffleDims</code></td></tr>
+              <tr><th><code>audio:dsp</code></th><td data-label="能力"><code>setEq</code>（10 段均衡器） / <code>setCrossfeed</code>（耳机空间声场）</td></tr>
               <tr><th><code>storage</code></th><td data-label="能力">组件独立 KV 存储 <code>ctx.storage</code>（<code>get</code> / <code>set</code> / <code>remove</code> / <code>clear</code>）</td></tr>
               <tr><th><code>network:webhook</code></th><td data-label="能力">启用 <code>webhooks</code> 节流 HTTP POST 推送</td></tr>
-              <tr><th><code>ui:commands</code></th><td data-label="能力"><code>ctx.ui.registerCommand()</code> 与 <code>ctx.ui.showToast()</code></td></tr>
+              <tr><th><code>network:fetch</code></th><td data-label="能力">按 <code>allowedDomains</code> 白名单发起 HTTPS 请求（20 次/分，响应 ≤ 2 MB）</td></tr>
+              <tr><th><code>ui:commands</code></th><td data-label="能力"><code>registerCommand</code> / <code>showToast</code> / <code>navigate</code> / <code>getTheme</code>；事件 <code>theme:change</code></td></tr>
+              <tr><th><code>ui:menus</code></th><td data-label="能力"><code>ctx.ui.registerTrackMenuItem</code>（向歌曲右键菜单注入动作）</td></tr>
+              <tr><th><code>ui:customize</code></th><td data-label="能力"><code>setTheme</code>（深浅色/材质/强调色） / <code>setCssVars</code>（白名单设计 Token，不开放任意 CSS 注入）</td></tr>
             </tbody>
           </table>
         </div>
@@ -856,24 +866,24 @@
         <p class="sublead">所有订阅、命令与设置监听自动注册到 <code>ctx.subscriptions</code>，组件关闭或卸载时统一释放。</p>
         <div class="symbol-grid">
           <div class="symbol-card">
-            <div class="symbol-kind">Lifecycle</div>
-            <div class="symbol-name">exports.activate(ctx)</div>
-            <p class="symbol-desc">组件启用时调用，可返回清理函数；停用时触发 <code>deactivate()</code> 并释放全部 <code>Disposable</code>。</p>
+            <div class="symbol-kind">Audio & FlowMix</div>
+            <div class="symbol-name">ctx.audio.setTransition(patch)</div>
+            <p class="symbol-desc">控制过渡模式、FlowMix <code>lite / pro / ultra</code> 档位、衔接秒数、10 段 EQ、声场与智能随机维度。</p>
           </div>
           <div class="symbol-card">
-            <div class="symbol-kind">Events</div>
-            <div class="symbol-name">ctx.on(event, handler)</div>
-            <p class="symbol-desc">订阅 <code>track:change</code>、<code>playback:state</code>、<code>lyric:line</code>、<code>accent:change</code>。</p>
+            <div class="symbol-kind">UI Customize</div>
+            <div class="symbol-name">ctx.ui.setCssVars(vars)</div>
+            <p class="symbol-desc">动态定制主题与白名单设计 Token 变量，支持右键歌曲菜单注入；关闭组件时自动恢复原值。</p>
           </div>
           <div class="symbol-card">
-            <div class="symbol-kind">Settings</div>
-            <div class="symbol-name">ctx.settings.onChange(cb)</div>
-            <p class="symbol-desc">读取或实时监听用户在组件库表单中修改的配置值。</p>
+            <div class="symbol-kind">Library & Queue</div>
+            <div class="symbol-name">ctx.library / ctx.queue</div>
+            <p class="symbol-desc">读写歌单、曲库、喜欢状态、听歌统计，以及按索引切歌、队列重排与 FlowRank 顺滑排序。</p>
           </div>
           <div class="symbol-card">
-            <div class="symbol-kind">Commands</div>
-            <div class="symbol-name">ctx.ui.registerCommand(id, fn)</div>
-            <p class="symbol-desc">将动作注入全局命令面板，组件关闭时自动移除。</p>
+            <div class="symbol-kind">Network & Events</div>
+            <div class="symbol-name">ctx.network.fetch / ctx.on</div>
+            <p class="symbol-desc">按域名白名单发起双向 HTTP 请求，订阅 9 类播放、队列、歌词、主题与主色实时事件。</p>
           </div>
         </div>
       </section>
@@ -950,11 +960,19 @@
                   <label class="perm-tag"><input type="checkbox" value="playback:control"> playback:control</label>
                   <label class="perm-tag"><input type="checkbox" value="queue:read"> queue:read</label>
                   <label class="perm-tag"><input type="checkbox" value="queue:write"> queue:write</label>
+                  <label class="perm-tag"><input type="checkbox" value="library:read"> library:read</label>
+                  <label class="perm-tag"><input type="checkbox" value="library:write"> library:write</label>
                   <label class="perm-tag"><input type="checkbox" value="lyrics:read"> lyrics:read</label>
+                  <label class="perm-tag"><input type="checkbox" value="lyrics:write"> lyrics:write</label>
                   <label class="perm-tag"><input type="checkbox" value="audio:features"> audio:features</label>
+                  <label class="perm-tag"><input type="checkbox" value="audio:transition"> audio:transition</label>
+                  <label class="perm-tag"><input type="checkbox" value="audio:dsp"> audio:dsp</label>
                   <label class="perm-tag"><input type="checkbox" value="storage"> storage</label>
                   <label class="perm-tag"><input type="checkbox" value="network:webhook" checked> network:webhook</label>
+                  <label class="perm-tag"><input type="checkbox" value="network:fetch"> network:fetch</label>
                   <label class="perm-tag"><input type="checkbox" value="ui:commands"> ui:commands</label>
+                  <label class="perm-tag"><input type="checkbox" value="ui:menus"> ui:menus</label>
+                  <label class="perm-tag"><input type="checkbox" value="ui:customize"> ui:customize</label>
                 </div>
               </div>
             </div>

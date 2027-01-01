@@ -17,6 +17,7 @@ import {
   TextBulletListAddRegular,
 } from '@fluentui/react-icons';
 import { audioEngine } from '../services/audioEngine';
+import { componentRuntime } from '../services/componentRuntime';
 import { downloadTrackToLocal, toggleLikeTrack } from '../services/trackActions';
 import { usePlayerStore } from '../store/playerStore';
 
@@ -369,6 +370,42 @@ export const TrackContextMenu: React.FC = () => {
         <span className="win-ctx-label">复制歌曲信息</span>
         <span className="win-ctx-shortcut">Ctrl+C</span>
       </button>
+
+      {(() => {
+        const extItems = componentRuntime.getRegisteredTrackMenuItems();
+        if (extItems.length === 0) return null;
+        return (
+          <>
+            <div className="win-ctx-sep" role="separator" />
+            {extItems.map((ext) => (
+              <button
+                key={`${ext.componentId}:${ext.itemId}`}
+                type="button"
+                role="menuitem"
+                className="win-ctx-item"
+                onClick={() =>
+                  run(() => {
+                    void componentRuntime.executeTrackMenuItem(ext.componentId, ext.itemId, {
+                      id: track.id,
+                      title: track.title,
+                      artist: track.artist,
+                      album: track.album,
+                      durationMs: track.durationMs,
+                      coverUrl: track.coverUrl,
+                      source: track.source,
+                    });
+                  })
+                }
+              >
+                <span className="win-ctx-icon">
+                  <Sparkle16Regular />
+                </span>
+                <span className="win-ctx-label">{ext.label}</span>
+              </button>
+            ))}
+          </>
+        );
+      })()}
     </div>
   );
 };

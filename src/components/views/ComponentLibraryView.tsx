@@ -24,13 +24,16 @@ import {
 } from '../../services/audio/rustAudioBridge';
 import {
   BUILTIN_COMPONENTS,
+  PERMISSION_META,
   getComponentSettings,
-  installExternalComponentFromJson,
+  installExternalComponent,
   loadExternalComponents,
+  parseExternalManifestFromJson,
   removeExternalComponent,
   setComponentSettings,
   toggleExternalComponent,
   type InstalledExternalComponent,
+  type MeloComponentManifest,
 } from '../../services/componentRegistry';
 import { componentRuntime } from '../../services/componentRuntime';
 import {
@@ -122,6 +125,7 @@ export const ComponentLibraryView: React.FC = () => {
   // 3.2 Ambient Lighting
   const [lightOpen, setLightOpen] = useState(false);
   const [lightCfg, setLightCfg] = useState<AmbientLightingConfig>(() => loadAmbientLightingConfig());
+  const [pendingImport, setPendingImport] = useState<MeloComponentManifest | null>(null);
 
   const refreshStatuses = () => {
     rustAudioBridge.clapGetStatus().then(setClapStatus).catch(() => {});
@@ -130,8 +134,12 @@ export const ComponentLibraryView: React.FC = () => {
 
   useEffect(() => {
     refreshStatuses();
-    const unsub = rustAudioBridge.subscribeClapStatus((st) => setClapStatus(st));
-    return unsub;
+    const unsubClap = rustAudioBridge.subscribeClapStatus((st) => setClapStatus(st));
+    const unsubRuntime = componentRuntime.subscribeStatus(() => setExtSettingsTick((t) => t + 1));
+    return () => {
+      unsubClap();
+      unsubRuntime();
+    };
   }, []);
 
   const handleClapDownload = async () => {
@@ -184,13 +192,20 @@ export const ComponentLibraryView: React.FC = () => {
       const path = await pickTextFileForReadNative();
       if (!path) return;
       const content = await readTextFileNative(path);
-      const installed = installExternalComponentFromJson(content);
-      setExternalList(loadExternalComponents());
-      componentRuntime.syncFromStorage();
-      showToast(`已导入组件：${installed.name} v${installed.version}`);
+      const manifest = parseExternalManifestFromJson(content);
+      setPendingImport(manifest);
     } catch (err: any) {
       showToast(err?.message || '组件清单解析失败');
     }
+  };
+
+  const confirmImportExternalComponent = () => {
+    if (!pendingImport) return;
+    const installed = installExternalComponent(pendingImport);
+    setExternalList(loadExternalComponents());
+    componentRuntime.syncFromStorage();
+    setPendingImport(null);
+    showToast(`已导入组件：${installed.name} v${installed.version}`);
   };
 
   if (configuringLyrics) {
@@ -1267,6 +1282,187 @@ export const ComponentLibraryView: React.FC = () => {
           </div>
         )}
       </section>
+
+      {pendingImport && (() => {
+        const perms = pendingImport.permissions;
+        const hasLibRead = perms.includes('library:read');
+        const hasNet = perms.includes('network:fetch') || perms.includes('network:webhook');
+        const hasExfilRisk = hasLibRead && hasNet;
+        const domains = pendingImport.allowedDomains || [];
+        const webhookUrls = (pendingImport.webhooks || []).map((w) => w.url);
+        return (
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 1200,
+              background: 'rgba(0, 0, 0, 0.52)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 20,
+            }}
+            onClick={() => setPendingImport(null)}
+          >
+            <div
+              style={{
+                width: '100%',
+                maxWidth: 500,
+                maxHeight: '82vh',
+                overflowY: 'auto',
+                background: 'var(--bg-elevated, #242424)',
+                color: 'var(--text-primary, #f5f5f5)',
+                border: '1px solid var(--border-subtle, rgba(255,255,255,0.12))',
+                borderRadius: 12,
+                padding: '20px 22px',
+                boxShadow: '0 24px 60px rgba(0,0,0,0.45)',
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 4 }}>
+                确认导入外部组件
+              </div>
+              <div style={{ fontSize: 13, color: 'var(--text-secondary, #a1a1aa)', marginBottom: 14 }}>
+                {pendingImport.name} · v{pendingImport.version} · {pendingImport.author}
+              </div>
+
+              {hasExfilRisk && (
+                <div
+                  style={{
+                    background: 'rgba(220, 38, 38, 0.14)',
+                    border: '1px solid rgba(239, 68, 68, 0.5)',
+                    color: '#ef4444',
+                    borderRadius: 8,
+                    padding: '10px 12px',
+                    fontSize: 12.5,
+                    lineHeight: 1.5,
+                    marginBottom: 14,
+                    fontWeight: 500,
+                  }}
+                >
+                  高风险组合：该组件同时申请了「读取曲库与听歌统计」和「网络外发」权限，可将歌单与听歌记录发送到外部域名，请仅导入信任来源。
+                </div>
+              )}
+
+              <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8 }}>
+                声明权限（{perms.length} 项）
+              </div>
+              {perms.length === 0 ? (
+                <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginBottom: 14 }}>
+                  无额外敏感权限
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
+                  {perms.map((p) => {
+                    const meta = PERMISSION_META[p];
+                    const isRed = p === 'library:read' || p === 'network:fetch' || p === 'network:webhook';
+                    return (
+                      <div
+                        key={p}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 10,
+                          padding: '7px 10px',
+                          borderRadius: 7,
+                          background: isRed
+                            ? 'rgba(220, 38, 38, 0.1)'
+                            : 'var(--bg-subtle, rgba(128,128,128,0.08))',
+                          border: isRed
+                            ? '1px solid rgba(239, 68, 68, 0.35)'
+                            : '1px solid transparent',
+                        }}
+                      >
+                        <div>
+                          <div
+                            style={{
+                              fontSize: 13,
+                              fontWeight: 600,
+                              color: isRed ? '#ef4444' : 'inherit',
+                            }}
+                          >
+                            {meta?.label || p}
+                          </div>
+                          <div style={{ fontSize: 11.5, color: 'var(--text-secondary, #a1a1aa)' }}>
+                            {meta?.scope || ''}
+                          </div>
+                        </div>
+                        <code
+                          style={{
+                            fontSize: 11.5,
+                            color: isRed ? '#ef4444' : 'var(--text-secondary, #a1a1aa)',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {p}
+                        </code>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {(domains.length > 0 || webhookUrls.length > 0) && (
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 600, color: '#ef4444', marginBottom: 6 }}>
+                    外部通信目标（请核对域名）
+                  </div>
+                  <div
+                    style={{
+                      background: 'rgba(220, 38, 38, 0.08)',
+                      border: '1px solid rgba(239, 68, 68, 0.35)',
+                      borderRadius: 8,
+                      padding: '8px 10px',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: 6,
+                    }}
+                  >
+                    {domains.map((d) => (
+                      <code
+                        key={d}
+                        style={{
+                          fontSize: 12,
+                          color: '#ef4444',
+                          background: 'rgba(220, 38, 38, 0.12)',
+                          padding: '2px 7px',
+                          borderRadius: 5,
+                        }}
+                      >
+                        {d}
+                      </code>
+                    ))}
+                    {webhookUrls.map((u, idx) => (
+                      <code
+                        key={`${u}-${idx}`}
+                        style={{
+                          fontSize: 12,
+                          color: '#ef4444',
+                          background: 'rgba(220, 38, 38, 0.12)',
+                          padding: '2px 7px',
+                          borderRadius: 5,
+                        }}
+                      >
+                        Webhook: {u}
+                      </code>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <Button appearance="secondary" onClick={() => setPendingImport(null)}>
+                  取消
+                </Button>
+                <Button appearance="primary" onClick={confirmImportExternalComponent}>
+                  确认导入
+                </Button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

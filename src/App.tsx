@@ -33,6 +33,7 @@ import {
 import { applyUiFontToDocument } from './data/fontPresets';
 import { audioEngine } from './services/audioEngine';
 import { rustAudioBridge } from './services/audio/rustAudioBridge';
+import { toggleLikeTrack } from './services/trackActions';
 import { componentRuntime } from './services/componentRuntime';
 import { usePlayerStore } from './store/playerStore';
 import { TitleBar } from './components/TitleBar';
@@ -305,6 +306,80 @@ export const App: React.FC = () => {
   }, [isPlaying, currentTrack?.id]);
 
   useEffect(() => {
+    componentRuntime.emitEvent('theme:change', {
+      darkMode,
+      backdrop,
+    });
+  }, [darkMode, backdrop]);
+
+  useEffect(() => {
+    componentRuntime.emitEvent('like:change', {
+      count: likedTrackIds.length,
+    });
+  }, [likedTrackIds.length]);
+
+  // Dispatch remaining Pulse events via store subscription (zero React re-render overhead)
+  useEffect(() => {
+    let prevQueue = usePlayerStore.getState().queue;
+    let prevVolume = usePlayerStore.getState().volume;
+    let prevAccent = usePlayerStore.getState().customAccentColor;
+    let prevLyricIdx = -1;
+    let lastTickEmit = 0;
+
+    const unsub = usePlayerStore.subscribe((s) => {
+      if (s.queue !== prevQueue) {
+        prevQueue = s.queue;
+        componentRuntime.emitEvent('queue:change', {
+          count: s.queue.length,
+          currentIndex: s.currentIndex,
+        });
+      }
+      if (s.volume !== prevVolume) {
+        prevVolume = s.volume;
+        componentRuntime.emitEvent('volume:change', { volume: s.volume });
+      }
+      const nextAccent =
+        (typeof document !== 'undefined'
+          ? getComputedStyle(document.documentElement).getPropertyValue('--accent-color').trim()
+          : '') || s.customAccentColor;
+      if (nextAccent && nextAccent !== prevAccent) {
+        prevAccent = nextAccent;
+        componentRuntime.emitEvent('accent:change', { accentHex: nextAccent });
+      }
+      const now = Date.now();
+      if (s.isPlaying && now - lastTickEmit >= 500) {
+        lastTickEmit = now;
+        componentRuntime.emitEvent('time:tick', {
+          currentTimeMs: Math.round(s.currentTimeMs || 0),
+          durationMs: Math.round(s.durationMs || 0),
+        });
+      }
+      if (s.lyrics.length > 0) {
+        const curMs = s.currentTimeMs || 0;
+        let idx = -1;
+        for (let i = 0; i < s.lyrics.length; i++) {
+          if (s.lyrics[i].startTime <= curMs) idx = i;
+          else break;
+        }
+        if (idx !== prevLyricIdx) {
+          prevLyricIdx = idx;
+          if (idx >= 0) {
+            const line = s.lyrics[idx];
+            componentRuntime.emitEvent('lyric:line', {
+              startTimeMs: line.startTime,
+              text: line.words.map((w) => w.word).join(''),
+              translation: line.translatedLyric || undefined,
+            });
+          }
+        }
+      } else if (prevLyricIdx !== -1) {
+        prevLyricIdx = -1;
+      }
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
     if (!isTauri()) return;
     let unlisten: (() => void) | null = null;
     listen<{ hidden: boolean }>('window-background-changed', (ev) => {
@@ -326,26 +401,26 @@ export const App: React.FC = () => {
     });
 
     audioEngine.init();
+    const mapTrackSnap = (t: any) => ({
+      id: t.id,
+      title: t.title,
+      artist: t.artist,
+      album: t.album,
+      durationMs: t.durationMs,
+      coverUrl: t.coverUrl,
+      source: t.source,
+    });
     componentRuntime.setHostAdapter({
       getPlaybackState: () => {
         const s = usePlayerStore.getState();
         return {
-          track: s.currentTrack
-            ? {
-                id: s.currentTrack.id,
-                title: s.currentTrack.title,
-                artist: s.currentTrack.artist,
-                album: s.currentTrack.album,
-                durationMs: s.currentTrack.durationMs,
-                coverUrl: s.currentTrack.coverUrl,
-                source: s.currentTrack.source,
-              }
-            : null,
+          track: s.currentTrack ? mapTrackSnap(s.currentTrack) : null,
           isPlaying: s.isPlaying,
           currentTimeMs: s.currentTimeMs,
           durationMs: s.durationMs,
           volume: s.volume,
           playMode: s.playMode,
+          playbackRate: s.playbackRate,
         };
       },
       play: () => {
@@ -359,16 +434,72 @@ export const App: React.FC = () => {
       previous: () => audioEngine.previous(),
       seek: (ms) => audioEngine.seek(ms),
       setVolume: (v) => audioEngine.setVolume(v),
-      getQueue: () =>
-        usePlayerStore.getState().queue.map((t) => ({
-          id: t.id,
-          title: t.title,
-          artist: t.artist,
-          album: t.album,
-          durationMs: t.durationMs,
-          coverUrl: t.coverUrl,
-          source: t.source,
-        })),
+      setPlayMode: (mode) => usePlayerStore.getState().setPlayMode(mode),
+      setPlaybackRate: (rate, preservePitch) => {
+        const s = usePlayerStore.getState();
+        s.setPlaybackRate(rate);
+        if (preservePitch !== undefined) s.setPreservePitch(preservePitch);
+        void rustAudioBridge.setPlaybackRate(rate, preservePitch ?? s.preservePitch);
+      },
+      setSleepTimer: (minutes) => usePlayerStore.getState().setSleepTimer(minutes, false),
+      getQueue: () => usePlayerStore.getState().queue.map(mapTrackSnap),
+      playQueueIndex: (idx) => {
+        const q = usePlayerStore.getState().queue;
+        if (idx >= 0 && idx < q.length) {
+          void audioEngine.playTrack(q[idx], q);
+        }
+      },
+      removeQueueAt: (idx) => {
+        const q = usePlayerStore.getState().queue;
+        if (idx >= 0 && idx < q.length) {
+          usePlayerStore.getState().removeTrackFromQueue(q[idx].id);
+        }
+      },
+      reorderQueue: (fromIdx, toIdx) => {
+        const s = usePlayerStore.getState();
+        const nextQ = [...s.queue];
+        if (fromIdx < 0 || fromIdx >= nextQ.length || toIdx < 0 || toIdx >= nextQ.length) return;
+        const [moved] = nextQ.splice(fromIdx, 1);
+        nextQ.splice(toIdx, 0, moved);
+        const curIdx = s.currentTrack ? nextQ.findIndex((t) => t.id === s.currentTrack?.id) : -1;
+        usePlayerStore.setState({ queue: nextQ, currentIndex: curIdx });
+      },
+      optimizeQueueFlowRank: async () => {
+        await audioEngine.optimizeQueueWithFlowRank();
+      },
+      getLocalTracks: () => usePlayerStore.getState().localTracks.map(mapTrackSnap),
+      getPlaylists: () => {
+        const s = usePlayerStore.getState();
+        return [
+          ...s.localPlaylists.map((p) => ({
+            id: p.id,
+            name: p.name,
+            source: 'local',
+            trackCount: p.tracks.length,
+            coverUrl: p.coverUrl || p.tracks[0]?.coverUrl,
+          })),
+          ...s.neteasePlaylists.map((p) => ({
+            id: p.id,
+            name: p.name,
+            source: 'netease',
+            trackCount: p.trackCount || 0,
+            coverUrl: p.coverUrl,
+          })),
+        ];
+      },
+      getRecentTracks: () => usePlayerStore.getState().recentTracks.map(mapTrackSnap),
+      isLiked: (trackId) => usePlayerStore.getState().likedTrackIds.includes(trackId),
+      toggleLike: (trackId) => {
+        const s = usePlayerStore.getState();
+        const target =
+          (trackId ? s.queue.find((t) => t.id === trackId) || s.localTracks.find((t) => t.id === trackId) : null) ||
+          s.currentTrack;
+        if (target) void toggleLikeTrack(target);
+      },
+      getListeningStats: () => {
+        const st = usePlayerStore.getState().listeningStats;
+        return { totalPlays: st?.totalPlays || 0, totalSec: st?.totalSec || 0 };
+      },
       getCurrentLyricLine: () => {
         const s = usePlayerStore.getState();
         let cur = null;
@@ -391,6 +522,9 @@ export const App: React.FC = () => {
           text: l.words.map((w) => w.word).join(''),
           translation: l.translatedLyric || undefined,
         })),
+      getLyricOffset: (trackId) => usePlayerStore.getState().trackLyricOffsets[trackId] || 0,
+      setLyricOffset: (trackId, offsetMs) =>
+        usePlayerStore.getState().setTrackLyricOffset(trackId, offsetMs),
       getSpectrum: () => {
         const buf = new Uint8Array(64);
         rustAudioBridge.sampleSpectrum(buf);
@@ -399,6 +533,107 @@ export const App: React.FC = () => {
       getAccentColor: () =>
         getComputedStyle(document.documentElement).getPropertyValue('--win-accent').trim() ||
         '#0067C0',
+      getEngineStatus: () => {
+        const st = usePlayerStore.getState().audioEngineStatus;
+        if (!st) return null;
+        return {
+          sampleRateHz: st.sampleRateHz,
+          sourceSampleRateHz: st.sourceSampleRateHz,
+          channels: st.channels,
+          mode: st.outputMode,
+          deviceName: st.deviceName,
+        };
+      },
+      setEq: (enabled, gains) => {
+        const s = usePlayerStore.getState();
+        const clamped = Array.from({ length: 10 }, (_, i) =>
+          Math.max(-12, Math.min(12, Number(gains[i] ?? 0) || 0))
+        );
+        s.setEqEnabled(enabled);
+        s.setEqPreset('custom', clamped);
+        void rustAudioBridge.setDsp({
+          eqEnabled: enabled,
+          eqGains: clamped,
+          crossfeedMode: s.crossfeedMode,
+          loudnessNormalization: s.loudnessNormalization,
+          playbackRate: s.playbackRate,
+          preservePitch: s.preservePitch,
+          volume: s.volume,
+          muted: s.muted,
+          spectrumEnabled: rustAudioBridge.isSpectrumActive(),
+        });
+      },
+      setCrossfeed: (mode) => {
+        const s = usePlayerStore.getState();
+        s.setCrossfeedMode(mode);
+        void rustAudioBridge.setDsp({
+          eqEnabled: s.eqEnabled,
+          eqGains: [...s.eqGains],
+          crossfeedMode: mode,
+          loudnessNormalization: s.loudnessNormalization,
+          playbackRate: s.playbackRate,
+          preservePitch: s.preservePitch,
+          volume: s.volume,
+          muted: s.muted,
+          spectrumEnabled: rustAudioBridge.isSpectrumActive(),
+        });
+      },
+      getTransition: () => {
+        const s = usePlayerStore.getState();
+        return {
+          mode: s.transitionMode,
+          flowMixProfile: s.flowMixProfile,
+          crossfadeSeconds: s.crossfadeSeconds,
+          expressive: s.automixExpressive,
+        };
+      },
+      setTransition: (patch) => {
+        const s = usePlayerStore.getState();
+        if (patch.mode) s.setTransitionMode(patch.mode);
+        if (patch.flowMixProfile) s.setFlowMixProfile(patch.flowMixProfile);
+        if (typeof patch.crossfadeSeconds === 'number') {
+          s.setCrossfadeSeconds(Math.max(1, Math.min(12, Math.round(patch.crossfadeSeconds))));
+        }
+        if (typeof patch.expressive === 'boolean') s.setAutomixExpressive(patch.expressive);
+      },
+      getSmartShuffleDims: () => {
+        const d = usePlayerStore.getState().smartShuffleDims;
+        return { familiarity: d.familiarity, styleJump: d.styleJump };
+      },
+      setSmartShuffleDims: (patch) => {
+        const cur = usePlayerStore.getState().smartShuffleDims;
+        usePlayerStore.getState().setSmartShuffleDims({
+          ...cur,
+          ...(typeof patch.familiarity === 'number' ? { familiarity: patch.familiarity } : {}),
+          ...(typeof patch.styleJump === 'number' ? { styleJump: patch.styleJump } : {}),
+        });
+      },
+      getTheme: () => {
+        const s = usePlayerStore.getState();
+        return {
+          darkMode: s.darkMode,
+          accentHex:
+            getComputedStyle(document.documentElement).getPropertyValue('--win-accent').trim() ||
+            '#0067C0',
+          backdrop: s.backdrop,
+        };
+      },
+      setTheme: (patch) => {
+        const s = usePlayerStore.getState();
+        if (typeof patch.darkMode === 'boolean') {
+          s.setDarkMode(patch.darkMode);
+          setWindowBackdrop(patch.backdrop || s.backdrop, patch.darkMode);
+        }
+        if (patch.backdrop) {
+          s.setBackdrop(patch.backdrop);
+          setWindowBackdrop(patch.backdrop, patch.darkMode ?? s.darkMode);
+        }
+        if (patch.accentColorMode) s.setAccentColorMode(patch.accentColorMode);
+        if (patch.customAccentColor && /^#[0-9a-f]{6}$/i.test(patch.customAccentColor)) {
+          s.setCustomAccentColor(patch.customAccentColor.toUpperCase());
+        }
+      },
+      navigate: (tab) => usePlayerStore.getState().setActiveTab(tab as any),
       showToast: (msg) => usePlayerStore.getState().showToast(msg),
     });
     componentRuntime.syncFromStorage();
