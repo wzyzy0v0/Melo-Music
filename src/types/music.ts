@@ -19,15 +19,32 @@ export type NavTab =
 
 export type LyricProviderId = 'ttml' | 'local' | 'netease' | 'qq' | 'lrclib' | 'kugou';
 
+export type DownloadQuality =
+  | 'follow'
+  | 'standard'
+  | 'exhigh'
+  | 'lossless'
+  | 'hires'
+  | 'jymaster';
+
+export type DownloadNameFormat =
+  | 'artist-title'
+  | 'title-artist'
+  | 'index-artist-title';
+
 export interface DownloadTask {
   id: string;
   track: Track;
-  status: 'downloading' | 'done' | 'error';
+  status: 'queued' | 'downloading' | 'done' | 'error' | 'cancelled';
   progress?: number;
   downloadedBytes?: number;
   totalBytes?: number;
   format?: string;
   savedPath?: string;
+  subfolder?: string;
+  trackNumber?: number;
+  lyricsSaved?: boolean;
+  metadataEmbedded?: boolean;
   error?: string;
   createdAt: number;
 }

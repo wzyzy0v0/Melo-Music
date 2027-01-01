@@ -4,13 +4,14 @@ import {
   ArrowLeft20Regular,
   ArrowShuffle20Regular,
   ArrowSortDownLines20Regular,
+  Cloud20Regular,
   MusicNote224Regular,
   Play16Filled,
 } from '@fluentui/react-icons';
 import { neteaseApi } from '../../../services/api';
 import { audioEngine } from '../../../services/audioEngine';
 import { formatCommentBadge } from '../../../services/commentCount';
-import { cacheTracksOffline } from '../../../services/trackActions';
+import { cacheTracksOffline, downloadTracksBatch } from '../../../services/trackActions';
 import { usePlayerStore } from '../../../store/playerStore';
 import type { Track } from '../../../types/music';
 import { TrackTable } from '../../TrackTable';
@@ -242,36 +243,47 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                 <ArrowSortDownLines20Regular />
               </button>
               {songs.some((t) => t.source !== 'local') && (
-                <button
-                  type="button"
-                  className="win-detail-hero-pill"
-                  disabled={offlineCaching || songs.length === 0}
-                  onClick={async () => {
-                    const key = `album:${id || title}`;
-                    setOfflineCaching(true);
-                    setOfflineProgress({ done: 0, total: songs.length });
-                    try {
-                      const res = await cacheTracksOffline(songs, (done, total) => {
-                        setOfflineProgress({ done, total });
-                      });
-                      setOfflineDoneKey(key);
-                      showToast(`已启动离线缓存：${res.cached} / ${res.total} 首`);
-                    } catch (err: unknown) {
-                      showToast(err instanceof Error ? err.message : '离线缓存失败');
-                    } finally {
-                      setOfflineCaching(false);
-                    }
-                  }}
-                >
-                  <ArrowDownload20Regular />
-                  <span>
-                    {offlineCaching && offlineProgress
-                      ? `缓存中 ${offlineProgress.done}/${offlineProgress.total}`
-                      : offlineDoneKey === `album:${id || title}`
-                      ? '已缓存'
-                      : '离线缓存'}
-                  </span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="win-detail-hero-pill"
+                    disabled={songs.length === 0}
+                    onClick={() => downloadTracksBatch(songs, { collectionName: title })}
+                  >
+                    <ArrowDownload20Regular />
+                    <span>全部下载</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="win-detail-hero-pill"
+                    disabled={offlineCaching || songs.length === 0}
+                    onClick={async () => {
+                      const key = `album:${id || title}`;
+                      setOfflineCaching(true);
+                      setOfflineProgress({ done: 0, total: songs.length });
+                      try {
+                        const res = await cacheTracksOffline(songs, (done, total) => {
+                          setOfflineProgress({ done, total });
+                        });
+                        setOfflineDoneKey(key);
+                        showToast(`已启动离线缓存：${res.cached} / ${res.total} 首`);
+                      } catch (err: unknown) {
+                        showToast(err instanceof Error ? err.message : '离线缓存失败');
+                      } finally {
+                        setOfflineCaching(false);
+                      }
+                    }}
+                  >
+                    <Cloud20Regular />
+                    <span>
+                      {offlineCaching && offlineProgress
+                        ? `缓存中 ${offlineProgress.done}/${offlineProgress.total}`
+                        : offlineDoneKey === `album:${id || title}`
+                        ? '已缓存'
+                        : '离线缓存'}
+                    </span>
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -323,11 +335,15 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                     <span>Disc {grp.disc}</span>
                     <span className="detail-disc-count">{grp.tracks.length} 首</span>
                   </div>
-                  <TrackTable tracks={grp.tracks} emptyText="暂无曲目" />
+                  <TrackTable tracks={grp.tracks} collectionName={title} emptyText="暂无曲目" />
                 </div>
               ))
             ) : (
-              <TrackTable tracks={songs} emptyText={loading ? '加载中…' : '暂无曲目'} />
+              <TrackTable
+                tracks={songs}
+                collectionName={title}
+                emptyText={loading ? '加载中…' : '暂无曲目'}
+              />
             )}
 
             {(publishTime || company || totalDuration) && (

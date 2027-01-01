@@ -1,5 +1,6 @@
 pub mod decoder;
 pub mod dsp;
+pub mod melo_ml;
 pub mod mixer;
 pub mod source;
 pub mod wasapi_out;
@@ -462,6 +463,15 @@ fn run_engine_loop(
 
     let mut last_clock_emit = Instant::now();
     let mut last_spectrum_emit = Instant::now();
+    let mut last_default_dev_check = Instant::now();
+    let mut last_reopen_fail = Instant::now() - Duration::from_secs(10);
+
+    let is_following_default = |dev: &Option<String>| -> bool {
+        dev.as_deref()
+            .map(str::trim)
+            .map(|s| s.is_empty() || s.eq_ignore_ascii_case("default"))
+            .unwrap_or(true)
+    };
 
     let emit_clock = |app: &AppHandle, deck: &AudioDeckDecoder, playing: bool, rate: f32| {
         let _ = app.emit(
@@ -517,6 +527,8 @@ fn run_engine_loop(
                 EngineCmd::Resume => {
                     if paused {
                         paused = false;
+                        // Force immediate default-device check on resume in case Windows output changed while paused
+                        last_default_dev_check = Instant::now() - Duration::from_secs(2);
                         if let Some(ref o) = output {
                             let _ = o.start();
                         }
@@ -799,7 +811,16 @@ fn run_engine_loop(
                                     (pd.source_sr, pd.out_ch, pd.source_bits)
                                 };
 
+                            let default_dev_drifted = is_following_default(&device_id)
+                                && output.as_ref().is_some_and(|o| {
+                                    wasapi_out::WasapiOutput::current_default_device_id()
+                                        .is_some_and(|cur_id| {
+                                            !cur_id.is_empty() && cur_id != o.info.device_id
+                                        })
+                                });
+
                             let need_reopen = device_changed
+                                || default_dev_drifted
                                 || match &output {
                                     None => true,
                                     Some(o) => {
@@ -938,25 +959,174 @@ fn run_engine_loop(
         if cancel.load(Ordering::Relaxed) {
             break;
         }
+
+        // Automatically follow Windows default playback device changes when using "default" output
+        if is_following_default(&device_id)
+            && last_default_dev_check.elapsed() >= Duration::from_millis(500)
+            && last_reopen_fail.elapsed() >= Duration::from_millis(1500)
+        {
+            last_default_dev_check = Instant::now();
+            let drifted = output.as_ref().is_some_and(|o| {
+                wasapi_out::WasapiOutput::current_default_device_id()
+                    .is_some_and(|cur_id| !cur_id.is_empty() && cur_id != o.info.device_id)
+            });
+            if drifted {
+                if let (Some(ref d), Some(ref sp)) = (&active_deck, &active_spec) {
+                    let prev_sr = output.as_ref().map(|o| o.info.sample_rate_hz).unwrap_or(0);
+                    let prev_ch = output.as_ref().map(|o| o.info.channels).unwrap_or(0);
+                    let cur_ms = d.position_ms();
+                    let sr = d.source_sr;
+                    let ch = d.out_ch;
+                    let bits = d.source_bits;
+                    let was_paused = paused;
+                    drop(output.take());
+                    match wasapi_out::WasapiOutput::open(None, requested_mode, sr, ch, bits) {
+                        Ok(new_out) => {
+                            let out_sr = new_out.info.sample_rate_hz;
+                            let out_ch = new_out.info.channels;
+                            if out_sr != prev_sr || out_ch != prev_ch {
+                                preloaded = None;
+                                if let Ok(mut g) = controller().preloaded_track_id.lock() {
+                                    *g = None;
+                                }
+                                outgoing_deck = None;
+                                crossfade = None;
+                                if let Ok(opened) = open_symphonia(sp) {
+                                    if let Ok(rebuilt) = AudioDeckDecoder::from_opened(
+                                        opened,
+                                        sp.track_id.clone(),
+                                        out_sr,
+                                        out_ch,
+                                        sp.cue_start_ms,
+                                        sp.cue_end_ms,
+                                        cur_ms,
+                                    ) {
+                                        active_deck = Some(rebuilt);
+                                    }
+                                }
+                                dsp = Some(DspChain::new(out_sr, out_ch as usize, dsp_cfg.clone()));
+                                stretcher = Some(WsolaStretcher::new(out_sr, out_ch as usize));
+                                stretch_fifo.clear();
+                            }
+                            fade_in_frames_total = ((out_sr as usize) * 8 / 1000).max(64);
+                            fade_in_frames_done = 0;
+                            new_out.prime_silence();
+                            if !was_paused {
+                                let _ = new_out.start();
+                            }
+                            let status = build_status(
+                                true,
+                                requested_mode,
+                                sr,
+                                active_deck
+                                    .as_ref()
+                                    .map(|dk| dk.decoder_label.as_str())
+                                    .unwrap_or("Symphonia 原生解码"),
+                                &dsp_cfg,
+                                &new_out.info,
+                            );
+                            let _ = app.emit("audio-engine-status", status);
+                            output = Some(new_out);
+                        }
+                        Err(_) => {
+                            last_reopen_fail = Instant::now();
+                        }
+                    }
+                } else {
+                    // Idle with stale output handle: drop so next track opens on the new default device
+                    drop(output.take());
+                }
+            }
+        }
+
         if paused || active_deck.is_none() || output.is_none() {
             continue;
         }
 
-        let out_ref = output.as_mut().unwrap();
-        if !out_ref.wait_ready(80) {
-            continue;
-        }
-        let avail_frames = match out_ref.available_frames() {
-            Ok(f) => f as usize,
-            Err(e) => {
-                let _ = app.emit("audio-engine-error", e);
-                active_deck = None;
+        let mut need_device_recover: Option<String> = None;
+        let avail_frames = {
+            let out_ref = output.as_mut().unwrap();
+            if !out_ref.wait_ready(80) {
                 continue;
             }
+            match out_ref.available_frames() {
+                Ok(f) => f as usize,
+                Err(e) => {
+                    need_device_recover = Some(e);
+                    0
+                }
+            }
         };
+
+        if let Some(err_msg) = need_device_recover {
+            if last_reopen_fail.elapsed() >= Duration::from_millis(1500) {
+                if let (Some(ref d), Some(ref sp)) = (&active_deck, &active_spec) {
+                    let prev_sr = output.as_ref().map(|o| o.info.sample_rate_hz).unwrap_or(0);
+                    let prev_ch = output.as_ref().map(|o| o.info.channels).unwrap_or(0);
+                    let cur_ms = d.position_ms();
+                    let sr = d.source_sr;
+                    let ch = d.out_ch;
+                    let bits = d.source_bits;
+                    drop(output.take());
+                    // Fallback to system default device if current endpoint was unplugged/invalidated
+                    match wasapi_out::WasapiOutput::open(None, requested_mode, sr, ch, bits) {
+                        Ok(new_out) => {
+                            let out_sr = new_out.info.sample_rate_hz;
+                            let out_ch = new_out.info.channels;
+                            if out_sr != prev_sr || out_ch != prev_ch {
+                                outgoing_deck = None;
+                                crossfade = None;
+                                if let Ok(opened) = open_symphonia(sp) {
+                                    if let Ok(rebuilt) = AudioDeckDecoder::from_opened(
+                                        opened,
+                                        sp.track_id.clone(),
+                                        out_sr,
+                                        out_ch,
+                                        sp.cue_start_ms,
+                                        sp.cue_end_ms,
+                                        cur_ms,
+                                    ) {
+                                        active_deck = Some(rebuilt);
+                                    }
+                                }
+                                dsp = Some(DspChain::new(out_sr, out_ch as usize, dsp_cfg.clone()));
+                                stretcher = Some(WsolaStretcher::new(out_sr, out_ch as usize));
+                                stretch_fifo.clear();
+                            }
+                            fade_in_frames_total = ((out_sr as usize) * 8 / 1000).max(64);
+                            fade_in_frames_done = 0;
+                            new_out.prime_silence();
+                            let _ = new_out.start();
+                            let status = build_status(
+                                true,
+                                requested_mode,
+                                sr,
+                                active_deck
+                                    .as_ref()
+                                    .map(|dk| dk.decoder_label.as_str())
+                                    .unwrap_or("Symphonia 原生解码"),
+                                &dsp_cfg,
+                                &new_out.info,
+                            );
+                            let _ = app.emit("audio-engine-status", status);
+                            output = Some(new_out);
+                            continue;
+                        }
+                        Err(_) => {
+                            last_reopen_fail = Instant::now();
+                        }
+                    }
+                }
+            }
+            let _ = app.emit("audio-engine-error", err_msg);
+            active_deck = None;
+            continue;
+        }
+
         if avail_frames == 0 {
             continue;
         }
+        let out_ref = output.as_mut().unwrap();
 
         let out_ch = out_ref.info.channels as usize;
         let out_sr = out_ref.info.sample_rate_hz;
@@ -1061,6 +1231,61 @@ fn run_engine_loop(
         }
 
         if let Err(e) = out_ref.write_frames(avail_frames as u32, &mix_buf) {
+            // Trigger immediate device re-open on next tick if endpoint became invalidated
+            if last_reopen_fail.elapsed() >= Duration::from_millis(1500) {
+                drop(output.take());
+                if let (Some(ref d), Some(ref sp)) = (&active_deck, &active_spec) {
+                    let cur_ms = d.position_ms();
+                    let sr = d.source_sr;
+                    let ch = d.out_ch;
+                    let bits = d.source_bits;
+                    if let Ok(new_out) =
+                        wasapi_out::WasapiOutput::open(None, requested_mode, sr, ch, bits)
+                    {
+                        let out_sr = new_out.info.sample_rate_hz;
+                        let out_ch = new_out.info.channels;
+                        if out_sr != d.out_sr || out_ch != d.out_ch {
+                            outgoing_deck = None;
+                            crossfade = None;
+                            if let Ok(opened) = open_symphonia(sp) {
+                                if let Ok(rebuilt) = AudioDeckDecoder::from_opened(
+                                    opened,
+                                    sp.track_id.clone(),
+                                    out_sr,
+                                    out_ch,
+                                    sp.cue_start_ms,
+                                    sp.cue_end_ms,
+                                    cur_ms,
+                                ) {
+                                    active_deck = Some(rebuilt);
+                                }
+                            }
+                            dsp = Some(DspChain::new(out_sr, out_ch as usize, dsp_cfg.clone()));
+                            stretcher = Some(WsolaStretcher::new(out_sr, out_ch as usize));
+                            stretch_fifo.clear();
+                        }
+                        fade_in_frames_total = ((out_sr as usize) * 8 / 1000).max(64);
+                        fade_in_frames_done = 0;
+                        new_out.prime_silence();
+                        let _ = new_out.start();
+                        let status = build_status(
+                            true,
+                            requested_mode,
+                            sr,
+                            active_deck
+                                .as_ref()
+                                .map(|dk| dk.decoder_label.as_str())
+                                .unwrap_or("Symphonia 原生解码"),
+                            &dsp_cfg,
+                            &new_out.info,
+                        );
+                        let _ = app.emit("audio-engine-status", status);
+                        output = Some(new_out);
+                        continue;
+                    }
+                }
+                last_reopen_fail = Instant::now();
+            }
             let _ = app.emit("audio-engine-error", e);
             active_deck = None;
             continue;

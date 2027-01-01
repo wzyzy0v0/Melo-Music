@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Search16Regular } from '@fluentui/react-icons';
+import { ArrowDownload16Regular, Search16Regular } from '@fluentui/react-icons';
 import { lxApi, neteaseApi } from '../../services/api';
 import { audioEngine } from '../../services/audioEngine';
+import { downloadTracksBatch } from '../../services/trackActions';
 import { usePlayerStore } from '../../store/playerStore';
 import type { Track } from '../../types/music';
 import { TrackTable } from '../TrackTable';
@@ -142,27 +143,40 @@ export const SearchView: React.FC = () => {
           ))}
         </div>
 
-        {scope === 'lx' && (
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <span style={{ fontSize: 12, color: 'var(--win-text-tertiary)' }}>平台</span>
-            {(
-              [
-                { id: 'kw', label: '酷我' },
-                { id: 'kg', label: '酷狗' },
-                { id: 'tx', label: 'QQ' },
-              ] as const
-            ).map((p) => (
-              <button
-                key={p.id}
-                className={`win-btn-subtle ${lxPlatform === p.id ? 'active' : ''}`}
-                style={{ height: 28, padding: '0 10px', fontSize: 12 }}
-                onClick={() => handleSwitchLxPlatform(p.id)}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-        )}
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {scope === 'lx' && (
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <span style={{ fontSize: 12, color: 'var(--win-text-tertiary)' }}>平台</span>
+              {(
+                [
+                  { id: 'kw', label: '酷我' },
+                  { id: 'kg', label: '酷狗' },
+                  { id: 'tx', label: 'QQ' },
+                ] as const
+              ).map((p) => (
+                <button
+                  key={p.id}
+                  className={`win-btn-subtle ${lxPlatform === p.id ? 'active' : ''}`}
+                  style={{ height: 28, padding: '0 10px', fontSize: 12 }}
+                  onClick={() => handleSwitchLxPlatform(p.id)}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {scope !== 'local' && currentList.length > 0 && (
+            <button
+              type="button"
+              className="win-btn-subtle"
+              style={{ height: 28, padding: '0 10px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              onClick={() => downloadTracksBatch(currentList)}
+            >
+              <ArrowDownload16Regular />
+              <span>批量下载 ({currentList.length})</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <TrackTable tracks={currentList} emptyText={loading ? '搜索中…' : '输入关键词开始跨源检索'} />

@@ -18,6 +18,8 @@ import type {
   CloudServerInfo,
   CrossPlaylist,
   DetailTarget,
+  DownloadNameFormat,
+  DownloadQuality,
   DownloadTask,
   ExternalMediaState,
   GlobalHotkeysConfig,
@@ -86,6 +88,12 @@ interface PersistedPrefs {
   likedTrackIds: string[];
   localPlaylists: CrossPlaylist[];
   downloadTasks: DownloadTask[];
+  downloadSubfolderByCollection?: boolean;
+  downloadWithLyrics?: boolean;
+  downloadQuality?: DownloadQuality;
+  downloadConcurrency?: number;
+  downloadNameFormat?: DownloadNameFormat;
+  downloadEmbedMetadata?: boolean;
   pinnedPlaylists: PinnedPlaylist[];
   lastPlayback: LastPlaybackSnapshot | null;
   termsAccepted: boolean;
@@ -720,6 +728,13 @@ export interface PlayerStore {
   likedTrackIds: string[];
   localPlaylists: CrossPlaylist[];
   downloadTasks: DownloadTask[];
+  downloadSubfolderByCollection: boolean;
+  downloadWithLyrics: boolean;
+  downloadQuality: DownloadQuality;
+  downloadConcurrency: number;
+  downloadNameFormat: DownloadNameFormat;
+  downloadEmbedMetadata: boolean;
+  downloadsPaused: boolean;
   pinnedPlaylists: PinnedPlaylist[];
   neteaseProfile: NeteaseProfile | null;
   neteasePlaylists: PlaylistSummary[];
@@ -813,6 +828,13 @@ export interface PlayerStore {
   upsertDownloadTask: (task: DownloadTask) => void;
   removeDownloadTask: (id: string) => void;
   clearCompletedDownloads: () => void;
+  setDownloadSubfolderByCollection: (v: boolean) => void;
+  setDownloadWithLyrics: (v: boolean) => void;
+  setDownloadQuality: (q: DownloadQuality) => void;
+  setDownloadConcurrency: (n: number) => void;
+  setDownloadNameFormat: (fmt: DownloadNameFormat) => void;
+  setDownloadEmbedMetadata: (v: boolean) => void;
+  setDownloadsPaused: (paused: boolean) => void;
   setGithubRepo: (repo: string) => void;
   setSmartCrossfade: (v: boolean) => void;
   setTransitionMode: (m: 'off' | 'crossfade' | 'smart') => void;
@@ -1067,8 +1089,17 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   likedTrackIds: initialPrefs.likedTrackIds ?? [],
   localPlaylists: initialPrefs.localPlaylists ?? [],
   downloadTasks: (initialPrefs.downloadTasks ?? []).map((t) =>
-    t.status === 'downloading' ? { ...t, status: 'error' as const, error: '上次未完成' } : t
+    t.status === 'downloading' || t.status === 'queued'
+      ? { ...t, status: 'error' as const, error: '上次未完成' }
+      : t
   ),
+  downloadSubfolderByCollection: initialPrefs.downloadSubfolderByCollection ?? false,
+  downloadWithLyrics: initialPrefs.downloadWithLyrics ?? false,
+  downloadQuality: initialPrefs.downloadQuality ?? 'follow',
+  downloadConcurrency: Math.min(6, Math.max(1, Number(initialPrefs.downloadConcurrency ?? 3) || 3)),
+  downloadNameFormat: initialPrefs.downloadNameFormat ?? 'artist-title',
+  downloadEmbedMetadata: initialPrefs.downloadEmbedMetadata ?? true,
+  downloadsPaused: false,
   pinnedPlaylists: initialPrefs.pinnedPlaylists ?? [],
   neteaseProfile: initialNcmSidebar.profile,
   neteasePlaylists: initialNcmSidebar.playlists,
@@ -1437,7 +1468,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       const next =
         idx >= 0
           ? s.downloadTasks.map((t, i) => (i === idx ? task : t))
-          : [task, ...s.downloadTasks].slice(0, 120);
+          : [task, ...s.downloadTasks].slice(0, 500);
       savePrefs({ downloadTasks: next });
       return { downloadTasks: next };
     }),
@@ -1449,10 +1480,38 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     }),
   clearCompletedDownloads: () =>
     set((s) => {
-      const next = s.downloadTasks.filter((t) => t.status === 'downloading');
+      const next = s.downloadTasks.filter(
+        (t) => t.status === 'downloading' || t.status === 'queued'
+      );
       savePrefs({ downloadTasks: next });
       return { downloadTasks: next };
     }),
+  setDownloadSubfolderByCollection: (downloadSubfolderByCollection) => {
+    savePrefs({ downloadSubfolderByCollection });
+    set({ downloadSubfolderByCollection });
+  },
+  setDownloadWithLyrics: (downloadWithLyrics) => {
+    savePrefs({ downloadWithLyrics });
+    set({ downloadWithLyrics });
+  },
+  setDownloadQuality: (downloadQuality) => {
+    savePrefs({ downloadQuality });
+    set({ downloadQuality });
+  },
+  setDownloadConcurrency: (n) => {
+    const downloadConcurrency = Math.min(6, Math.max(1, Math.round(n) || 3));
+    savePrefs({ downloadConcurrency });
+    set({ downloadConcurrency });
+  },
+  setDownloadNameFormat: (downloadNameFormat) => {
+    savePrefs({ downloadNameFormat });
+    set({ downloadNameFormat });
+  },
+  setDownloadEmbedMetadata: (downloadEmbedMetadata) => {
+    savePrefs({ downloadEmbedMetadata });
+    set({ downloadEmbedMetadata });
+  },
+  setDownloadsPaused: (downloadsPaused) => set({ downloadsPaused }),
   setGithubRepo: (githubRepo) => {
     savePrefs({ githubRepo });
     set({ githubRepo });

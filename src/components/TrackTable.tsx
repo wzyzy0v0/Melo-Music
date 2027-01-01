@@ -13,7 +13,11 @@ import {
   Play16Filled,
 } from '@fluentui/react-icons';
 import { audioEngine } from '../services/audioEngine';
-import { downloadTrackToLocal, toggleLikeTrack } from '../services/trackActions';
+import {
+  downloadTracksBatch,
+  downloadTrackToLocal,
+  toggleLikeTrack,
+} from '../services/trackActions';
 import { usePlayerStore } from '../store/playerStore';
 import { resolveQualityBadge } from '../utils/quality';
 import type { Track } from '../types/music';
@@ -272,6 +276,7 @@ const TrackRow: React.FC<TrackRowProps> = React.memo(
 interface TrackTableProps {
   tracks: Track[];
   emptyText?: string;
+  collectionName?: string;
   onRemoveTrack?: (track: Track) => void;
   removeLabel?: string;
   onDeleteFile?: (track: Track) => void;
@@ -280,6 +285,7 @@ interface TrackTableProps {
 export const TrackTable: React.FC<TrackTableProps> = ({
   tracks,
   emptyText = '暂无曲目',
+  collectionName,
   onRemoveTrack,
   removeLabel,
   onDeleteFile,
@@ -354,6 +360,22 @@ export const TrackTable: React.FC<TrackTableProps> = ({
     const pl = localPlaylists.find((p) => p.id === pid);
     const added = addTracksToLocalPlaylist(pid, picked);
     showToast(`已添加 ${added} 首到「${pl?.name || '跨源歌单'}」`);
+    setSelectMode(false);
+    setSelectedIds(new Set());
+  };
+
+  const selectedDownloadableCount = useMemo(
+    () => tracks.filter((t) => selectedIds.has(t.id) && t.source !== 'local').length,
+    [tracks, selectedIds]
+  );
+
+  const handleBatchDownload = () => {
+    const picked = tracks.filter((t) => selectedIds.has(t.id) && t.source !== 'local');
+    if (picked.length === 0) {
+      showToast('请先勾选至少一首可下载的在线歌曲');
+      return;
+    }
+    downloadTracksBatch(picked, { collectionName });
     setSelectMode(false);
     setSelectedIds(new Set());
   };
@@ -562,6 +584,15 @@ export const TrackTable: React.FC<TrackTableProps> = ({
             )}
             <Button
               appearance="primary"
+              size="small"
+              icon={<ArrowDownload16Regular />}
+              disabled={selectedDownloadableCount === 0}
+              onClick={handleBatchDownload}
+            >
+              批量下载{selectedDownloadableCount > 0 ? ` (${selectedDownloadableCount})` : ''}
+            </Button>
+            <Button
+              appearance="secondary"
               size="small"
               icon={<AddSquareMultiple16Regular />}
               disabled={selectedIds.size === 0}

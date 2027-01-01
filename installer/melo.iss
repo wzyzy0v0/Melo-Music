@@ -80,6 +80,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "stage\Melo.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "stage\Melo.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "stage\resources\models\*.onnx"; DestDir: "{app}\resources\models"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\Melo.ico"
@@ -91,6 +92,7 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\runtime"
 Type: filesandordirs; Name: "{app}\sidecar"
+Type: filesandordirs; Name: "{app}\resources"
 Type: files; Name: "{app}\Melo.ico"
 Type: dirifempty; Name: "{app}"
 

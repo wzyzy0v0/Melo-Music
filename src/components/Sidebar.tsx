@@ -111,7 +111,10 @@ export const Sidebar: React.FC = () => {
   const localTracks = usePlayerStore((s) => s.localTracks);
   const localPlaylists = usePlayerStore((s) => s.localPlaylists);
   const downloadTasks = usePlayerStore((s) => s.downloadTasks);
-  const activeDownloadsCount = downloadTasks.filter((t) => t.status === 'downloading').length;
+  const downloadsPaused = usePlayerStore((s) => s.downloadsPaused);
+  const activeDownloadsCount = downloadTasks.filter(
+    (t) => t.status === 'downloading' || t.status === 'queued'
+  ).length;
   const cloudServers = usePlayerStore((s) => s.cloudServers);
   const visibleSources = usePlayerStore((s) => s.visibleSources);
   const sidebarOnlineCollapsed = usePlayerStore((s) => s.sidebarOnlineCollapsed);
@@ -601,6 +604,7 @@ export const Sidebar: React.FC = () => {
               id: 'downloads',
               label: '下载管理',
               count: activeDownloadsCount > 0 ? activeDownloadsCount : undefined,
+              badge: downloadsPaused && activeDownloadsCount > 0 ? '暂停' : undefined,
               icon: <ArrowDownload20Regular />,
             },
             true

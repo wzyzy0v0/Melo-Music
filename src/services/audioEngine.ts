@@ -32,6 +32,7 @@ import {
   type AudioSourceSpec,
   type DspConfig,
   type EngineOutputMode,
+  type MeloFluxPlanResult,
   type TrackAdvancedEvent,
   type TransitionPlan,
 } from './audio/rustAudioBridge';
@@ -97,6 +98,13 @@ class MeloAudioEngine {
   private sleepFadeBaseVolume: number | null = null;
   private lastFallbackToastReason = '';
   private urlPrefetchedAt = new Map<string, number>();
+  private preparedTransition: {
+    fromTrackId: string;
+    toTrackId: string;
+    result: MeloFluxPlanResult;
+  } | null = null;
+  private previousTrackRef: Track | null = null;
+  private previousSpecRef: AudioSourceSpec | null = null;
 
   /** Silently pre-resolve playback URL into 5-min cache (search top hits / row hover) */
   prefetchTrackUrl(track: Track) {
@@ -472,7 +480,7 @@ class MeloAudioEngine {
       st.persistPlaybackSnapshot(ev.positionMs);
     }
 
-    // Equal-power crossfade pre-trigger when transitionMode is enabled
+    // Equal-power / MeloFlux ONNX crossfade pre-trigger when transitionMode is enabled
     if (
       ev.isPlaying &&
       curTrack &&
@@ -482,7 +490,17 @@ class MeloAudioEngine {
       st.queue.length > 1 &&
       dur > 0
     ) {
-      const fadeMs = Math.max(1000, Math.round((st.crossfadeSeconds || 4) * 1000));
+      let fadeMs = Math.max(1000, Math.round((st.crossfadeSeconds || 4) * 1000));
+      if (
+        st.transitionMode === 'smart' &&
+        this.preparedTransition &&
+        this.preparedTransition.fromTrackId === curTrack.id
+      ) {
+        fadeMs = Math.max(
+          1200,
+          Math.min(18000, this.preparedTransition.result.plan.durationMs || fadeMs)
+        );
+      }
       const remainingMs = dur - ev.positionMs;
       const triggerKey = `${curTrack.id}_${this.playSeq}`;
       if (
@@ -811,6 +829,42 @@ class MeloAudioEngine {
               .catch(() => {});
           }
         }
+      } else if (latest.transitionMode === 'smart') {
+        const nextSpec = await resolveNextTrackForPreload(
+          nextTrack,
+          this.buildResolveContext()
+        );
+        if (nextSpec) {
+          this.prefetchedTrackKey = nextTrack.id;
+          const curTrack = latest.currentTrack;
+          if (curTrack) {
+            const sameArtist =
+              Boolean(curTrack.artist && nextTrack.artist) &&
+              curTrack.artist.trim().toLowerCase() === nextTrack.artist.trim().toLowerCase();
+            const planRes = await rustAudioBridge.planMeloFluxTransition({
+              currentSpec: this.currentSpec,
+              nextSpec,
+              currentTrackId: curTrack.id,
+              nextTrackId: nextTrack.id,
+              currentDurationSec: (curTrack.durationMs || latest.durationMs || 210000) / 1000,
+              nextDurationSec: (nextTrack.durationMs || 210000) / 1000,
+              sameArtist,
+              fallbackCrossfadeSec: latest.crossfadeSeconds || 4,
+            });
+            if (planRes) {
+              this.preparedTransition = {
+                fromTrackId: curTrack.id,
+                toTrackId: nextTrack.id,
+                result: planRes,
+              };
+            }
+          }
+          if (latest.audioCacheEnabled && nextSpec.url && nextTrack.source === 'netease' && nextTrack.rawId) {
+            cacheApi
+              .prefetch(`netease:${nextTrack.rawId}:${latest.neteaseQuality}`, nextSpec.url)
+              .catch(() => {});
+          }
+        }
       } else if (latest.audioCacheEnabled && nextTrack.source === 'netease' && nextTrack.rawId) {
         const nextSpec = await resolveNextTrackForPreload(
           nextTrack,
@@ -852,6 +906,8 @@ class MeloAudioEngine {
     this.clearPrefetchTimer();
     this.flushNeteaseScrobble('ui');
     const seq = ++this.playSeq;
+    this.previousTrackRef = this.activeTrackRef;
+    this.previousSpecRef = this.currentSpec;
     this.activeTrackRef = track;
     this.activeTrackPlaySeq = seq;
     this.activeTrackPlayedSec = 0;
@@ -942,12 +998,46 @@ class MeloAudioEngine {
       Boolean(options?.crossfade) &&
       store.transitionMode !== 'off' &&
       resumeMs === 0;
-    const transition: TransitionPlan | null = useCrossfade
+    let transition: TransitionPlan | null = useCrossfade
       ? {
           strategy: 'plainBlend',
           durationMs: Math.max(500, Math.round((store.crossfadeSeconds || 4) * 1000)),
         }
       : null;
+
+    if (useCrossfade && store.transitionMode === 'smart') {
+      const prevTrack = this.previousTrackRef;
+      if (
+        this.preparedTransition &&
+        this.preparedTransition.toTrackId === track.id &&
+        (!prevTrack || this.preparedTransition.fromTrackId === prevTrack.id)
+      ) {
+        transition = this.preparedTransition.result.plan;
+        store.setLastMixStatus(this.preparedTransition.result.summary);
+        this.preparedTransition = null;
+      } else if (prevTrack) {
+        const sameArtist =
+          Boolean(prevTrack.artist && track.artist) &&
+          prevTrack.artist.trim().toLowerCase() === track.artist.trim().toLowerCase();
+        const planned = await Promise.race([
+          rustAudioBridge.planMeloFluxTransition({
+            currentSpec: this.previousSpecRef,
+            nextSpec: null,
+            currentTrackId: prevTrack.id,
+            nextTrackId: track.id,
+            currentDurationSec: (prevTrack.durationMs || 210000) / 1000,
+            nextDurationSec: (track.durationMs || 210000) / 1000,
+            sameArtist,
+            fallbackCrossfadeSec: store.crossfadeSeconds || 4,
+          }),
+          new Promise<null>((r) => window.setTimeout(() => r(null), 900)),
+        ]);
+        if (planned) {
+          transition = planned.plan;
+          store.setLastMixStatus(planned.summary);
+        }
+      }
+    }
 
     const invokeRustPlay = async (resolved: Awaited<ReturnType<typeof resolveTrackSource>>) => {
       if (seq !== this.playSeq) return null;
@@ -968,6 +1058,9 @@ class MeloAudioEngine {
       this.syncEngineStatus(status);
       store.setIsLoadingTrack(false);
       store.setIsPlaying(true);
+      if (usePlayerStore.getState().transitionMode === 'smart') {
+        void rustAudioBridge.analyzeTrackProfile(resolved.spec).catch(() => {});
+      }
       this.scheduleNextTrackPreload();
       return status;
     };
@@ -1689,6 +1782,68 @@ class MeloAudioEngine {
       return;
     }
     await this.startHeartbeatMode();
+  }
+
+  /**
+   * Reorder upcoming queue tracks after currentIndex using FlowRank
+   * (uses flowrank_max.onnx when 512-dim CLAP vectors are available,
+   * otherwise uses the exact rule-teacher scalar formula without feeding zero vectors).
+   */
+  async optimizeQueueWithFlowRank(): Promise<number> {
+    const store = usePlayerStore.getState();
+    const cur = store.currentTrack;
+    const curIdx = store.currentIndex;
+    if (!cur || curIdx < 0 || store.queue.length - curIdx - 1 < 2) {
+      store.showToast('待播队列至少需要 2 首歌曲才可顺滑排序');
+      return 0;
+    }
+
+    const head = store.queue.slice(0, curIdx + 1);
+    const upcoming = store.queue.slice(curIdx + 1);
+    const scored = await rustAudioBridge.rankFlowCandidates({
+      currentTrackId: cur.id,
+      currentArtist: cur.artist,
+      candidates: upcoming.map((t) => ({
+        trackId: t.id,
+        artist: t.artist,
+      })),
+    });
+
+    if (!scored.length) {
+      store.showToast('顺滑排序暂不可用');
+      return 0;
+    }
+
+    const byId = new Map<string, Track[]>();
+    for (const t of upcoming) {
+      const arr = byId.get(t.id) || [];
+      arr.push(t);
+      byId.set(t.id, arr);
+    }
+
+    const reordered: Track[] = [];
+    for (const item of scored) {
+      const bucket = byId.get(item.trackId);
+      if (bucket && bucket.length > 0) {
+        reordered.push(bucket.shift()!);
+      }
+    }
+    for (const rest of byId.values()) {
+      for (const t of rest) reordered.push(t);
+    }
+
+    store.setQueueAndTrack([...head, ...reordered], curIdx);
+    this.prefetchedTrackKey = '';
+    this.preparedTransition = null;
+    this.scheduleNextTrackPreload();
+
+    const usedOnnx = scored.some((s) => s.engine === 'flowrank_onnx');
+    store.showToast(
+      `已按 FlowRank 顺滑重排后续 ${reordered.length} 首（${
+        usedOnnx ? 'ONNX 模型' : '规则老师兜底'
+      }）`
+    );
+    return reordered.length;
   }
 }
 

@@ -44,6 +44,7 @@ import {
 } from '../../services/api';
 import { DEFAULT_GLOBAL_HOTKEYS, usePlayerStore } from '../../store/playerStore';
 import { audioEngine } from '../../services/audioEngine';
+import { rustAudioBridge, type MeloMlStatus } from '../../services/audio/rustAudioBridge';
 import type { AccentColorMode, BackdropMode, GlobalHotkeysConfig } from '../../types/music';
 import { formatKeyboardShortcutEvent } from '../../utils/smartPlaylists';
 import { MeloLogo } from '../MeloLogo';
@@ -258,6 +259,12 @@ export const SettingsView: React.FC = () => {
   const setCacheMaxBytes = usePlayerStore((s) => s.setCacheMaxBytes);
   const audioCacheEnabled = usePlayerStore((s) => s.audioCacheEnabled);
   const setAudioCacheEnabled = usePlayerStore((s) => s.setAudioCacheEnabled);
+  const downloadSubfolderByCollection = usePlayerStore((s) => s.downloadSubfolderByCollection);
+  const setDownloadSubfolderByCollection = usePlayerStore(
+    (s) => s.setDownloadSubfolderByCollection
+  );
+  const downloadWithLyrics = usePlayerStore((s) => s.downloadWithLyrics);
+  const setDownloadWithLyrics = usePlayerStore((s) => s.setDownloadWithLyrics);
   const loudnessNormalization = usePlayerStore((s) => s.loudnessNormalization);
   const setLoudnessNormalization = usePlayerStore((s) => s.setLoudnessNormalization);
   const audioOutputDeviceId = usePlayerStore((s) => s.audioOutputDeviceId);
@@ -283,6 +290,11 @@ export const SettingsView: React.FC = () => {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [checkingAi, setCheckingAi] = useState(false);
   const [aiStatus, setAiStatus] = useState<AutomixAiStatus | null>(null);
+  const [mlStatus, setMlStatus] = useState<MeloMlStatus | null>(null);
+
+  useEffect(() => {
+    rustAudioBridge.getMlStatus().then(setMlStatus).catch(() => {});
+  }, []);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [updateResult, setUpdateResult] = useState<{
     status: 'latest' | 'available' | 'error';
@@ -1038,6 +1050,26 @@ export const SettingsView: React.FC = () => {
                               {lastMixStatus}
                             </span>
                           )}
+                          {mlStatus && (
+                            <span
+                              className={`win-status-pill ${mlStatus.melofluxLoaded ? 'accent' : ''}`}
+                              title={
+                                mlStatus.melofluxLoaded
+                                  ? `MeloFlux: ${mlStatus.melofluxPath || '内置模型'}\nFlowRank: ${
+                                      mlStatus.flowrankLoaded
+                                        ? `${mlStatus.flowrankPath || '内置模型'}（无 CLAP 时走规则老师兜底）`
+                                        : '未加载（规则老师兜底）'
+                                    }`
+                                  : mlStatus.melofluxError || '未加载 ONNX 模型'
+                              }
+                            >
+                              {mlStatus.melofluxLoaded
+                                ? mlStatus.flowrankLoaded
+                                  ? 'MeloFlux · FlowRank ONNX 就绪'
+                                  : 'MeloFlux ONNX 就绪'
+                                : 'ONNX 模型未就绪'}
+                            </span>
+                          )}
                         </div>
                       }
                       description={
@@ -1426,6 +1458,28 @@ export const SettingsView: React.FC = () => {
                   >
                     打开目录
                   </Button>
+                }
+              />
+              <SettingsCard
+                icon={<FolderScanIcon />}
+                title="批量下载按歌单/专辑建子文件夹"
+                description="整张歌单或专辑批量下载时自动按名称归类到子目录"
+                control={
+                  <Switch
+                    checked={downloadSubfolderByCollection}
+                    onChange={(_, d) => setDownloadSubfolderByCollection(d.checked)}
+                  />
+                }
+              />
+              <SettingsCard
+                icon={<TextQuote20Regular />}
+                title="下载歌曲时同时保存 .lrc 歌词"
+                description="音频落盘后自动匹配并保存同名 .lrc 歌词文件"
+                control={
+                  <Switch
+                    checked={downloadWithLyrics}
+                    onChange={(_, d) => setDownloadWithLyrics(d.checked)}
+                  />
                 }
               />
               <SettingsCard

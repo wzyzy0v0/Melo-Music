@@ -17,7 +17,7 @@ const ALLOWED_AUDIO_EXTS: &[&str] = &[
 const ALLOWED_IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp"];
 
 pub struct AccessRegistry {
-    pub download_dir: PathBuf,
+    pub download_dir: RwLock<PathBuf>,
     pub cover_cache_dir: PathBuf,
     pub library_dirs: RwLock<HashSet<PathBuf>>,
     pub library_files: RwLock<HashSet<PathBuf>>,
@@ -30,7 +30,7 @@ pub struct AccessRegistry {
 impl AccessRegistry {
     pub fn new(download_dir: PathBuf, cover_cache_dir: PathBuf) -> Self {
         Self {
-            download_dir,
+            download_dir: RwLock::new(download_dir),
             cover_cache_dir,
             library_dirs: RwLock::new(HashSet::new()),
             library_files: RwLock::new(HashSet::new()),
@@ -42,8 +42,25 @@ impl AccessRegistry {
     }
 
     pub fn canonical_download_dir(&self) -> PathBuf {
-        let _ = std::fs::create_dir_all(&self.download_dir);
-        std::fs::canonicalize(&self.download_dir).unwrap_or_else(|_| self.download_dir.clone())
+        let dir = self.download_dir.read().unwrap().clone();
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::canonicalize(&dir).unwrap_or(dir)
+    }
+
+    pub fn set_download_dir(&self, dir: PathBuf) -> Result<PathBuf, String> {
+        if dir.as_os_str().is_empty() {
+            return Err("下载目录路径不能为空".to_string());
+        }
+        if dir.parent().is_none() {
+            return Err("不能将磁盘根目录设为下载目录".to_string());
+        }
+        std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建下载目录: {}", e))?;
+        let canon = std::fs::canonicalize(&dir).unwrap_or(dir);
+        if !canon.is_dir() {
+            return Err("所选路径不是有效文件夹".to_string());
+        }
+        *self.download_dir.write().unwrap() = canon.clone();
+        Ok(canon)
     }
 
     pub fn replace_library_dirs(&self, dirs: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>) {

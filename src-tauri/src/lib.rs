@@ -73,6 +73,9 @@ struct AppState {
     tray_state: Mutex<TrayMenuState>,
     tray_shown_at: Mutex<Option<std::time::Instant>>,
     mini_restore_bounds: Mutex<Option<(i32, i32, u32, u32)>>,
+    download_cancels: Mutex<
+        std::collections::HashMap<String, std::sync::Arc<(AtomicBool, tokio::sync::Notify)>>,
+    >,
 }
 
 #[cfg(target_os = "windows")]
@@ -749,13 +752,199 @@ async fn write_local_track_tags(
     .map_err(|e| e.to_string())?
 }
 
+fn sanitize_single_path_segment(raw: &str, max_chars: usize) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '\0'..='\x1f' => '_',
+            _ => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.').trim();
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return String::new();
+    }
+    trimmed.chars().take(max_chars).collect()
+}
+
 #[tauri::command]
+async fn cancel_audio_download(state: State<'_, AppState>, task_id: String) -> Result<bool, String> {
+    let token = {
+        let map = state.download_cancels.lock().unwrap();
+        map.get(&task_id).cloned()
+    };
+    if let Some(cancel) = token {
+        cancel.0.store(true, Ordering::SeqCst);
+        cancel.1.notify_waiters();
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+async fn save_downloaded_lyrics(
+    state: State<'_, AppState>,
+    audio_path: String,
+    lrc_content: String,
+) -> Result<String, String> {
+    if lrc_content.trim().is_empty() {
+        return Err("歌词内容为空".to_string());
+    }
+    if lrc_content.len() > security::MAX_TEXT_FILE_BYTES {
+        return Err("歌词内容超出大小上限".to_string());
+    }
+    let raw = PathBuf::from(&audio_path);
+    if raw
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("路径包含非法上层目录引用".to_string());
+    }
+    let canon_audio = std::fs::canonicalize(&raw).map_err(|e| format!("音频文件不存在: {}", e))?;
+    let dl_dir = state.access.canonical_download_dir();
+    if !canon_audio.starts_with(&dl_dir) || !canon_audio.is_file() {
+        return Err("安全限制：仅允许为下载目录内的音频保存歌词".to_string());
+    }
+    let ext = canon_audio
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !security::is_allowed_audio_ext(&ext) {
+        return Err("目标文件不是受支持的音频格式".to_string());
+    }
+    let lrc_path = canon_audio.with_extension("lrc");
+    tokio::fs::write(&lrc_path, lrc_content.as_bytes())
+        .await
+        .map_err(|e| format!("保存歌词文件失败: {}", e))?;
+    Ok(lrc_path.to_string_lossy().to_string())
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadMetadata {
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    cover_url: Option<String>,
+    track_number: Option<u32>,
+    lyrics: Option<String>,
+    embed_metadata: Option<bool>,
+}
+
+fn detect_audio_ext_from_magic(buf: &[u8]) -> Option<&'static str> {
+    if buf.len() >= 4 && &buf[0..4] == b"fLaC" {
+        return Some("flac");
+    }
+    if buf.len() >= 3 && &buf[0..3] == b"ID3" {
+        return Some("mp3");
+    }
+    if buf.len() >= 2 && buf[0] == 0xFF && (buf[1] & 0xE0) == 0xE0 {
+        let layer = (buf[1] >> 1) & 0x03;
+        if layer == 0x01 || layer == 0x02 || layer == 0x03 {
+            return Some("mp3");
+        }
+    }
+    if buf.len() >= 12 && &buf[4..8] == b"ftyp" {
+        return Some("m4a");
+    }
+    if buf.len() >= 4 && &buf[0..4] == b"OggS" {
+        return Some("ogg");
+    }
+    if buf.len() >= 12 && &buf[0..4] == b"RIFF" && &buf[8..12] == b"WAVE" {
+        return Some("wav");
+    }
+    None
+}
+
+fn build_download_candidates(raw_url: &str) -> Vec<(String, Option<&'static str>)> {
+    let primary = audio_engine::source::normalize_netease_cdn_url(raw_url);
+    let referer = audio_engine::source::infer_referer_for_url(&primary);
+    let http_alt = audio_engine::source::netease_http_fallback_url(&primary);
+    let alt_edges = audio_engine::source::netease_alternate_edge_urls(&primary);
+
+    let mut out: Vec<(String, Option<&'static str>)> = Vec::with_capacity(8);
+    let mut push = |u: String, r: Option<&'static str>| {
+        if !out.iter().any(|(eu, er)| eu == &u && *er == r) {
+            out.push((u, r));
+        }
+    };
+
+    push(primary.clone(), referer);
+    if referer.is_some() {
+        push(primary.clone(), None);
+    }
+    if let Some(http_u) = http_alt {
+        push(http_u.clone(), referer);
+        if referer.is_some() {
+            push(http_u, None);
+        }
+    }
+    for edge in alt_edges {
+        push(edge.clone(), referer);
+        if let Some(edge_http) = audio_engine::source::netease_http_fallback_url(&edge) {
+            push(edge_http, referer);
+        }
+    }
+    out
+}
+
+fn deterministic_part_path(target_dir: &std::path::Path, final_name: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(final_name.as_bytes());
+    let digest = hex::encode(hasher.finalize());
+    target_dir.join(format!(".melo-dl-{}.part", &digest[..16]))
+}
+
+async fn fetch_cover_bytes_for_tag(cover_url: &str) -> Option<Vec<u8>> {
+    let trimmed = cover_url.trim();
+    if trimmed.is_empty() || (!trimmed.starts_with("http://") && !trimmed.starts_with("https://")) {
+        return None;
+    }
+    let mut headers = reqwest::header::HeaderMap::new();
+    if let Some(r) = audio_engine::source::infer_referer_for_url(trimmed) {
+        if let Ok(hv) = reqwest::header::HeaderValue::from_str(r) {
+            headers.insert(reqwest::header::REFERER, hv);
+        }
+    }
+    let resp = security::safe_get_following_redirects_with_headers(
+        trimmed,
+        false,
+        std::time::Duration::from_secs(15),
+        if headers.is_empty() {
+            None
+        } else {
+            Some(&headers)
+        },
+    )
+    .await
+    .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    if resp.content_length().unwrap_or(0) > 5 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok()?;
+    if bytes.len() <= 256 || bytes.len() > 5 * 1024 * 1024 {
+        return None;
+    }
+    Some(bytes.to_vec())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn download_audio_file(
     app: AppHandle,
     state: State<'_, AppState>,
     task_id: Option<String>,
     url: String,
     filename: String,
+    subfolder: Option<String>,
+    skip_existing: Option<bool>,
+    metadata: Option<DownloadMetadata>,
 ) -> Result<String, String> {
     use tokio::io::AsyncWriteExt;
 
@@ -764,14 +953,27 @@ async fn download_audio_file(
         .await
         .map_err(|e| e.to_string())?;
 
-    let safe_name: String = filename
-        .chars()
-        .map(|c| match c {
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
-            _ => c,
-        })
-        .collect();
-    let safe_name = safe_name.trim().trim_matches('.').to_string();
+    let target_dir = if let Some(raw_sub) = subfolder {
+        let safe_sub = sanitize_single_path_segment(&raw_sub, 80);
+        if safe_sub.is_empty() {
+            music_dir.clone()
+        } else {
+            let sub_path = music_dir.join(&safe_sub);
+            tokio::fs::create_dir_all(&sub_path)
+                .await
+                .map_err(|e| format!("创建下载子目录失败: {}", e))?;
+            let canon_sub = std::fs::canonicalize(&sub_path)
+                .map_err(|e| format!("校验下载子目录失败: {}", e))?;
+            if !canon_sub.starts_with(&music_dir) {
+                return Err("安全限制：下载子目录越界".to_string());
+            }
+            canon_sub
+        }
+    } else {
+        music_dir.clone()
+    };
+
+    let safe_name = sanitize_single_path_segment(&filename, 160);
     let final_name = if safe_name.is_empty() {
         "track.mp3".to_string()
     } else {
@@ -779,31 +981,157 @@ async fn download_audio_file(
     };
 
     // Strict audio extension allowlist (reject .exe, .bat, .ps1, etc.)
-    let ext = PathBuf::from(&final_name)
+    let req_ext = PathBuf::from(&final_name)
         .extension()
         .and_then(|e| e.to_str())
         .map(|s| s.to_ascii_lowercase())
         .unwrap_or_default();
-    if !security::is_allowed_audio_ext(&ext) {
-        return Err(format!("安全限制：拒绝下载非音频扩展名 (.{})", ext));
+    if !security::is_allowed_audio_ext(&req_ext) {
+        return Err(format!("安全限制：拒绝下载非音频扩展名 (.{})", req_ext));
     }
 
-    let target = security::unique_non_overwriting_path(&music_dir, &final_name);
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
+    if skip_existing.unwrap_or(false) {
+        let direct_target = target_dir.join(&final_name);
+        if let Ok(meta) = tokio::fs::metadata(&direct_target).await {
+            if meta.is_file() && meta.len() > 1024 {
+                if let Some(ref tid) = task_id {
+                    let _ = app.emit(
+                        "download-progress",
+                        serde_json::json!({
+                            "taskId": tid,
+                            "downloadedBytes": meta.len(),
+                            "totalBytes": meta.len(),
+                            "percent": 100,
+                        }),
+                    );
+                }
+                return Ok(direct_target.to_string_lossy().to_string());
+            }
+        }
+    }
+
+    let cancel_token = std::sync::Arc::new((AtomicBool::new(false), tokio::sync::Notify::new()));
+    if let Some(ref tid) = task_id {
+        let mut map = state.download_cancels.lock().unwrap();
+        map.insert(tid.clone(), cancel_token.clone());
+    }
+    struct CancelGuard<'a> {
+        state: &'a AppState,
+        task_id: Option<String>,
+    }
+    impl<'a> Drop for CancelGuard<'a> {
+        fn drop(&mut self) {
+            if let Some(ref tid) = self.task_id {
+                if let Ok(mut map) = self.state.download_cancels.lock() {
+                    map.remove(tid);
+                }
+            }
+        }
+    }
+    let _cancel_guard = CancelGuard {
+        state: &state,
+        task_id: task_id.clone(),
+    };
+
+    let part_path = deterministic_part_path(&target_dir, &final_name);
+    let existing_part_len = tokio::fs::metadata(&part_path)
+        .await
+        .ok()
+        .filter(|m| m.is_file() && m.len() > 0 && m.len() < security::MAX_AUDIO_DOWNLOAD_BYTES)
+        .map(|m| m.len())
         .unwrap_or(0);
-    let part_path = music_dir.join(format!(".melo-dl-{}.part", nonce));
 
-    let mut resp = security::safe_get_following_redirects(
-        &url,
-        false,
-        std::time::Duration::from_secs(180),
-    )
-    .await?;
-    if !resp.status().is_success() {
-        return Err(format!("下载失败: HTTP {}", resp.status()));
+    if cancel_token.0.load(Ordering::SeqCst) {
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err("已取消下载".to_string());
     }
+
+    let candidates = build_download_candidates(&url);
+    let mut last_err = String::from("下载请求失败");
+    let mut chosen_resp: Option<reqwest::Response> = None;
+
+    'outer: for (cand_url, referer) in &candidates {
+        for attempt in 0..2u8 {
+            if cancel_token.0.load(Ordering::SeqCst) {
+                let _ = tokio::fs::remove_file(&part_path).await;
+                return Err("已取消下载".to_string());
+            }
+
+            let mut headers = reqwest::header::HeaderMap::new();
+            if let Some(r) = referer {
+                if let Ok(hv) = reqwest::header::HeaderValue::from_str(r) {
+                    headers.insert(reqwest::header::REFERER, hv);
+                }
+            }
+            if existing_part_len > 0 {
+                if let Ok(hv) =
+                    reqwest::header::HeaderValue::from_str(&format!("bytes={}-", existing_part_len))
+                {
+                    headers.insert(reqwest::header::RANGE, hv);
+                }
+            }
+
+            let resp_res = tokio::select! {
+                res = security::safe_get_following_redirects_with_headers(
+                    cand_url,
+                    false,
+                    std::time::Duration::from_secs(180),
+                    if headers.is_empty() { None } else { Some(&headers) },
+                ) => res,
+                _ = cancel_token.1.notified() => {
+                    let _ = tokio::fs::remove_file(&part_path).await;
+                    return Err("已取消下载".to_string());
+                }
+            };
+
+            match resp_res {
+                Ok(resp) => {
+                    let status = resp.status();
+                    if status.is_success() {
+                        chosen_resp = Some(resp);
+                        break 'outer;
+                    }
+                    if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && existing_part_len > 0 {
+                        let _ = tokio::fs::remove_file(&part_path).await;
+                        last_err = "断点续传偏移无效，请重试".to_string();
+                        break;
+                    }
+                    last_err = format!("下载失败: HTTP {}", status.as_u16());
+                    if (status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error())
+                        && attempt == 0
+                    {
+                        let backoff = std::time::Duration::from_millis(800);
+                        tokio::select! {
+                            _ = tokio::time::sleep(backoff) => {},
+                            _ = cancel_token.1.notified() => {
+                                let _ = tokio::fs::remove_file(&part_path).await;
+                                return Err("已取消下载".to_string());
+                            }
+                        }
+                        continue;
+                    }
+                    break;
+                }
+                Err(e) => {
+                    last_err = e;
+                    if attempt == 0 {
+                        let backoff = std::time::Duration::from_millis(500);
+                        tokio::select! {
+                            _ = tokio::time::sleep(backoff) => {},
+                            _ = cancel_token.1.notified() => {
+                                let _ = tokio::fs::remove_file(&part_path).await;
+                                return Err("已取消下载".to_string());
+                            }
+                        }
+                        continue;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    let mut resp = chosen_resp.ok_or(last_err)?;
 
     if let Some(ct) = resp
         .headers()
@@ -820,25 +1148,53 @@ async fn download_audio_file(
         }
     }
 
-    let total_bytes = resp.content_length().unwrap_or(0);
+    let is_resuming = existing_part_len > 0 && resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    let remaining_len = resp.content_length().unwrap_or(0);
+    let total_bytes = if is_resuming && remaining_len > 0 {
+        existing_part_len.saturating_add(remaining_len)
+    } else {
+        remaining_len
+    };
     if total_bytes > security::MAX_AUDIO_DOWNLOAD_BYTES {
         return Err("音频文件超出单文件大小上限 (500 MB)".to_string());
     }
 
-    let mut file = tokio::fs::File::create(&part_path)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut downloaded: u64 = 0;
-    let mut first_chunk_checked = false;
+    let mut file = if is_resuming {
+        tokio::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&part_path)
+            .await
+            .map_err(|e| e.to_string())?
+    } else {
+        tokio::fs::File::create(&part_path)
+            .await
+            .map_err(|e| e.to_string())?
+    };
+
+    let mut downloaded: u64 = if is_resuming { existing_part_len } else { 0 };
+    let mut first_chunk_checked = is_resuming;
+    let mut detected_ext: Option<&'static str> = None;
     let mut last_emit = std::time::Instant::now() - std::time::Duration::from_millis(200);
 
     let download_result: Result<(), String> = async {
-        while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        loop {
+            if cancel_token.0.load(Ordering::SeqCst) {
+                return Err("已取消下载".to_string());
+            }
+            let next_chunk = tokio::select! {
+                chunk = resp.chunk() => chunk.map_err(|e| e.to_string())?,
+                _ = cancel_token.1.notified() => return Err("已取消下载".to_string()),
+            };
+            let Some(chunk) = next_chunk else {
+                break;
+            };
             if !first_chunk_checked && !chunk.is_empty() {
                 first_chunk_checked = true;
                 if security::looks_like_html_or_executable(&chunk) {
                     return Err("检测到非音频内容（HTML 或可执行文件头），已中止下载".to_string());
                 }
+                detected_ext = detect_audio_ext_from_magic(&chunk);
             }
             downloaded += chunk.len() as u64;
             if downloaded > security::MAX_AUDIO_DOWNLOAD_BYTES {
@@ -875,13 +1231,73 @@ async fn download_audio_file(
 
     drop(file);
     if let Err(err) = download_result {
-        let _ = tokio::fs::remove_file(&part_path).await;
+        // Explicit cancel or invalid content removes .part; transient network errors keep .part for resume
+        let should_cleanup = cancel_token.0.load(Ordering::SeqCst)
+            || err.contains("已取消下载")
+            || err.contains("非音频内容")
+            || err.contains("超出上限")
+            || err.contains("响应为空");
+        if should_cleanup {
+            let _ = tokio::fs::remove_file(&part_path).await;
+        }
         return Err(err);
     }
 
+    // If resumed, inspect the beginning of the completed .part file for magic-byte extension correction
+    if detected_ext.is_none() {
+        if let Ok(mut f) = tokio::fs::File::open(&part_path).await {
+            use tokio::io::AsyncReadExt;
+            let mut head = [0u8; 16];
+            if let Ok(n) = f.read(&mut head).await {
+                detected_ext = detect_audio_ext_from_magic(&head[..n]);
+            }
+        }
+    }
+
+    let resolved_name = if let Some(real_ext) = detected_ext {
+        if real_ext != req_ext && security::is_allowed_audio_ext(real_ext) {
+            let stem = PathBuf::from(&final_name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("track")
+                .to_string();
+            format!("{}.{}", stem, real_ext)
+        } else {
+            final_name
+        }
+    } else {
+        final_name
+    };
+
+    let target = security::unique_non_overwriting_path(&target_dir, &resolved_name);
     if let Err(e) = tokio::fs::rename(&part_path, &target).await {
         let _ = tokio::fs::remove_file(&part_path).await;
         return Err(format!("保存音频文件失败: {}", e));
+    }
+
+    // Optionally embed audio metadata tags & cover art (best-effort; never fails the download)
+    if let Some(meta) = metadata {
+        if meta.embed_metadata.unwrap_or(true) {
+            let cover_bytes = match meta.cover_url.as_deref() {
+                Some(cu) if !cu.trim().is_empty() => fetch_cover_bytes_for_tag(cu).await,
+                _ => None,
+            };
+            let target_for_tag = target.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Err(e) = local_library::embed_downloaded_tags(
+                    &target_for_tag,
+                    meta.title.as_deref(),
+                    meta.artist.as_deref(),
+                    meta.album.as_deref(),
+                    meta.track_number,
+                    meta.lyrics.as_deref(),
+                    cover_bytes,
+                ) {
+                    log::warn!("embed_downloaded_tags skipped for {:?}: {}", target_for_tag, e);
+                }
+            })
+            .await;
+        }
     }
 
     if let Some(ref tid) = task_id {
@@ -1005,10 +1421,8 @@ fn reveal_in_explorer(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn open_download_folder() -> Result<String, String> {
-    let music_dir = std::env::var("USERPROFILE")
-        .map(|p| PathBuf::from(p).join("Music").join("MeloMusic"))
-        .unwrap_or_else(|_| std::env::temp_dir().join("MeloMusic"));
+fn open_download_folder(state: State<'_, AppState>) -> Result<String, String> {
+    let music_dir = state.access.canonical_download_dir();
     let _ = std::fs::create_dir_all(&music_dir);
     #[cfg(target_os = "windows")]
     {
@@ -1021,7 +1435,32 @@ fn open_download_folder() -> Result<String, String> {
 }
 
 #[tauri::command]
-fn get_cache_info(app: AppHandle) -> Result<serde_json::Value, String> {
+fn set_download_dir(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    dir: String,
+) -> Result<String, String> {
+    let trimmed = dir.trim();
+    if trimmed.is_empty() {
+        return Err("下载目录不能为空".to_string());
+    }
+    let canon = state.access.set_download_dir(PathBuf::from(trimmed))?;
+    let _ = app.asset_protocol_scope().allow_directory(&canon, true);
+
+    let app_data_dir = app
+        .path()
+        .app_local_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("Melo"));
+    let _ = std::fs::create_dir_all(&app_data_dir);
+    let _ = std::fs::write(
+        app_data_dir.join("download_dir.txt"),
+        canon.to_string_lossy().as_bytes(),
+    );
+    Ok(canon.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn get_cache_info(app: AppHandle, state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     let app_data_dir = app
         .path()
         .app_local_data_dir()
@@ -1039,9 +1478,7 @@ fn get_cache_info(app: AppHandle) -> Result<serde_json::Value, String> {
             }
         }
     }
-    let download_dir = std::env::var("USERPROFILE")
-        .map(|p| PathBuf::from(p).join("Music").join("MeloMusic"))
-        .unwrap_or_else(|_| std::env::temp_dir().join("MeloMusic"));
+    let download_dir = state.access.canonical_download_dir();
     Ok(serde_json::json!({
         "cacheBytes": total_bytes,
         "cacheFiles": file_count,
@@ -1425,6 +1862,80 @@ fn audio_engine_preload_next(spec: audio_engine::source::AudioSourceSpec) {
 }
 
 #[tauri::command]
+async fn audio_ml_status() -> Result<audio_engine::melo_ml::MeloMlStatus, String> {
+    tauri::async_runtime::spawn_blocking(audio_engine::melo_ml::get_status)
+        .await
+        .map_err(|e| format!("读取模型状态异常: {e}"))
+}
+
+#[tauri::command]
+async fn audio_ml_analyze_track(
+    spec: audio_engine::source::AudioSourceSpec,
+) -> Result<audio_engine::melo_ml::TrackAcousticProfile, String> {
+    tauri::async_runtime::spawn_blocking(move || audio_engine::melo_ml::analyze_track_profile(&spec))
+        .await
+        .map_err(|e| format!("音频特征分析异常: {e}"))?
+}
+
+#[tauri::command]
+async fn audio_ml_plan_transition(
+    current_spec: Option<audio_engine::source::AudioSourceSpec>,
+    next_spec: Option<audio_engine::source::AudioSourceSpec>,
+    current_track_id: String,
+    next_track_id: String,
+    current_duration_sec: Option<f32>,
+    next_duration_sec: Option<f32>,
+    same_artist: bool,
+    fallback_crossfade_sec: Option<f32>,
+) -> Result<audio_engine::melo_ml::MeloFluxPlanResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let prof_a = audio_engine::melo_ml::get_cached_profile(&current_track_id)
+            .or_else(|| {
+                current_spec
+                    .as_ref()
+                    .and_then(|s| audio_engine::melo_ml::analyze_track_profile(s).ok())
+            })
+            .unwrap_or_else(|| {
+                audio_engine::melo_ml::TrackAcousticProfile::fallback(
+                    current_track_id,
+                    current_duration_sec.unwrap_or(210.0),
+                )
+            });
+
+        let prof_b = audio_engine::melo_ml::get_cached_profile(&next_track_id)
+            .or_else(|| {
+                next_spec
+                    .as_ref()
+                    .and_then(|s| audio_engine::melo_ml::analyze_track_profile(s).ok())
+            })
+            .unwrap_or_else(|| {
+                audio_engine::melo_ml::TrackAcousticProfile::fallback(
+                    next_track_id,
+                    next_duration_sec.unwrap_or(210.0),
+                )
+            });
+
+        audio_engine::melo_ml::plan_meloflux_transition(
+            &prof_a,
+            &prof_b,
+            same_artist,
+            fallback_crossfade_sec.unwrap_or(4.0),
+        )
+    })
+    .await
+    .map_err(|e| format!("MeloFlux 过渡规划异常: {e}"))
+}
+
+#[tauri::command]
+async fn audio_ml_rank_flow(
+    req: audio_engine::melo_ml::FlowRankRequest,
+) -> Result<Vec<audio_engine::melo_ml::FlowRankScoredItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || audio_engine::melo_ml::rank_flow_candidates(&req))
+        .await
+        .map_err(|e| format!("FlowRank 排序异常: {e}"))
+}
+
+#[tauri::command]
 fn audio_engine_pause() {
     audio_engine::controller().pause();
 }
@@ -1611,9 +2122,14 @@ pub fn run() {
             let sidecar = SidecarManager::spawn(&app_data_dir);
             let smtc_cache = app_data_dir.join("smtc_covers");
             let local_cover_cache = app_data_dir.join("local_covers");
-            let download_dir = std::env::var("USERPROFILE")
+            let default_download_dir = std::env::var("USERPROFILE")
                 .map(|p| PathBuf::from(p).join("Music").join("MeloMusic"))
                 .unwrap_or_else(|_| std::env::temp_dir().join("MeloMusic"));
+            let download_dir = std::fs::read_to_string(app_data_dir.join("download_dir.txt"))
+                .ok()
+                .map(|s| PathBuf::from(s.trim()))
+                .filter(|p| !p.as_os_str().is_empty() && p.parent().is_some())
+                .unwrap_or(default_download_dir);
             let _ = std::fs::create_dir_all(&local_cover_cache);
             let _ = std::fs::create_dir_all(&download_dir);
             // Minimal assetProtocol grants: only cover cache & download folder (never app_data_dir credentials)
@@ -1688,6 +2204,7 @@ pub fn run() {
                 }),
                 tray_shown_at: Mutex::new(None),
                 mini_restore_bounds: Mutex::new(None),
+                download_cancels: Mutex::new(std::collections::HashMap::new()),
             });
 
             #[cfg(target_os = "windows")]
@@ -1801,6 +2318,10 @@ pub fn run() {
             probe_wasapi_exclusive,
             audio_engine_play,
             audio_engine_preload_next,
+            audio_ml_status,
+            audio_ml_analyze_track,
+            audio_ml_plan_transition,
+            audio_ml_rank_flow,
             audio_engine_pause,
             audio_engine_resume,
             audio_engine_seek,
@@ -1840,9 +2361,12 @@ pub fn run() {
             get_local_lyrics,
             write_local_track_tags,
             download_audio_file,
+            cancel_audio_download,
+            save_downloaded_lyrics,
             download_and_verify_installer,
             reveal_in_explorer,
             open_download_folder,
+            set_download_dir,
             get_cache_info,
             clear_cover_cache,
             prune_cover_cache,
@@ -1862,4 +2386,47 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Melo");
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+
+    #[test]
+    fn detects_audio_magic_bytes() {
+        assert_eq!(detect_audio_ext_from_magic(b"fLaC\x00\x00\x00\x22"), Some("flac"));
+        assert_eq!(detect_audio_ext_from_magic(b"ID3\x04\x00"), Some("mp3"));
+        assert_eq!(detect_audio_ext_from_magic(&[0xFF, 0xFB, 0x90, 0x00]), Some("mp3"));
+        assert_eq!(
+            detect_audio_ext_from_magic(b"\x00\x00\x00\x18ftypM4A "),
+            Some("m4a")
+        );
+        assert_eq!(detect_audio_ext_from_magic(b"OggS\x00\x02"), Some("ogg"));
+        assert_eq!(
+            detect_audio_ext_from_magic(b"RIFF\x24\x00\x00\x00WAVEfmt "),
+            Some("wav")
+        );
+        assert_eq!(detect_audio_ext_from_magic(b"<html>nope"), None);
+    }
+
+    #[test]
+    fn builds_netease_edge_rewrite_and_fallback_candidates() {
+        let cands = build_download_candidates("https://m804.music.126.net/abc/song.flac?k=1");
+        assert!(!cands.is_empty());
+        assert_eq!(cands[0].0, "https://m801.music.126.net/abc/song.flac?k=1");
+        assert_eq!(cands[0].1, Some("https://music.163.com/"));
+        assert!(cands.iter().any(|(u, _)| u == "http://m801.music.126.net/abc/song.flac?k=1"));
+        assert!(cands.iter().any(|(u, _)| u == "https://m701.music.126.net/abc/song.flac?k=1"));
+    }
+
+    #[test]
+    fn deterministic_part_path_is_stable() {
+        let dir = PathBuf::from("C:\\tmp");
+        let a = deterministic_part_path(&dir, "Artist - Song.flac");
+        let b = deterministic_part_path(&dir, "Artist - Song.flac");
+        let c = deterministic_part_path(&dir, "Artist - Other.flac");
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert!(a.to_string_lossy().ends_with(".part"));
+    }
 }

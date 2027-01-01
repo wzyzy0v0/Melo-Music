@@ -1,6 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Button } from '@fluentui/react-components';
-import { Dismiss16Regular, MusicNote220Regular } from '@fluentui/react-icons';
+import {
+  ArrowSortDownLines20Regular,
+  Dismiss16Regular,
+  MusicNote220Regular,
+} from '@fluentui/react-icons';
 import { audioEngine } from '../services/audioEngine';
 import { usePlayerStore } from '../store/playerStore';
 
@@ -8,12 +12,26 @@ export const QueueDrawer: React.FC = () => {
   const queueDrawerOpen = usePlayerStore((s) => s.queueDrawerOpen);
   const setQueueDrawerOpen = usePlayerStore((s) => s.setQueueDrawerOpen);
   const queue = usePlayerStore((s) => s.queue);
+  const currentIndex = usePlayerStore((s) => s.currentIndex);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const removeTrackFromQueue = usePlayerStore((s) => s.removeTrackFromQueue);
   const openContextMenu = usePlayerStore((s) => s.openContextMenu);
   const showToast = usePlayerStore((s) => s.showToast);
+  const [ranking, setRanking] = useState(false);
 
   if (!queueDrawerOpen) return null;
+
+  const canRankUpcoming = currentIndex >= 0 && queue.length - currentIndex - 1 >= 2;
+
+  const handleFlowRank = async () => {
+    if (ranking) return;
+    setRanking(true);
+    try {
+      await audioEngine.optimizeQueueWithFlowRank();
+    } finally {
+      setRanking(false);
+    }
+  };
 
   return (
     <aside className="win-queue-drawer">
@@ -22,16 +40,31 @@ export const QueueDrawer: React.FC = () => {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          gap: 8,
           marginBottom: 12,
         }}
       >
         <div style={{ fontWeight: 600, fontSize: 15 }}>播放队列 ({queue.length})</div>
-        <Button
-          appearance="subtle"
-          size="small"
-          icon={<Dismiss16Regular />}
-          onClick={() => setQueueDrawerOpen(false)}
-        />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {canRankUpcoming && (
+            <Button
+              appearance="subtle"
+              size="small"
+              icon={<ArrowSortDownLines20Regular />}
+              disabled={ranking}
+              title="按 FlowRank 顺滑度重排后续待播歌曲"
+              onClick={handleFlowRank}
+            >
+              {ranking ? '排序中…' : '顺滑排序'}
+            </Button>
+          )}
+          <Button
+            appearance="subtle"
+            size="small"
+            icon={<Dismiss16Regular />}
+            onClick={() => setQueueDrawerOpen(false)}
+          />
+        </div>
       </div>
 
       <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>

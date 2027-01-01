@@ -21,6 +21,7 @@ import {
 import { save } from '@tauri-apps/plugin-dialog';
 import { isTauri, neteaseApi, pickTextFileForWriteNative, playlistImportApi, writeTextFileNative } from '../../services/api';
 import { audioEngine } from '../../services/audioEngine';
+import { downloadTracksBatch } from '../../services/trackActions';
 import { usePlayerStore } from '../../store/playerStore';
 import type { CrossPlaylist, SmartPlaylistRule, Track } from '../../types/music';
 import { buildM3u8Content, evaluateSmartPlaylist } from '../../utils/smartPlaylists';
@@ -522,6 +523,18 @@ export const CrossPlaylistsView: React.FC = () => {
                 <button
                   style={pillBtnStyle}
                   disabled={selectedPlaylist.tracks.length === 0}
+                  onClick={() =>
+                    downloadTracksBatch(selectedPlaylist.tracks, {
+                      collectionName: selectedPlaylist.name,
+                    })
+                  }
+                >
+                  <ArrowDownload20Regular />
+                  <span>下载全部</span>
+                </button>
+                <button
+                  style={pillBtnStyle}
+                  disabled={selectedPlaylist.tracks.length === 0}
                   title="导出 M3U8 歌单文件"
                   onClick={() => handleExportM3u8(selectedPlaylist.name, selectedPlaylist.tracks)}
                 >
@@ -556,6 +569,7 @@ export const CrossPlaylistsView: React.FC = () => {
 
         <TrackTable
           tracks={selectedPlaylist.tracks}
+          collectionName={selectedPlaylist.name}
           emptyText="歌单里还没有歌曲，可以在任意页面右键歌曲添加到这里。"
           removeLabel="从歌单移出"
           onRemoveTrack={(track) => removeTrackFromLocalPlaylist(selectedPlaylist.id, track.id)}

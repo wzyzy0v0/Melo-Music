@@ -299,13 +299,53 @@ export async function writeLocalTrackTags(payload: {
   };
 }
 
+export interface DownloadAudioMetadata {
+  title?: string;
+  artist?: string;
+  album?: string;
+  coverUrl?: string;
+  trackNumber?: number;
+  lyrics?: string;
+  embedMetadata?: boolean;
+}
+
 export async function downloadAudioFile(
   url: string,
   filename: string,
-  taskId?: string
+  taskId?: string,
+  options?: {
+    subfolder?: string;
+    skipExisting?: boolean;
+    metadata?: DownloadAudioMetadata;
+  }
 ): Promise<string> {
   if (!isTauri()) throw new Error('仅桌面端支持下载到本地');
-  return invoke<string>('download_audio_file', { url, filename, taskId: taskId || null });
+  return invoke<string>('download_audio_file', {
+    url,
+    filename,
+    taskId: taskId || null,
+    subfolder: options?.subfolder || null,
+    skipExisting: options?.skipExisting ?? false,
+    metadata: options?.metadata || null,
+  });
+}
+
+export async function setDownloadDir(dir: string): Promise<string> {
+  if (!isTauri()) throw new Error('仅桌面端支持更改下载目录');
+  return invoke<string>('set_download_dir', { dir });
+}
+
+export async function cancelAudioDownload(taskId: string): Promise<boolean> {
+  if (!isTauri()) return false;
+  return invoke<boolean>('cancel_audio_download', { taskId });
+}
+
+export async function saveDownloadedLyrics(
+  audioPath: string,
+  lrcContent: string
+): Promise<string> {
+  if (!isTauri()) throw new Error('仅桌面端支持保存歌词');
+  return invoke<string>('save_downloaded_lyrics', { audioPath, lrcContent });
 }
 
 export async function revealInExplorer(path: string): Promise<void> {

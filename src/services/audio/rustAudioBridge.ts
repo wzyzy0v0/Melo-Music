@@ -17,6 +17,79 @@ export interface TransitionPlan {
   durationMs: number;
   tempoRatio?: number | null;
   bassSwapHz?: number | null;
+  platform?: number | null;
+  echoSend?: number | null;
+}
+
+export interface MeloMlStatus {
+  melofluxLoaded: boolean;
+  melofluxPath?: string | null;
+  melofluxError?: string | null;
+  flowrankLoaded: boolean;
+  flowrankPath?: string | null;
+  flowrankError?: string | null;
+  flowrankMode: string;
+}
+
+export interface TrackAcousticProfile {
+  trackId: string;
+  durationSec: number;
+  bpm: number;
+  bpmConfidence: number;
+  keyPc: number;
+  keyIsMinor: boolean;
+  keyKnown: boolean;
+  lufs: number;
+  introSec: number;
+  outroCueSec: number;
+  silenceBeats: number;
+  endingDecay: number;
+  endingCut: number;
+  endingFull: number;
+  inFull: number;
+  vocalTail: number;
+  vocalHead: number;
+  drumTail: number;
+  drumHead: number;
+  bassTail: number;
+  bassHead: number;
+  energyTail: number;
+  energyHead: number;
+}
+
+export interface MeloFluxPlanResult {
+  plan: TransitionPlan;
+  strategyProbs: [number, number, number, number];
+  confidence: number;
+  engine: string;
+  summary: string;
+}
+
+export interface FlowRankCandidateInput {
+  trackId: string;
+  artist?: string | null;
+  profile?: TrackAcousticProfile | null;
+  clapEmb?: number[] | null;
+  clapHead?: number[] | null;
+}
+
+export interface FlowRankRequest {
+  currentTrackId: string;
+  currentArtist?: string | null;
+  currentProfile?: TrackAcousticProfile | null;
+  currentClapEmb?: number[] | null;
+  currentClapTail?: number[] | null;
+  candidates: FlowRankCandidateInput[];
+}
+
+export interface FlowRankScoredItem {
+  trackId: string;
+  score: number;
+  engine: string;
+  tempoScore: number;
+  keyScore: number;
+  energyScore: number;
+  sameArtist: boolean;
 }
 
 export interface AbLoopRange {
@@ -405,6 +478,60 @@ class RustAudioBridge {
   async extractWaveform(spec: AudioSourceSpec, bins = 96): Promise<number[]> {
     if (!isTauri()) return [];
     return invoke<number[]>('audio_engine_extract_waveform', { spec, bins });
+  }
+
+  async getMlStatus(): Promise<MeloMlStatus | null> {
+    if (!isTauri()) return null;
+    try {
+      return await invoke<MeloMlStatus>('audio_ml_status');
+    } catch {
+      return null;
+    }
+  }
+
+  async analyzeTrackProfile(spec: AudioSourceSpec): Promise<TrackAcousticProfile | null> {
+    if (!isTauri()) return null;
+    try {
+      return await invoke<TrackAcousticProfile>('audio_ml_analyze_track', { spec });
+    } catch {
+      return null;
+    }
+  }
+
+  async planMeloFluxTransition(params: {
+    currentSpec?: AudioSourceSpec | null;
+    nextSpec?: AudioSourceSpec | null;
+    currentTrackId: string;
+    nextTrackId: string;
+    currentDurationSec?: number;
+    nextDurationSec?: number;
+    sameArtist: boolean;
+    fallbackCrossfadeSec?: number;
+  }): Promise<MeloFluxPlanResult | null> {
+    if (!isTauri()) return null;
+    try {
+      return await invoke<MeloFluxPlanResult>('audio_ml_plan_transition', {
+        currentSpec: params.currentSpec || null,
+        nextSpec: params.nextSpec || null,
+        currentTrackId: params.currentTrackId,
+        nextTrackId: params.nextTrackId,
+        currentDurationSec: params.currentDurationSec ?? null,
+        nextDurationSec: params.nextDurationSec ?? null,
+        sameArtist: params.sameArtist,
+        fallbackCrossfadeSec: params.fallbackCrossfadeSec ?? 4.0,
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  async rankFlowCandidates(req: FlowRankRequest): Promise<FlowRankScoredItem[]> {
+    if (!isTauri()) return [];
+    try {
+      return await invoke<FlowRankScoredItem[]>('audio_ml_rank_flow', { req });
+    } catch {
+      return [];
+    }
   }
 
   stop(): Promise<void> {

@@ -529,6 +529,91 @@ pub fn write_local_tags(
     parse_audio_file(path, cover_cache_dir).ok_or_else(|| "重新解析音频失败".to_string())
 }
 
+pub fn embed_downloaded_tags(
+    audio_path: &Path,
+    title: Option<&str>,
+    artist: Option<&str>,
+    album: Option<&str>,
+    track_number: Option<u32>,
+    lyrics: Option<&str>,
+    cover_bytes: Option<Vec<u8>>,
+) -> Result<(), String> {
+    if !audio_path.exists() {
+        return Err("音频文件不存在".to_string());
+    }
+
+    let mut tagged = Probe::open(audio_path)
+        .map_err(|e| format!("打开音频失败: {}", e))?
+        .read()
+        .map_err(|e| format!("读取音频标签失败: {}", e))?;
+
+    let tag_type = tagged.primary_tag_type();
+    if tagged.primary_tag().is_none() {
+        tagged.insert_tag(Tag::new(tag_type));
+    }
+    let tag = tagged
+        .primary_tag_mut()
+        .ok_or_else(|| "当前音频格式暂不支持写入标签".to_string())?;
+
+    if let Some(t) = title.map(str::trim).filter(|s| !s.is_empty()) {
+        tag.set_title(t.to_string());
+    }
+    if let Some(a) = artist.map(str::trim).filter(|s| !s.is_empty()) {
+        tag.set_artist(a.to_string());
+    }
+    if let Some(al) = album.map(str::trim).filter(|s| !s.is_empty()) {
+        tag.set_album(al.to_string());
+    }
+    if let Some(num) = track_number.filter(|n| *n > 0) {
+        tag.set_track(num);
+    }
+    if let Some(lyr) = lyrics.map(str::trim).filter(|s| !s.is_empty()) {
+        tag.insert_text(ItemKey::Lyrics, lyr.to_string());
+    }
+    if let Some(bytes) = cover_bytes {
+        if bytes.len() > 256 {
+            let mut cursor = std::io::Cursor::new(bytes);
+            if let Ok(mut pic) = Picture::from_reader(&mut cursor) {
+                pic.set_pic_type(PictureType::CoverFront);
+                tag.remove_picture_type(PictureType::CoverFront);
+                tag.push_picture(pic);
+            }
+        }
+    }
+
+    let parent = audio_path
+        .parent()
+        .ok_or_else(|| "无法定位音频父目录".to_string())?;
+    let file_name = audio_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("track");
+    let ext = audio_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("bin");
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = parent.join(format!(".{}.melo-tag-{}.{}", file_name, nonce, ext));
+
+    std::fs::copy(audio_path, &tmp_path).map_err(|e| format!("创建标签临时副本失败: {}", e))?;
+    if let Err(err) = tagged.save_to_path(&tmp_path, WriteOptions::default()) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("写入音频标签失败: {}", err));
+    }
+
+    if let Err(err) = std::fs::rename(&tmp_path, audio_path) {
+        if let Err(copy_err) = std::fs::copy(&tmp_path, audio_path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("替换音频文件失败: {} ({})", copy_err, err));
+        }
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    Ok(())
+}
+
 pub fn decode_cover_base64(cover_input: &str) -> Result<Vec<u8>, String> {
     let trimmed = cover_input.trim();
     if let Some(idx) = trimmed.find("base64,") {

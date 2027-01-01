@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowDownload20Regular,
   ArrowLeft20Regular,
   ArrowShuffle20Regular,
   ChevronRight16Regular,
@@ -10,6 +11,7 @@ import {
 } from '@fluentui/react-icons';
 import { neteaseApi } from '../../../services/api';
 import { audioEngine } from '../../../services/audioEngine';
+import { downloadTracksBatch } from '../../../services/trackActions';
 import { usePlayerStore } from '../../../store/playerStore';
 import type { Track } from '../../../types/music';
 import { TrackTable } from '../../TrackTable';
@@ -187,6 +189,15 @@ export const ArtistDetailView: React.FC<ArtistDetailViewProps> = ({
               >
                 <ArrowShuffle20Regular />
                 <span>随机播放</span>
+              </button>
+              <button
+                type="button"
+                className="win-detail-hero-pill"
+                disabled={songs.length === 0}
+                onClick={() => downloadTracksBatch(songs, { collectionName: title })}
+              >
+                <ArrowDownload20Regular />
+                <span>下载全部</span>
               </button>
             </div>
           </div>

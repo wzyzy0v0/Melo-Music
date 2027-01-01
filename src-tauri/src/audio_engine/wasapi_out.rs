@@ -94,6 +94,7 @@ pub fn pack_pcm_samples(interleaved_f32: &[f32], fmt: PcmOutputFormat, out: &mut
 
 pub struct OutputNegotiated {
     pub actual_mode: EngineOutputMode,
+    pub device_id: String,
     pub device_name: String,
     pub sample_rate_hz: u32,
     pub channels: u16,
@@ -121,7 +122,14 @@ impl Drop for WasapiOutput {
 
 #[cfg(target_os = "windows")]
 impl WasapiOutput {
-    fn resolve_device(device_id: Option<&str>) -> Result<(wasapi::Device, String), String> {
+    pub fn current_default_device_id() -> Option<String> {
+        let _ = wasapi::initialize_mta();
+        let enumerator = wasapi::DeviceEnumerator::new().ok()?;
+        let device = enumerator.get_default_device(wasapi::Direction::Render).ok()?;
+        device.get_id().ok()
+    }
+
+    fn resolve_device(device_id: Option<&str>) -> Result<(wasapi::Device, String, String), String> {
         let enumerator = wasapi::DeviceEnumerator::new()
             .map_err(|e| format!("初始化 WASAPI 设备枚举器失败: {e}"))?;
         let device = if let Some(id) = device_id.map(str::trim).filter(|s| !s.is_empty() && *s != "default") {
@@ -134,10 +142,11 @@ impl WasapiOutput {
                 .get_default_device(wasapi::Direction::Render)
                 .map_err(|e| format!("找不到默认音频输出设备: {e}"))?
         };
+        let resolved_id = device.get_id().unwrap_or_default();
         let name = device
             .get_friendlyname()
             .unwrap_or_else(|_| "Windows 音频输出".to_string());
-        Ok((device, name))
+        Ok((device, resolved_id, name))
     }
 
     fn format_from_waveformat(wf: &wasapi::WaveFormat) -> PcmOutputFormat {
@@ -156,6 +165,7 @@ impl WasapiOutput {
 
     fn open_shared(
         device: &wasapi::Device,
+        device_id: &str,
         device_name: &str,
         fallback_reason: Option<String>,
     ) -> Result<Self, String> {
@@ -189,6 +199,7 @@ impl WasapiOutput {
         let ch = mix_fmt.get_nchannels();
         let info = OutputNegotiated {
             actual_mode: EngineOutputMode::Shared,
+            device_id: device_id.to_string(),
             device_name: device_name.to_string(),
             sample_rate_hz: sr,
             channels: ch,
@@ -208,6 +219,7 @@ impl WasapiOutput {
 
     fn open_exclusive(
         device: &wasapi::Device,
+        device_id: &str,
         device_name: &str,
         source_sr: u32,
         source_ch: u16,
@@ -293,6 +305,7 @@ impl WasapiOutput {
                 let pack_cap = buffer_frames as usize * ch_out as usize * pcm_fmt.bytes_per_sample();
                 let info = OutputNegotiated {
                     actual_mode: EngineOutputMode::Exclusive,
+                    device_id: device_id.to_string(),
                     device_name: device_name.to_string(),
                     sample_rate_hz: accepted_wf.get_samplespersec(),
                     channels: ch_out,
@@ -320,14 +333,21 @@ impl WasapiOutput {
         source_bits: u16,
     ) -> Result<Self, String> {
         let _ = wasapi::initialize_mta();
-        let (device, device_name) = Self::resolve_device(device_id)?;
+        let (device, resolved_id, device_name) = Self::resolve_device(device_id)?;
         if requested_mode == EngineOutputMode::Exclusive {
-            match Self::open_exclusive(&device, &device_name, source_sr, source_ch, source_bits) {
+            match Self::open_exclusive(
+                &device,
+                &resolved_id,
+                &device_name,
+                source_sr,
+                source_ch,
+                source_bits,
+            ) {
                 Ok(out) => Ok(out),
-                Err(reason) => Self::open_shared(&device, &device_name, Some(reason)),
+                Err(reason) => Self::open_shared(&device, &resolved_id, &device_name, Some(reason)),
             }
         } else {
-            Self::open_shared(&device, &device_name, None)
+            Self::open_shared(&device, &resolved_id, &device_name, None)
         }
     }
 

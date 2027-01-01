@@ -51,6 +51,7 @@ symphonia = { version = "0.5", features = ["mp3", "flac", "aac", "isomp4", "wav"
 rubato = "0.16"
 realfft = "3.5"
 stream-download = { version = "0.25", default-features = false, features = ["reqwest-rustls", "temp-storage", "http"] }
+tract-onnx = "0.21"
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.28"

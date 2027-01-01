@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Input, Tab, TabList } from '@fluentui/react-components';
 import {
+  ArrowDownload16Regular,
   Pin16Filled,
   Pin16Regular,
   Play20Filled,
@@ -10,6 +11,7 @@ import {
 } from '@fluentui/react-icons';
 import { neteaseApi } from '../../services/api';
 import { audioEngine } from '../../services/audioEngine';
+import { downloadTracksBatch } from '../../services/trackActions';
 import { usePlayerStore } from '../../store/playerStore';
 import type { PlaylistSummary, Track } from '../../types/music';
 import { TrackTable } from '../TrackTable';
@@ -443,10 +445,35 @@ export const NeteaseView: React.FC<NeteaseViewProps> = ({ initialSubTab }) => {
       )}
 
       {subTab === 'daily' && (
-        <TrackTable
-          tracks={neteaseDailySongs}
-          emptyText={loading ? '加载中…' : '暂无每日推荐'}
-        />
+        <div>
+          {neteaseDailySongs.length > 0 && (
+            <div style={{ marginBottom: 12, display: 'flex', gap: 8 }}>
+              <Button
+                appearance="primary"
+                size="small"
+                icon={<Play20Filled />}
+                onClick={() => audioEngine.playTrack(neteaseDailySongs[0], neteaseDailySongs)}
+              >
+                播放全部 ({neteaseDailySongs.length})
+              </Button>
+              <Button
+                appearance="secondary"
+                size="small"
+                icon={<ArrowDownload16Regular />}
+                onClick={() =>
+                  downloadTracksBatch(neteaseDailySongs, { collectionName: '每日推荐' })
+                }
+              >
+                下载全部
+              </Button>
+            </div>
+          )}
+          <TrackTable
+            tracks={neteaseDailySongs}
+            collectionName="每日推荐"
+            emptyText={loading ? '加载中…' : '暂无每日推荐'}
+          />
+        </div>
       )}
       {subTab === 'playlists' && renderPlaylistGrid(neteasePlaylists)}
       {subTab === 'cloud' && (
@@ -456,14 +483,26 @@ export const NeteaseView: React.FC<NeteaseViewProps> = ({ initialSubTab }) => {
               {cloudLoading ? '刷新中…' : '刷新云盘'}
             </Button>
             {cloudSongs.length > 0 && (
-              <Button
-                appearance="primary"
-                size="small"
-                icon={<Play20Filled />}
-                onClick={() => audioEngine.playTrack(cloudSongs[0], cloudSongs)}
-              >
-                播放全部 ({cloudSongs.length})
-              </Button>
+              <>
+                <Button
+                  appearance="primary"
+                  size="small"
+                  icon={<Play20Filled />}
+                  onClick={() => audioEngine.playTrack(cloudSongs[0], cloudSongs)}
+                >
+                  播放全部 ({cloudSongs.length})
+                </Button>
+                <Button
+                  appearance="secondary"
+                  size="small"
+                  icon={<ArrowDownload16Regular />}
+                  onClick={() =>
+                    downloadTracksBatch(cloudSongs, { collectionName: '音乐云盘' })
+                  }
+                >
+                  下载全部
+                </Button>
+              </>
             )}
           </div>
           {cloudError && (

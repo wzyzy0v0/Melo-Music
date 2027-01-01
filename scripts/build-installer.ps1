@@ -73,6 +73,12 @@ New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
 Copy-Item $mainExe (Join-Path $stageDir 'Melo.exe') -Force
 Copy-Item (Join-Path $root 'src-tauri\icons\icon.ico') (Join-Path $stageDir 'Melo.ico') -Force
+$modelsSrc = Join-Path $root 'src-tauri\resources\models'
+if (Test-Path $modelsSrc) {
+    $modelsDst = Join-Path $stageDir 'resources\models'
+    New-Item -ItemType Directory -Force -Path $modelsDst | Out-Null
+    Copy-Item (Join-Path $modelsSrc '*.onnx') $modelsDst -Force -ErrorAction SilentlyContinue
+}
 
 # 5. Compile Inno Setup installer
 $outDir = Join-Path $root 'dist-release'
