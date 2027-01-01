@@ -21,10 +21,6 @@
 | :---: | :---: |
 | <img src="./docs/screenshots/01-home.png" alt="浅色主页" width="100%" /> | <img src="./docs/screenshots/05-dark.png" alt="深色 Mica 主页" width="100%" /> |
 
-<p align="center">
-  <img src="./docs/screenshots/03-settings.png" alt="设置与强调色定制" width="82%" />
-</p>
-
 ## 下载安装
 
 去 [Releases](https://github.com/wzyzy0v0/Melo-Music/releases/latest) 选择以下任一安装包：
