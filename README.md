@@ -12,6 +12,8 @@
 
 > 本项目以 GNU AGPL-3.0 协议开源，仅用于学习交流和个人曲库管理，禁止闭源商用。软件本身不带任何音频文件或音源脚本，在线功能需要自行登录对应账号或导入脚本，详见 [DISCLAIMER.md](./DISCLAIMER.md)。
 
+> **No Claude**：不欢迎 Anthropic / Claude 抓取、训练或处理本项目，保留文本与数据挖掘权利，详见 [NOTICE](./NOTICE)。
+
 ## 界面预览
 
 <p align="center">
