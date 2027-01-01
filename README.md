@@ -112,4 +112,4 @@ Melo 是个人开发的非官方开源音乐播放器，与网易云音乐、QQ 
 
 ## License
 
-[GNU AGPL-3.0](./LICENSE)
+[GNU AGPL-3.0](./LICENSE) · [No Claude 告示](./NOTICE)
