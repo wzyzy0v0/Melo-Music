@@ -1,7 +1,7 @@
 import pkg from '../../package.json';
 import { downloadAndVerifyInstallerNative } from './api';
 
-export const APP_VERSION: string = String((pkg as { version?: string }).version || '2.0.0');
+export const APP_VERSION: string = String((pkg as { version?: string }).version || '2.1.0');
 export const UPDATE_REPO = 'wzyzy0v0/Melo-Music';
 export const DEFAULT_RELEASES_URL = `https://github.com/${UPDATE_REPO}/releases`;
 const DISMISSED_VER_KEY = 'melo_update_dismissed_ver';
