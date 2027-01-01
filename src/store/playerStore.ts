@@ -33,6 +33,7 @@ import type {
   NavTab,
   NeteaseProfile,
   PinnedPlaylist,
+  SmartShuffleDims,
   PlayMode,
   PlaybackMetaBadge,
   PlaylistSummary,
@@ -48,6 +49,7 @@ import type {
   CrossfeedMode,
   EqPresetId,
 } from '../services/audio/dspChain';
+import type { UiFontPresetId } from '../data/fontPresets';
 
 import {
   CURRENT_TERMS_VERSION,
@@ -98,6 +100,7 @@ interface PersistedPrefs {
   lastPlayback: LastPlaybackSnapshot | null;
   termsAccepted: boolean;
   termsAcceptedVersion?: string;
+  onboardingCompleted?: boolean;
   autoScanLocal: boolean;
   githubRepo: string;
   smartCrossfade: boolean;
@@ -115,6 +118,8 @@ interface PersistedPrefs {
   primarySource?: PrimarySourceId;
   accentColorMode?: AccentColorMode;
   customAccentColor?: string;
+  uiFontPreset?: UiFontPresetId;
+  customUiFont?: string;
   sidebarPlaylistOrder?: string[];
   visibleSources: VisibleSources;
   sidebarOnlineCollapsed: boolean;
@@ -149,6 +154,7 @@ interface PersistedPrefs {
   gaplessEnabled: boolean;
   wasapiExclusiveEnabled: boolean;
   guestDjMode: GuestDjMode;
+  smartShuffleDims?: SmartShuffleDims;
   aiPlaylistConfig: AiPlaylistConfig;
   listenBrainz: ListenBrainzConfig;
   lanRemoteEnabled: boolean;
@@ -607,6 +613,8 @@ export interface PlayerStore {
   backdrop: BackdropMode;
   accentColorMode: AccentColorMode;
   customAccentColor: string;
+  uiFontPreset: UiFontPresetId;
+  customUiFont: string;
   sidebarPlaylistOrder: string[];
   personalFmActive: boolean;
   sidecarOnline: boolean;
@@ -651,6 +659,8 @@ export interface PlayerStore {
   wasapiExclusiveActive: boolean;
   audioEngineStatus: AudioEngineStatus | null;
   guestDjMode: GuestDjMode;
+  smartShuffleDims: SmartShuffleDims;
+  smartShuffleModalOpen: boolean;
   aiPlaylistConfig: AiPlaylistConfig;
   listenBrainz: ListenBrainzConfig;
   lanRemoteEnabled: boolean;
@@ -665,6 +675,8 @@ export interface PlayerStore {
   termsAccepted: boolean;
   termsAcceptedVersion?: string;
   termsModalOpen: boolean;
+  onboardingCompleted: boolean;
+  onboardingOpen: boolean;
   autoScanLocal: boolean;
   githubRepo: string;
   smartCrossfade: boolean;
@@ -761,6 +773,7 @@ export interface PlayerStore {
   setBackdrop: (mode: BackdropMode) => void;
   setAccentColorMode: (mode: AccentColorMode) => void;
   setCustomAccentColor: (hex: string) => void;
+  setUiFont: (preset: UiFontPresetId, customFont?: string) => void;
   setSidebarPlaylistOrder: (order: string[]) => void;
   setPersonalFmActive: (active: boolean) => void;
   setSidecarOnline: (online: boolean) => void;
@@ -810,6 +823,8 @@ export interface PlayerStore {
   setWasapiExclusiveActive: (active: boolean) => void;
   setAudioEngineStatus: (status: AudioEngineStatus | null) => void;
   setGuestDjMode: (mode: GuestDjMode) => void;
+  setSmartShuffleDims: (dims: SmartShuffleDims) => void;
+  setSmartShuffleModalOpen: (open: boolean) => void;
   setAiPlaylistConfig: (patch: Partial<AiPlaylistConfig>) => void;
   setListenBrainz: (patch: Partial<ListenBrainzConfig>) => void;
   setLanRemoteEnabled: (enabled: boolean) => void;
@@ -824,6 +839,8 @@ export interface PlayerStore {
   ) => void;
   acceptTerms: () => void;
   setTermsModalOpen: (open: boolean) => void;
+  setOnboardingOpen: (open: boolean) => void;
+  completeOnboarding: () => void;
   setAutoScanLocal: (v: boolean) => void;
   upsertDownloadTask: (task: DownloadTask) => void;
   removeDownloadTask: (id: string) => void;
@@ -934,8 +951,8 @@ export interface PlayerStore {
 let toastTimer: number | null = null;
 
 export const usePlayerStore = create<PlayerStore>((set, get) => ({
-  activeTab: 'home',
-  prevTab: 'home',
+  activeTab: initialPrefs.visibleSources?.netease === false ? 'local' : 'home',
+  prevTab: initialPrefs.visibleSources?.netease === false ? 'local' : 'home',
   detailTarget: null,
   searchQuery: '',
   fullPlayerOpen: false,
@@ -945,6 +962,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   backdrop: initialPrefs.backdrop ?? 'mica',
   accentColorMode: initialPrefs.accentColorMode ?? 'cover',
   customAccentColor: initialPrefs.customAccentColor || '#0067C0',
+  uiFontPreset: initialPrefs.uiFontPreset ?? 'modern',
+  customUiFont: initialPrefs.customUiFont ?? '',
   sidebarPlaylistOrder: Array.isArray(initialPrefs.sidebarPlaylistOrder)
     ? initialPrefs.sidebarPlaylistOrder
     : [],
@@ -990,6 +1009,12 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   wasapiExclusiveActive: false,
   audioEngineStatus: null,
   guestDjMode: initialPrefs.guestDjMode ?? 'off',
+  smartShuffleDims: {
+    familiarity: Math.max(-1, Math.min(1, initialPrefs.smartShuffleDims?.familiarity ?? 0)),
+    styleJump: Math.max(-1, Math.min(1, initialPrefs.smartShuffleDims?.styleJump ?? 0)),
+    showOriginalOrder: Boolean(initialPrefs.smartShuffleDims?.showOriginalOrder),
+  },
+  smartShuffleModalOpen: false,
   aiPlaylistConfig: {
     baseUrl: 'https://api.openai.com/v1',
     apiKey: '',
@@ -1010,6 +1035,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   sleepTimerAfterTrack: false,
   termsAccepted: initialPrefs.termsAcceptedVersion === CURRENT_TERMS_VERSION,
   termsModalOpen: initialPrefs.termsAcceptedVersion !== CURRENT_TERMS_VERSION,
+  onboardingCompleted:
+    initialPrefs.onboardingCompleted ??
+    initialPrefs.termsAcceptedVersion === CURRENT_TERMS_VERSION,
+  onboardingOpen: false,
   autoScanLocal: initialPrefs.autoScanLocal ?? true,
   githubRepo: initialPrefs.githubRepo ?? 'wzyzy0v0/Melo-Music',
   smartCrossfade: initialPrefs.smartCrossfade ?? true,
@@ -1031,7 +1060,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   heartbeatActive: false,
   closeToTray: initialPrefs.closeToTray ?? true,
   desktopLyrics: migrateDesktopLyrics(initialPrefs.desktopLyrics),
-  primarySource: initialPrefs.primarySource || 'netease',
+  primarySource:
+    initialPrefs.visibleSources?.netease === false
+      ? 'local'
+      : initialPrefs.primarySource || 'netease',
   visibleSources: { ...DEFAULT_VISIBLE_SOURCES, ...(initialPrefs.visibleSources || {}) },
   sidebarOnlineCollapsed: initialPrefs.sidebarOnlineCollapsed ?? true,
   sidebarCollapsed: false,
@@ -1150,6 +1182,11 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   setCustomAccentColor: (customAccentColor) => {
     savePrefs({ customAccentColor });
     set({ customAccentColor });
+  },
+  setUiFont: (uiFontPreset, customFont) => {
+    const nextCustom = customFont !== undefined ? customFont : get().customUiFont;
+    savePrefs({ uiFontPreset, customUiFont: nextCustom });
+    set({ uiFontPreset, customUiFont: nextCustom });
   },
   setSidebarPlaylistOrder: (sidebarPlaylistOrder) => {
     savePrefs({ sidebarPlaylistOrder });
@@ -1332,6 +1369,16 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     savePrefs({ guestDjMode });
     set({ guestDjMode });
   },
+  setSmartShuffleDims: (dims) => {
+    const clamped: SmartShuffleDims = {
+      familiarity: Math.max(-1, Math.min(1, Number(dims.familiarity) || 0)),
+      styleJump: Math.max(-1, Math.min(1, Number(dims.styleJump) || 0)),
+      showOriginalOrder: Boolean(dims.showOriginalOrder),
+    };
+    savePrefs({ smartShuffleDims: clamped });
+    set({ smartShuffleDims: clamped });
+  },
+  setSmartShuffleModalOpen: (smartShuffleModalOpen) => set({ smartShuffleModalOpen }),
   setAiPlaylistConfig: (patch) => {
     const next = { ...get().aiPlaylistConfig, ...patch };
     savePrefs({ aiPlaylistConfig: next });
@@ -1455,9 +1502,19 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   acceptTerms: () => {
     savePrefs({ termsAccepted: true, termsAcceptedVersion: CURRENT_TERMS_VERSION }, true);
     saveTermsAcceptedVersionNative(CURRENT_TERMS_VERSION).catch(() => {});
-    set({ termsAccepted: true, termsModalOpen: false });
+    const needWizard = !get().onboardingCompleted;
+    set({
+      termsAccepted: true,
+      termsModalOpen: false,
+      ...(needWizard ? { onboardingOpen: true } : {}),
+    });
   },
   setTermsModalOpen: (termsModalOpen) => set({ termsModalOpen }),
+  setOnboardingOpen: (onboardingOpen) => set({ onboardingOpen }),
+  completeOnboarding: () => {
+    savePrefs({ onboardingCompleted: true }, true);
+    set({ onboardingCompleted: true, onboardingOpen: false });
+  },
   setAutoScanLocal: (autoScanLocal) => {
     savePrefs({ autoScanLocal });
     set({ autoScanLocal });
@@ -1598,11 +1655,31 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   },
   setSourceVisible: (key, visible) => {
     const next = { ...get().visibleSources, [key]: visible };
-    savePrefs({ visibleSources: next });
-    set((s) => ({
-      visibleSources: next,
-      activeTab: !visible && s.activeTab === key ? 'home' : s.activeTab,
-    }));
+    const patchPrefs: Partial<PersistedPrefs> = { visibleSources: next };
+    if (key === 'netease' && !visible) {
+      patchPrefs.primarySource = 'local';
+    }
+    savePrefs(patchPrefs);
+    set((s) => {
+      let nextTab = s.activeTab;
+      if (key === 'netease' && !visible) {
+        if (
+          s.activeTab === 'netease' ||
+          s.activeTab === 'ncm_cloud' ||
+          s.activeTab === 'explore' ||
+          s.activeTab === 'home'
+        ) {
+          nextTab = 'local';
+        }
+      } else if (!visible && s.activeTab === key) {
+        nextTab = next.netease === false ? 'local' : 'home';
+      }
+      return {
+        visibleSources: next,
+        primarySource: key === 'netease' && !visible ? 'local' : s.primarySource,
+        activeTab: nextTab,
+      };
+    });
   },
   setSidebarOnlineCollapsed: (sidebarOnlineCollapsed) => {
     savePrefs({ sidebarOnlineCollapsed });

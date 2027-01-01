@@ -3,6 +3,7 @@ import { Checkmark16Regular, Dismiss16Regular } from '@fluentui/react-icons';
 import { lxApi } from '../../services/api';
 import { audioEngine } from '../../services/audioEngine';
 import { usePlayerStore } from '../../store/playerStore';
+import { describeSmartShuffleDims } from '../../utils/smartShuffle';
 import { formatMs } from '../PlayerBar';
 import type { QualityOption } from './playerConstants';
 
@@ -93,6 +94,8 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
     setBgStaticMode,
     guestDjMode,
     setGuestDjMode,
+    smartShuffleDims,
+    setSmartShuffleModalOpen,
     durationMs,
   } = usePlayerStore();
 
@@ -250,18 +253,34 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
                 })}
               </div>
 
-              <div className="melo-mica-group-label">自动播放</div>
+              <div className="melo-mica-group-label">自动播放与智能随机</div>
               <div className="melo-mica-group">
                 <div className="melo-mica-row">
                   <div>
                     <div>自动续播</div>
-                    <div className="melo-mica-sub">队列播完后自动从心动模式补充相似曲目</div>
+                    <div className="melo-mica-sub">队列播完后自动补充相似曲目</div>
                   </div>
                   <MicaSwitch
                     label="自动续播"
                     checked={autoplayOn}
                     onChange={(on) => setGuestDjMode(on ? 'autoplay' : 'off')}
                   />
+                </div>
+                <div className="melo-mica-row">
+                  <div>
+                    <div>智能随机维度</div>
+                    <div className="melo-mica-sub">{describeSmartShuffleDims(smartShuffleDims)}</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="melo-mica-text-btn"
+                    onClick={() => {
+                      onClose();
+                      setSmartShuffleModalOpen(true);
+                    }}
+                  >
+                    调节
+                  </button>
                 </div>
               </div>
 
@@ -501,21 +520,54 @@ export const PlayerSettingsFlyout: React.FC<PlayerSettingsFlyoutProps> = ({
                 ) : lyricCandidates.length === 0 ? (
                   <div className="melo-mica-empty">未找到其他候选歌词</div>
                 ) : (
-                  lyricCandidates.map((cand) => (
-                    <button
-                      key={cand.id}
-                      type="button"
-                      className="melo-mica-list-row"
-                      onClick={() => audioEngine.applyLyricCandidate(cand)}
-                    >
-                      <div style={{ minWidth: 0, textAlign: 'left' }}>
-                        <div className="melo-mica-ellipsis">{cand.title}</div>
-                        <div className="melo-mica-sub">
-                          {cand.artist} · {cand.sourceLabel}
+                  lyricCandidates.map((cand) => {
+                    const isWordByWord =
+                      cand.type === 'ttml' ||
+                      cand.sourceLabel.includes('逐字') ||
+                      Boolean(cand.lrcText && /<span\b|\(\d+,\d+,\d+\)/.test(cand.lrcText));
+                    const cleanSource = cand.sourceLabel.replace(/\s*·\s*逐字/g, '').trim();
+                    return (
+                      <button
+                        key={cand.id}
+                        type="button"
+                        className="melo-mica-list-row"
+                        onClick={() => audioEngine.applyLyricCandidate(cand)}
+                      >
+                        <div style={{ minWidth: 0, flex: 1, textAlign: 'left' }}>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              minWidth: 0,
+                            }}
+                          >
+                            <span className="melo-mica-ellipsis">{cand.title}</span>
+                            {isWordByWord && (
+                              <span
+                                style={{
+                                  flexShrink: 0,
+                                  fontSize: 10.5,
+                                  fontWeight: 600,
+                                  lineHeight: '16px',
+                                  padding: '0 6px',
+                                  borderRadius: 4,
+                                  background: 'color-mix(in srgb, var(--win-accent) 18%, transparent)',
+                                  color: 'var(--win-accent)',
+                                  border: '1px solid color-mix(in srgb, var(--win-accent) 36%, transparent)',
+                                }}
+                              >
+                                逐字
+                              </span>
+                            )}
+                          </div>
+                          <div className="melo-mica-sub">
+                            {cand.artist} · {cleanSource}
+                          </div>
                         </div>
-                      </div>
-                    </button>
-                  ))
+                      </button>
+                    );
+                  })
                 )}
               </div>
             </div>

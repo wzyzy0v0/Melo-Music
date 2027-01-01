@@ -1,3 +1,4 @@
+pub mod clap_engine;
 pub mod decoder;
 pub mod dsp;
 pub mod melo_ml;
@@ -59,6 +60,7 @@ enum EngineCmd {
     Load {
         spec: AudioSourceSpec,
         opened: Option<OpenedMedia>,
+        ready_deck: Option<AudioDeckDecoder>,
         device_id: Option<String>,
         mode: EngineOutputMode,
         start_ms: u64,
@@ -110,6 +112,7 @@ pub struct AudioEngineController {
     cached_dsp: Mutex<DspConfig>,
     cached_device: Mutex<Option<String>>,
     cached_mode: Mutex<Option<EngineOutputMode>>,
+    cached_output_format: Mutex<Option<(u32, u16)>>,
     load_seq: AtomicU64,
     active_load_cancel: Mutex<Option<Arc<AtomicBool>>>,
     preloaded_track_id: Mutex<Option<String>>,
@@ -157,10 +160,41 @@ impl AudioEngineController {
             .map(|g| g.unwrap_or(EngineOutputMode::Shared))
             .unwrap_or(EngineOutputMode::Shared);
 
+        let default_dev_id = Arc::new(Mutex::new(
+            wasapi_out::WasapiOutput::current_default_device_id().unwrap_or_default(),
+        ));
+        let default_dev_watch = Arc::clone(&default_dev_id);
+        let cancel_watch = Arc::clone(&cancel);
+        let _ = thread::Builder::new()
+            .name("melo-dev-watch".to_string())
+            .spawn(move || {
+                while !cancel_watch.load(Ordering::Relaxed) {
+                    thread::sleep(Duration::from_millis(1500));
+                    if cancel_watch.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if let Some(id) = wasapi_out::WasapiOutput::current_default_device_id() {
+                        if let Ok(mut g) = default_dev_watch.lock() {
+                            if *g != id {
+                                *g = id;
+                            }
+                        }
+                    }
+                }
+            });
+
         let join = thread::Builder::new()
             .name("melo-audio-engine".to_string())
             .spawn(move || {
-                run_engine_loop(app_bg, rx, cancel_bg, initial_dsp, initial_dev, initial_mode);
+                run_engine_loop(
+                    app_bg,
+                    rx,
+                    cancel_bg,
+                    initial_dsp,
+                    initial_dev,
+                    initial_mode,
+                    default_dev_id,
+                );
             })
             .map_err(|e| format!("无法启动原生音频渲染线程: {e}"))?;
 
@@ -206,20 +240,51 @@ impl AudioEngineController {
             .map(|id| id == spec.track_id)
             .unwrap_or(false);
 
-        let opened = if matches_preloaded {
-            None
+        let (opened, ready_deck) = if matches_preloaded {
+            (None, None)
         } else {
             let media = open_symphonia_cancellable(&spec, Some(Arc::clone(&cancel)))?;
             if self.load_seq.load(Ordering::SeqCst) != my_seq || cancel.load(Ordering::Relaxed) {
                 return Err("已切换至新曲目".to_string());
             }
-            Some(media)
+            // Build and warm up decoder OFF the real-time audio render thread so active playback
+            // & crossfade transitions never stall WASAPI (prevents stutter & catch-up speedups).
+            let cached_fmt = self.cached_output_format.lock().ok().and_then(|g| *g);
+            if let Some((out_sr, out_ch)) = cached_fmt {
+                if mode == EngineOutputMode::Shared {
+                    match AudioDeckDecoder::from_opened(
+                        media,
+                        spec.track_id.clone(),
+                        out_sr,
+                        out_ch,
+                        spec.cue_start_ms,
+                        spec.cue_end_ms,
+                        start_ms,
+                    ) {
+                        Ok(mut deck) => {
+                            deck.warmup_frames((out_sr as usize / 8).max(2048));
+                            if self.load_seq.load(Ordering::SeqCst) != my_seq
+                                || cancel.load(Ordering::Relaxed)
+                            {
+                                return Err("已切换至新曲目".to_string());
+                            }
+                            (None, Some(deck))
+                        }
+                        Err(e) => return Err(e),
+                    }
+                } else {
+                    (Some(media), None)
+                }
+            } else {
+                (Some(media), None)
+            }
         };
 
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         tx.send(EngineCmd::Load {
             spec,
             opened,
+            ready_deck,
             device_id,
             mode,
             start_ms,
@@ -418,6 +483,7 @@ fn run_engine_loop(
     _dsp_cfg: DspConfig,
     _device_id: Option<String>,
     _requested_mode: EngineOutputMode,
+    _watched_default_dev_id: Arc<Mutex<String>>,
 ) {
     cancel.store(true, Ordering::Relaxed);
 }
@@ -430,6 +496,7 @@ fn run_engine_loop(
     mut dsp_cfg: DspConfig,
     mut device_id: Option<String>,
     mut requested_mode: EngineOutputMode,
+    watched_default_dev_id: Arc<Mutex<String>>,
 ) {
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
     use windows::Win32::System::Threading::{
@@ -597,8 +664,17 @@ fn run_engine_loop(
                         );
                     }
                 }
-                EngineCmd::SetDsp(cfg) => {
+                EngineCmd::SetDsp(mut cfg) => {
+                    if !cfg.playback_rate.is_finite() || cfg.playback_rate < 0.5 || cfg.playback_rate > 2.0 {
+                        cfg.playback_rate = 1.0;
+                    }
                     dsp_cfg = cfg;
+                    if (dsp_cfg.playback_rate - 1.0).abs() < 0.005 {
+                        stretch_fifo.clear();
+                        if let Some(ref mut st) = stretcher {
+                            st.reset();
+                        }
+                    }
                     if let Some(ref mut ch) = dsp {
                         ch.update_config(dsp_cfg.clone());
                     }
@@ -749,6 +825,7 @@ fn run_engine_loop(
                 EngineCmd::Load {
                     spec,
                     opened: preopened,
+                    ready_deck: prebuilt_deck,
                     device_id: new_dev,
                     mode: new_mode,
                     start_ms,
@@ -769,28 +846,31 @@ fn run_engine_loop(
                     }
 
                     // Reuse preloaded deck only when caller didn't pre-open and track_id matches
-                    let reused_preloaded = if device_changed || preopened.is_some() {
-                        if device_changed {
-                            preloaded = None;
+                    let reused_preloaded =
+                        if device_changed || preopened.is_some() || prebuilt_deck.is_some() {
+                            if device_changed {
+                                preloaded = None;
+                                if let Ok(mut g) = controller().preloaded_track_id.lock() {
+                                    *g = None;
+                                }
+                            }
+                            None
+                        } else if let Some((pd, pspec)) = preloaded.take() {
                             if let Ok(mut g) = controller().preloaded_track_id.lock() {
                                 *g = None;
                             }
-                        }
-                        None
-                    } else if let Some((pd, pspec)) = preloaded.take() {
-                        if let Ok(mut g) = controller().preloaded_track_id.lock() {
-                            *g = None;
-                        }
-                        if pspec.track_id == spec.track_id {
-                            Some((pd, pspec))
+                            if pspec.track_id == spec.track_id {
+                                Some((pd, pspec))
+                            } else {
+                                None
+                            }
                         } else {
                             None
-                        }
-                    } else {
-                        None
-                    };
+                        };
 
-                    let opened_res = if let Some((mut pd, pspec)) = reused_preloaded {
+                    let opened_res = if let Some(deck) = prebuilt_deck {
+                        Ok((None, Some((deck, spec.clone()))))
+                    } else if let Some((mut pd, pspec)) = reused_preloaded {
                         if start_ms > 200 {
                             pd.seek_ms(start_ms);
                         }
@@ -813,9 +893,11 @@ fn run_engine_loop(
 
                             let default_dev_drifted = is_following_default(&device_id)
                                 && output.as_ref().is_some_and(|o| {
-                                    wasapi_out::WasapiOutput::current_default_device_id()
+                                    watched_default_dev_id
+                                        .try_lock()
+                                        .ok()
                                         .is_some_and(|cur_id| {
-                                            !cur_id.is_empty() && cur_id != o.info.device_id
+                                            !cur_id.is_empty() && *cur_id != o.info.device_id
                                         })
                                 });
 
@@ -848,6 +930,10 @@ fn run_engine_loop(
                                     Ok(new_out) => {
                                         let out_sr = new_out.info.sample_rate_hz;
                                         let out_ch = new_out.info.channels;
+                                        if let Ok(mut g) = controller().cached_output_format.lock()
+                                        {
+                                            *g = Some((out_sr, out_ch));
+                                        }
                                         dsp = Some(DspChain::new(
                                             out_sr,
                                             out_ch as usize,
@@ -871,7 +957,7 @@ fn run_engine_loop(
 
                             let new_deck_res = if let Some((pd, _)) = maybe_ready {
                                 if pd.out_sr == out_sr && pd.out_ch == out_ch {
-                                    Ok(pd)
+                                    Ok((pd, true))
                                 } else {
                                     open_symphonia(&spec).and_then(|o| {
                                         AudioDeckDecoder::from_opened(
@@ -883,6 +969,7 @@ fn run_engine_loop(
                                             spec.cue_end_ms,
                                             start_ms,
                                         )
+                                        .map(|d| (d, false))
                                     })
                                 }
                             } else {
@@ -895,12 +982,15 @@ fn run_engine_loop(
                                     spec.cue_end_ms,
                                     start_ms,
                                 )
+                                .map(|d| (d, false))
                             };
 
                             match new_deck_res {
-                                Ok(mut new_deck) => {
-                                    // Warm up ~125ms into FIFO so network first packet & resampler never underrun WASAPI
-                                    new_deck.warmup_frames((out_sr as usize / 8).max(2048));
+                                Ok((mut new_deck, already_warmed)) => {
+                                    // Only warm up inside render thread if not already warmed off-thread
+                                    if !already_warmed {
+                                        new_deck.warmup_frames((out_sr as usize / 8).max(2048));
+                                    }
 
                                     if need_reopen {
                                         out_ref.prime_silence();
@@ -961,14 +1051,17 @@ fn run_engine_loop(
         }
 
         // Automatically follow Windows default playback device changes when using "default" output
+        // (reads cached device ID from background watcher thread; zero COM/RPC calls on audio thread)
         if is_following_default(&device_id)
             && last_default_dev_check.elapsed() >= Duration::from_millis(500)
             && last_reopen_fail.elapsed() >= Duration::from_millis(1500)
         {
             last_default_dev_check = Instant::now();
             let drifted = output.as_ref().is_some_and(|o| {
-                wasapi_out::WasapiOutput::current_default_device_id()
-                    .is_some_and(|cur_id| !cur_id.is_empty() && cur_id != o.info.device_id)
+                watched_default_dev_id
+                    .try_lock()
+                    .ok()
+                    .is_some_and(|cur_id| !cur_id.is_empty() && *cur_id != o.info.device_id)
             });
             if drifted {
                 if let (Some(ref d), Some(ref sp)) = (&active_deck, &active_spec) {
@@ -984,6 +1077,9 @@ fn run_engine_loop(
                         Ok(new_out) => {
                             let out_sr = new_out.info.sample_rate_hz;
                             let out_ch = new_out.info.channels;
+                            if let Ok(mut g) = controller().cached_output_format.lock() {
+                                *g = Some((out_sr, out_ch));
+                            }
                             if out_sr != prev_sr || out_ch != prev_ch {
                                 preloaded = None;
                                 if let Ok(mut g) = controller().preloaded_track_id.lock() {
@@ -1073,6 +1169,9 @@ fn run_engine_loop(
                         Ok(new_out) => {
                             let out_sr = new_out.info.sample_rate_hz;
                             let out_ch = new_out.info.channels;
+                            if let Ok(mut g) = controller().cached_output_format.lock() {
+                                *g = Some((out_sr, out_ch));
+                            }
                             if out_sr != prev_sr || out_ch != prev_ch {
                                 outgoing_deck = None;
                                 crossfade = None;
@@ -1244,6 +1343,9 @@ fn run_engine_loop(
                     {
                         let out_sr = new_out.info.sample_rate_hz;
                         let out_ch = new_out.info.channels;
+                        if let Ok(mut g) = controller().cached_output_format.lock() {
+                            *g = Some((out_sr, out_ch));
+                        }
                         if out_sr != d.out_sr || out_ch != d.out_ch {
                             outgoing_deck = None;
                             crossfade = None;

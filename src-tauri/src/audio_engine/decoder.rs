@@ -847,6 +847,15 @@ impl AudioDeckDecoder {
                     if frames == 0 || in_ch == 0 {
                         continue;
                     }
+                    // Self-heal if container header sample rate was missing/wrong or stream rate changed
+                    if spec.rate > 0 && spec.rate != self.source_sr {
+                        self.source_sr = spec.rate;
+                        *resampler = if spec.rate != self.out_sr {
+                            RubatoResampler::new(spec.rate, self.out_sr, ch).ok()
+                        } else {
+                            None
+                        };
+                    }
                     let sbuf = sample_buf
                         .get_or_insert_with(|| SampleBuffer::<f32>::new(frames as u64, spec));
                     if sbuf.capacity() < frames * in_ch {

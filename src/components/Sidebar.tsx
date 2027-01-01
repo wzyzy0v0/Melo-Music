@@ -150,13 +150,14 @@ export const Sidebar: React.FC = () => {
   ];
 
   // Primary source playlists
+  const neteaseEnabled = visibleSources.netease !== false;
   const rawPrimaryPlaylists: PlaylistSummary[] =
-    primarySource === 'netease' ? neteasePlaylists : [];
+    neteaseEnabled ? neteasePlaylists : [];
 
-  // Identify primary "Liked Music" playlist so it's pinned cleanly under "我的" without duplication
+  // Identify "Liked Music" playlist so it's pinned cleanly under "我的" without duplication
   const likedPlaylist =
     rawPrimaryPlaylists.find((p) => /我喜欢|喜欢的音乐/.test(p.name)) ||
-    (primarySource === 'netease' ? rawPrimaryPlaylists[0] : undefined);
+    (neteaseEnabled ? rawPrimaryPlaylists[0] : undefined);
 
   const primaryPlaylists = likedPlaylist
     ? rawPrimaryPlaylists.filter((p) => p.id !== likedPlaylist.id)
@@ -248,7 +249,7 @@ export const Sidebar: React.FC = () => {
       });
       return;
     }
-    if (primarySource === 'netease') {
+    if (neteaseEnabled && primarySource === 'netease') {
       setActiveTab('netease');
       showToast('请先登录网易云以同步我喜欢的音乐');
       return;
@@ -377,18 +378,22 @@ export const Sidebar: React.FC = () => {
   }, []);
 
   const discoverNav: NavEntry[] = [
-    {
-      id: 'home',
-      label: '主页',
-      icon: <Home20Regular />,
-      activeIcon: <Home20Filled />,
-    },
-    {
-      id: 'explore',
-      label: '精选',
-      icon: <Grid20Regular />,
-      activeIcon: <Grid20Filled />,
-    },
+    ...(neteaseEnabled
+      ? [
+          {
+            id: 'home' as NavTab,
+            label: '主页',
+            icon: <Home20Regular />,
+            activeIcon: <Home20Filled />,
+          },
+          {
+            id: 'explore' as NavTab,
+            label: '精选',
+            icon: <Grid20Regular />,
+            activeIcon: <Grid20Filled />,
+          },
+        ]
+      : []),
     {
       id: 'search',
       label: '搜索',
@@ -396,7 +401,8 @@ export const Sidebar: React.FC = () => {
     },
   ];
 
-  const showNeteaseCloudEntry = primarySource === 'netease' || Boolean(neteaseProfile);
+  const showNeteaseCloudEntry =
+    neteaseEnabled && (primarySource === 'netease' || Boolean(neteaseProfile));
 
   const renderItem = (item: NavEntry, accented = false) => {
     const isActive = activeTab === item.id;
@@ -511,24 +517,26 @@ export const Sidebar: React.FC = () => {
         <div className="win-nav-group">
           {discoverNav.map((item) => renderItem(item, true))}
 
-          <button
-            className={`win-nav-item is-accented ${personalFmActive ? 'is-fm-active' : ''}`}
-            onClick={handleStartPersonalFm}
-            disabled={fmLoading}
-            title={collapsed ? '私人漫游' : '开启私人漫游（自动无限续播）'}
-          >
-            <span className="win-nav-icon">
-              <RadioButton20Regular />
-            </span>
-            {!collapsed && (
-              <>
-                <span className="win-ellipsis" style={{ flex: 1 }}>
-                  {fmLoading ? '正在漫游…' : '私人漫游'}
-                </span>
-                {personalFmActive && <span className="win-nav-dot online" title="漫游播放中" />}
-              </>
-            )}
-          </button>
+          {neteaseEnabled && (
+            <button
+              className={`win-nav-item is-accented ${personalFmActive ? 'is-fm-active' : ''}`}
+              onClick={handleStartPersonalFm}
+              disabled={fmLoading}
+              title={collapsed ? '私人漫游' : '开启私人漫游（自动无限续播）'}
+            >
+              <span className="win-nav-icon">
+                <RadioButton20Regular />
+              </span>
+              {!collapsed && (
+                <>
+                  <span className="win-ellipsis" style={{ flex: 1 }}>
+                    {fmLoading ? '正在漫游…' : '私人漫游'}
+                  </span>
+                  {personalFmActive && <span className="win-nav-dot online" title="漫游播放中" />}
+                </>
+              )}
+            </button>
+          )}
 
           {renderItem(
             {
@@ -544,39 +552,41 @@ export const Sidebar: React.FC = () => {
         <div className="win-nav-group" style={{ marginTop: 6 }}>
           {!collapsed && <div className="win-nav-section-label">我的</div>}
 
-          <div
-            className={`win-nav-item is-accented win-nav-liked-row ${isLikedActive ? 'active' : ''}`}
-            onClick={handleOpenLiked}
-            role="button"
-            tabIndex={0}
-            title={collapsed ? '我喜欢的音乐' : undefined}
-          >
-            <span className="win-nav-icon">
-              {isLikedActive ? <Heart20Filled /> : <Heart20Regular />}
-            </span>
-            {!collapsed && (
-              <>
-                <span className="win-ellipsis" style={{ flex: 1 }}>
-                  我喜欢的音乐
-                </span>
-                <button
-                  className={`win-nav-heartbeat-btn ${heartbeatActive ? 'active' : ''}`}
-                  title={heartbeatActive ? '心动模式已开启' : '心动模式'}
-                  aria-label="心动模式"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    audioEngine.startHeartbeatMode();
-                  }}
-                >
-                  {heartbeatActive ? (
-                    <HeartPulse20Filled style={{ width: 16, height: 16 }} />
-                  ) : (
-                    <HeartPulse20Regular style={{ width: 16, height: 16 }} />
-                  )}
-                </button>
-              </>
-            )}
-          </div>
+          {neteaseEnabled && (
+            <div
+              className={`win-nav-item is-accented win-nav-liked-row ${isLikedActive ? 'active' : ''}`}
+              onClick={handleOpenLiked}
+              role="button"
+              tabIndex={0}
+              title={collapsed ? '我喜欢的音乐' : undefined}
+            >
+              <span className="win-nav-icon">
+                {isLikedActive ? <Heart20Filled /> : <Heart20Regular />}
+              </span>
+              {!collapsed && (
+                <>
+                  <span className="win-ellipsis" style={{ flex: 1 }}>
+                    我喜欢的音乐
+                  </span>
+                  <button
+                    className={`win-nav-heartbeat-btn ${heartbeatActive ? 'active' : ''}`}
+                    title={heartbeatActive ? '心动模式已开启' : '心动模式'}
+                    aria-label="心动模式"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      audioEngine.startHeartbeatMode();
+                    }}
+                  >
+                    {heartbeatActive ? (
+                      <HeartPulse20Filled style={{ width: 16, height: 16 }} />
+                    ) : (
+                      <HeartPulse20Regular style={{ width: 16, height: 16 }} />
+                    )}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
 
           {renderItem(
             {

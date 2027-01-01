@@ -119,17 +119,18 @@ export const PlayerBar: React.FC = () => {
   const setDesktopLyrics = usePlayerStore((s) => s.setDesktopLyrics);
   const sidecarOnline = usePlayerStore((s) => s.sidecarOnline);
   const showToast = usePlayerStore((s) => s.showToast);
+  const setSmartShuffleModalOpen = usePlayerStore((s) => s.setSmartShuffleModalOpen);
 
   const commentTotal = useTrackCommentCount(currentTrack, sidecarOnline);
 
   const playModeTitle =
     playMode === 'shuffle'
-      ? '智能随机（点击切换顺序播放）'
+      ? '智能随机 · 右键调维度'
       : playMode === 'single'
-      ? '单曲循环（点击切换智能随机）'
+      ? '单曲循环 · 右键调维度'
       : playMode === 'loop'
-      ? '列表循环（点击切换单曲循环）'
-      : '顺序播放（点击切换列表循环）';
+      ? '列表循环 · 右键调维度'
+      : '顺序播放 · 右键调维度';
   const playModeIcon =
     playMode === 'shuffle' ? (
       <ArrowShuffle20Regular />
@@ -300,6 +301,11 @@ export const PlayerBar: React.FC = () => {
                 type="button"
                 className={`win-ghost-btn ${playMode !== 'sequence' ? 'is-active' : ''}`}
                 onClick={cyclePlayMode}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSmartShuffleModalOpen(true);
+                }}
                 aria-label={playModeTitle}
               >
                 {playModeIcon}
@@ -310,76 +316,70 @@ export const PlayerBar: React.FC = () => {
 
         {/* Right: Lyrics + Frameless Comment Count + Queue + Volume */}
         <div className="win-playerbar-right">
-          <Tooltip
-            content={
-              desktopLyrics.enabled
-                ? `${
-                    desktopLyrics.mode === 'taskbar'
-                      ? '任务栏嵌入'
-                      : desktopLyrics.mode === 'dock-top'
-                      ? '顶部停靠栏'
-                      : desktopLyrics.mode === 'dock-bottom'
-                      ? '底部停靠栏'
-                      : desktopLyrics.mode === 'dock-left'
-                      ? '左侧停靠栏'
-                      : desktopLyrics.mode === 'dock-right'
-                      ? '右侧停靠栏'
-                      : desktopLyrics.mode === 'wallpaper'
-                      ? '桌面壁纸模式'
-                      : '桌面悬浮'
-                  }（右键切换模式）`
-                : '桌面 / 任务栏歌词（右键切换模式）'
-            }
-            relationship="label"
-          >
-            <button
-              type="button"
-              className={`win-ghost-btn ${desktopLyrics.enabled ? 'is-active' : ''}`}
-              aria-label="桌面 / 状态栏歌词"
-              onClick={() => {
-                const nextEnabled = !desktopLyrics.enabled;
-                setDesktopLyrics({ enabled: nextEnabled });
-                if (nextEnabled) {
-                  audioEngine.pushDesktopLyricsTimeline();
-                }
-              }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                const order: Array<
-                  | 'taskbar'
-                  | 'floating'
-                  | 'dock-top'
-                  | 'dock-bottom'
-                  | 'dock-left'
-                  | 'dock-right'
-                  | 'wallpaper'
-                > = [
-                  'taskbar',
-                  'floating',
-                  'dock-top',
-                  'dock-bottom',
-                  'dock-left',
-                  'dock-right',
-                  'wallpaper',
-                ];
-                const nextMode = order[(order.indexOf(desktopLyrics.mode) + 1) % order.length];
-                setDesktopLyrics({ enabled: true, mode: nextMode });
-                audioEngine.pushDesktopLyricsTimeline();
-                const labels = {
-                  taskbar: '任务栏嵌入',
-                  floating: '桌面悬浮',
-                  'dock-top': '顶部停靠栏',
-                  'dock-bottom': '底部停靠栏',
-                  'dock-left': '左侧停靠栏',
-                  'dock-right': '右侧停靠栏',
-                  wallpaper: '桌面壁纸模式',
-                };
-                showToast(`已切换为：${labels[nextMode]}`);
-              }}
+          {desktopLyrics.enabled && (
+            <Tooltip
+              content={`${
+                desktopLyrics.mode === 'taskbar'
+                  ? '任务栏嵌入'
+                  : desktopLyrics.mode === 'dock-top'
+                  ? '顶部停靠栏'
+                  : desktopLyrics.mode === 'dock-bottom'
+                  ? '底部停靠栏'
+                  : desktopLyrics.mode === 'dock-left'
+                  ? '左侧停靠栏'
+                  : desktopLyrics.mode === 'dock-right'
+                  ? '右侧停靠栏'
+                  : desktopLyrics.mode === 'wallpaper'
+                  ? '桌面壁纸模式'
+                  : '桌面悬浮'
+              }（右键切换模式）`}
+              relationship="label"
             >
-              <LyricsCaptionIcon />
-            </button>
-          </Tooltip>
+              <button
+                type="button"
+                className="win-ghost-btn is-active"
+                aria-label="桌面 / 状态栏歌词"
+                onClick={() => {
+                  setDesktopLyrics({ enabled: false });
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  const order: Array<
+                    | 'taskbar'
+                    | 'floating'
+                    | 'dock-top'
+                    | 'dock-bottom'
+                    | 'dock-left'
+                    | 'dock-right'
+                    | 'wallpaper'
+                  > = [
+                    'taskbar',
+                    'floating',
+                    'dock-top',
+                    'dock-bottom',
+                    'dock-left',
+                    'dock-right',
+                    'wallpaper',
+                  ];
+                  const nextMode = order[(order.indexOf(desktopLyrics.mode) + 1) % order.length];
+                  setDesktopLyrics({ enabled: true, mode: nextMode });
+                  audioEngine.pushDesktopLyricsTimeline();
+                  const labels = {
+                    taskbar: '任务栏嵌入',
+                    floating: '桌面悬浮',
+                    'dock-top': '顶部停靠栏',
+                    'dock-bottom': '底部停靠栏',
+                    'dock-left': '左侧停靠栏',
+                    'dock-right': '右侧停靠栏',
+                    wallpaper: '桌面壁纸模式',
+                  };
+                  showToast(`已切换为：${labels[nextMode]}`);
+                }}
+              >
+                <LyricsCaptionIcon />
+              </button>
+            </Tooltip>
+          )}
 
           <Tooltip content="评论与歌曲百科" relationship="label">
             <button

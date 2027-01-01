@@ -47,8 +47,14 @@ import { audioEngine } from '../../services/audioEngine';
 import { rustAudioBridge, type MeloMlStatus } from '../../services/audio/rustAudioBridge';
 import type { AccentColorMode, BackdropMode, GlobalHotkeysConfig } from '../../types/music';
 import { formatKeyboardShortcutEvent } from '../../utils/smartPlaylists';
+import { describeSmartShuffleDims } from '../../utils/smartShuffle';
 import { MeloLogo } from '../MeloLogo';
-import { DesktopLyricsView } from './DesktopLyricsView';
+import {
+  getCustomFontFileName,
+  UI_FONT_PRESETS,
+  type UiFontPresetId,
+} from '../../data/fontPresets';
+import { ComponentLibraryView } from './ComponentLibraryView';
 import { AdvancedAudioAndRemoteSection } from '../settings/AdvancedAudioAndRemoteSection';
 import {
   APP_VERSION,
@@ -90,6 +96,15 @@ const OPEN_SOURCE_CREDITS: Array<{ name: string; url: string }> = [
   { name: 'Mixxx', url: 'https://github.com/mixxxdj/mixxx' },
   { name: 'Demucs', url: 'https://github.com/facebookresearch/demucs' },
   { name: 'beat_this', url: 'https://github.com/CPJKU/beat_this' },
+  { name: 'LAION-AI CLAP', url: 'https://github.com/LAION-AI/CLAP' },
+  { name: 'ONNX Runtime (ort)', url: 'https://github.com/pykeio/ort' },
+  { name: 'tract', url: 'https://github.com/sonos/tract' },
+  { name: 'AutoEq', url: 'https://github.com/jaakkopasanen/AutoEq' },
+  { name: 'OpenRGB', url: 'https://gitlab.com/CalcProgrammer1/OpenRGB' },
+  { name: 'Home Assistant', url: 'https://github.com/home-assistant/core' },
+  { name: 'audioMotion-analyzer', url: 'https://github.com/hvianna/audioMotion-analyzer' },
+  { name: 'Inter', url: 'https://github.com/rsms/inter' },
+  { name: 'Noto Sans SC', url: 'https://github.com/notofonts/noto-cjk' },
   { name: 'uv', url: 'https://github.com/astral-sh/uv' },
   { name: 'windows-rs', url: 'https://github.com/microsoft/windows-rs' },
   { name: 'lofty-rs', url: 'https://github.com/Serial-ATA/lofty-rs' },
@@ -199,6 +214,9 @@ export const SettingsView: React.FC = () => {
   const setAccentColorMode = usePlayerStore((s) => s.setAccentColorMode);
   const customAccentColor = usePlayerStore((s) => s.customAccentColor);
   const setCustomAccentColor = usePlayerStore((s) => s.setCustomAccentColor);
+  const uiFontPreset = usePlayerStore((s) => s.uiFontPreset);
+  const customUiFont = usePlayerStore((s) => s.customUiFont);
+  const setUiFont = usePlayerStore((s) => s.setUiFont);
   const autoScanLocal = usePlayerStore((s) => s.autoScanLocal);
   const setAutoScanLocal = usePlayerStore((s) => s.setAutoScanLocal);
   const neteaseQuality = usePlayerStore((s) => s.neteaseQuality);
@@ -212,6 +230,8 @@ export const SettingsView: React.FC = () => {
   const flowMixProfile = usePlayerStore((s) => s.flowMixProfile);
   const setFlowMixProfile = usePlayerStore((s) => s.setFlowMixProfile);
   const lastMixStatus = usePlayerStore((s) => s.lastMixStatus);
+  const smartShuffleDims = usePlayerStore((s) => s.smartShuffleDims);
+  const setSmartShuffleModalOpen = usePlayerStore((s) => s.setSmartShuffleModalOpen);
   const crossfadeSeconds = usePlayerStore((s) => s.crossfadeSeconds);
   const setCrossfadeSeconds = usePlayerStore((s) => s.setCrossfadeSeconds);
   const automixExpressive = usePlayerStore((s) => s.automixExpressive);
@@ -276,7 +296,7 @@ export const SettingsView: React.FC = () => {
 
   const [recordingHotkey, setRecordingHotkey] = useState<keyof Omit<GlobalHotkeysConfig, 'enabled'> | null>(null);
 
-  const [settingsTab, setSettingsTab] = useState<'general' | 'lyrics' | 'about'>('general');
+  const [settingsTab, setSettingsTab] = useState<'general' | 'components' | 'about'>('general');
   const [transitionOpen, setTransitionOpen] = useState(transitionMode !== 'off');
   const [cacheInfo, setCacheInfo] = useState({
     cacheBytes: 0,
@@ -611,11 +631,11 @@ export const SettingsView: React.FC = () => {
           <button
             type="button"
             role="tab"
-            aria-selected={settingsTab === 'lyrics'}
-            className={`win-pivot-btn ${settingsTab === 'lyrics' ? 'active' : ''}`}
-            onClick={() => setSettingsTab('lyrics')}
+            aria-selected={settingsTab === 'components'}
+            className={`win-pivot-btn ${settingsTab === 'components' ? 'active' : ''}`}
+            onClick={() => setSettingsTab('components')}
           >
-            桌面歌词
+            组件库
           </button>
           <button
             type="button"
@@ -629,8 +649,8 @@ export const SettingsView: React.FC = () => {
         </div>
       </div>
 
-      {settingsTab === 'lyrics' ? (
-        <DesktopLyricsView embedded />
+      {settingsTab === 'components' ? (
+        <ComponentLibraryView />
       ) : settingsTab === 'about' ? (
         <div>
           <section className="win-settings-section">
@@ -790,17 +810,80 @@ export const SettingsView: React.FC = () => {
                 icon={<Window20Regular />}
                 title="窗口材质"
                 control={
-                  <Dropdown
-                    value={backdropLabel}
-                    selectedOptions={[backdrop]}
-                    onOptionSelect={(_, d) => handleBackdropChange((d.optionValue || 'mica') as BackdropMode)}
-                    style={{ minWidth: 168 }}
-                  >
-                    <Option value="mica">Mica</Option>
-                    <Option value="mica-alt">Mica Alt</Option>
-                    <Option value="acrylic">Acrylic</Option>
-                    <Option value="none">纯色</Option>
-                  </Dropdown>
+                  <div className="win-segmented">
+                    {(
+                      [
+                        { id: 'mica', label: 'Mica' },
+                        { id: 'mica-alt', label: 'Mica Alt' },
+                        { id: 'acrylic', label: 'Acrylic' },
+                        { id: 'none', label: '纯色' },
+                      ] as Array<{ id: BackdropMode; label: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`win-segmented-btn ${backdrop === opt.id ? 'active' : ''}`}
+                        onClick={() => handleBackdropChange(opt.id)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                }
+              />
+
+              <SettingsCard
+                icon={<TextQuote20Regular />}
+                title="界面字体"
+                control={
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    {uiFontPreset === 'custom' && (
+                      <Button
+                        appearance="secondary"
+                        icon={<FolderOpen16Regular />}
+                        onClick={async () => {
+                          if (!isTauri()) return;
+                          try {
+                            const picked = await open({
+                              multiple: false,
+                              filters: [
+                                { name: '字体文件', extensions: ['ttf', 'otf', 'woff2', 'woff'] },
+                              ],
+                            });
+                            if (typeof picked === 'string' && picked) {
+                              setUiFont('custom', picked);
+                              showToast(`已应用字体：${getCustomFontFileName(picked)}`);
+                            }
+                          } catch {}
+                        }}
+                      >
+                        {getCustomFontFileName(customUiFont) || '选择字体文件'}
+                      </Button>
+                    )}
+                    <div className="win-segmented">
+                      {UI_FONT_PRESETS.map((p) => {
+                        const active =
+                          (UI_FONT_PRESETS.some((x) => x.id === uiFontPreset)
+                            ? uiFontPreset
+                            : 'modern') === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            className={`win-segmented-btn ${active ? 'active' : ''}`}
+                            onClick={() => {
+                              setUiFont(p.id);
+                              if (p.id !== 'custom') {
+                                showToast(`已切换字体：${p.label}`);
+                              }
+                            }}
+                          >
+                            {p.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 }
               />
 
@@ -897,63 +980,51 @@ export const SettingsView: React.FC = () => {
 
               <SettingsExpander
                 icon={<Cloud20Regular />}
-                title="主音源与补充音源"
-                description="主页与侧边栏优先显示主音源歌单；其余音源归为补充音源用于无版权补位"
-                defaultOpen={true}
+                title="音源与侧栏"
+                description="设置主音源与侧栏分组显示，更多音源可在组件库开启"
+                defaultOpen={false}
               >
-                <div style={{ padding: '4px 0 12px' }}>
-                  <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>选择主音源</div>
-                  <div className="win-primary-picker">
-                    {(
-                      [
-                        { id: 'netease', label: '网易云音乐', desc: '推荐 / 心动 / 云盘' },
-                        { id: 'local', label: '本地音乐', desc: '无损 FLAC 与专辑墙' },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        className={`win-primary-option ${primarySource === opt.id ? 'active' : ''}`}
-                        onClick={() => {
-                          setPrimarySource(opt.id);
-                          showToast(`已将「${opt.label}」设为主音源`);
-                        }}
-                      >
-                        <span style={{ fontSize: 13, fontWeight: 600 }}>{opt.label}</span>
-                        <span style={{ fontSize: 11.5, color: 'var(--win-text-secondary)' }}>
-                          {opt.desc}
-                        </span>
-                      </button>
-                    ))}
+                {visibleSources.netease !== false && (
+                  <div style={{ padding: '4px 0 12px' }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>选择主音源</div>
+                    <div className="win-primary-picker">
+                      {(
+                        [
+                          { id: 'netease', label: '网易云音乐', desc: '推荐 / 心动 / 云盘' },
+                          { id: 'local', label: '本地音乐', desc: '无损 FLAC 与专辑墙' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className={`win-primary-option ${primarySource === opt.id ? 'active' : ''}`}
+                          onClick={() => {
+                            setPrimarySource(opt.id);
+                            showToast(`已将「${opt.label}」设为主音源`);
+                          }}
+                        >
+                          <span style={{ fontSize: 13, fontWeight: 600 }}>{opt.label}</span>
+                          <span style={{ fontSize: 11.5, color: 'var(--win-text-secondary)' }}>
+                            {opt.desc}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-                <SettingsSubRow
-                  title="默认折叠侧栏「补充音源」分组"
-                  control={
-                    <Switch
-                      checked={sidebarOnlineCollapsed}
-                      onChange={(_, d) => setSidebarOnlineCollapsed(d.checked)}
-                    />
-                  }
-                />
-                <SettingsSubRow
-                  title="显示网易云音乐"
-                  control={
-                    <Switch
-                      checked={visibleSources.netease}
-                      onChange={(_, d) => setSourceVisible('netease', d.checked)}
-                    />
-                  }
-                />
-                <SettingsSubRow
-                  title="显示 LX 自定义音源"
-                  control={
-                    <Switch
-                      checked={visibleSources.lx}
-                      onChange={(_, d) => setSourceVisible('lx', d.checked)}
-                    />
-                  }
-                />
+                )}
+                {(visibleSources.netease !== false ||
+                  visibleSources.lx !== false ||
+                  visibleSources.cloud !== false) && (
+                  <SettingsSubRow
+                    title="默认折叠侧栏「补充音源」分组"
+                    control={
+                      <Switch
+                        checked={sidebarOnlineCollapsed}
+                        onChange={(_, d) => setSidebarOnlineCollapsed(d.checked)}
+                      />
+                    }
+                  />
+                )}
                 <SettingsSubRow
                   title="显示私有云 / NAS (WebDAV & Subsonic)"
                   control={
@@ -1053,21 +1124,8 @@ export const SettingsView: React.FC = () => {
                           {mlStatus && (
                             <span
                               className={`win-status-pill ${mlStatus.melofluxLoaded ? 'accent' : ''}`}
-                              title={
-                                mlStatus.melofluxLoaded
-                                  ? `MeloFlux: ${mlStatus.melofluxPath || '内置模型'}\nFlowRank: ${
-                                      mlStatus.flowrankLoaded
-                                        ? `${mlStatus.flowrankPath || '内置模型'}（无 CLAP 时走规则老师兜底）`
-                                        : '未加载（规则老师兜底）'
-                                    }`
-                                  : mlStatus.melofluxError || '未加载 ONNX 模型'
-                              }
                             >
-                              {mlStatus.melofluxLoaded
-                                ? mlStatus.flowrankLoaded
-                                  ? 'MeloFlux · FlowRank ONNX 就绪'
-                                  : 'MeloFlux ONNX 就绪'
-                                : 'ONNX 模型未就绪'}
+                              {mlStatus.melofluxLoaded ? '智能混音已就绪' : '模型未就绪'}
                             </span>
                           )}
                         </div>
@@ -1098,18 +1156,34 @@ export const SettingsView: React.FC = () => {
                           >
                             Pro
                           </button>
-                          <button
-                            type="button"
-                            className={`win-segmented-btn ${flowMixProfile === 'ultra' ? 'active' : ''}`}
-                            onClick={() => {
-                              setFlowMixProfile('ultra');
-                              refreshAiStatus();
-                              audioEngine.reanalyzeCurrentTrackForFlowMix();
-                            }}
-                          >
-                            Ultra
-                          </button>
+                          {(aiStatus?.ready || flowMixProfile === 'ultra') && (
+                            <button
+                              type="button"
+                              className={`win-segmented-btn ${flowMixProfile === 'ultra' ? 'active' : ''}`}
+                              onClick={() => {
+                                setFlowMixProfile('ultra');
+                                refreshAiStatus();
+                                audioEngine.reanalyzeCurrentTrackForFlowMix();
+                              }}
+                            >
+                              Ultra
+                            </button>
+                          )}
                         </div>
+                      }
+                    />
+
+                    <SettingsSubRow
+                      title="智能随机维度"
+                      description={describeSmartShuffleDims(smartShuffleDims)}
+                      control={
+                        <Button
+                          appearance="secondary"
+                          size="small"
+                          onClick={() => setSmartShuffleModalOpen(true)}
+                        >
+                          调节
+                        </Button>
                       }
                     />
 
@@ -1247,73 +1321,99 @@ export const SettingsView: React.FC = () => {
                 />
               </SettingsExpander>
 
-              <SettingsExpander
-                icon={<HiResQualityIcon />}
-                title="音质与换源"
-                description={`网易云优先 ${neteaseQualityLabel} · LX 目标 ${lxQualityLabel}`}
-                defaultOpen={false}
-              >
-                <SettingsSubRow
-                  title="网易云优先音质"
-                  control={
-                    <Dropdown
-                      value={neteaseQualityLabel}
-                      selectedOptions={[neteaseQuality]}
-                      onOptionSelect={(_, d) => setNeteaseQuality(d.optionValue || 'exhigh')}
-                      style={{ minWidth: 185 }}
-                    >
-                      <Option value="standard">标准 (128k)</Option>
-                      <Option value="exhigh">极高 (HQ 320k)</Option>
-                      <Option value="lossless">无损 (SQ FLAC)</Option>
-                      <Option value="hires">Hi-Res</Option>
-                      <Option value="sky">沉浸环绕声 (杜比/空间)</Option>
-                      <Option value="jymaster">超清母带</Option>
-                    </Dropdown>
-                  }
-                />
-                <SettingsSubRow
-                  title="LX 音源目标音质"
-                  control={
-                    <Dropdown
-                      value={lxQualityLabel}
-                      selectedOptions={[lxQuality]}
-                      onOptionSelect={(_, d) => setLxQuality(d.optionValue || 'flac')}
-                      style={{ minWidth: 185 }}
-                    >
-                      <Option value="128k">128k</Option>
-                      <Option value="320k">320k (HQ)</Option>
-                      <Option value="flac">FLAC (SQ)</Option>
-                      <Option value="flac24bit">FLAC 24-bit (Hi-Res)</Option>
-                    </Dropdown>
-                  }
-                />
-                <SettingsSubRow
-                  title="灰歌 / 试听自动走 LX 换源"
-                  control={
-                    <Switch checked={autoLxFallback} onChange={(_, d) => setAutoLxFallback(d.checked)} />
-                  }
-                />
-              </SettingsExpander>
+              {(visibleSources.netease !== false || visibleSources.lx !== false) && (
+                <SettingsExpander
+                  icon={<HiResQualityIcon />}
+                  title="音质与换源"
+                  description={[
+                    visibleSources.netease !== false ? `网易云优先 ${neteaseQualityLabel}` : '',
+                    visibleSources.lx !== false ? `LX 目标 ${lxQualityLabel}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  defaultOpen={false}
+                >
+                  {visibleSources.netease !== false && (
+                    <SettingsSubRow
+                      title="网易云优先音质"
+                      control={
+                        <Dropdown
+                          value={neteaseQualityLabel}
+                          selectedOptions={[neteaseQuality]}
+                          onOptionSelect={(_, d) => setNeteaseQuality(d.optionValue || 'exhigh')}
+                          style={{ minWidth: 185 }}
+                        >
+                          <Option value="standard">标准 (128k)</Option>
+                          <Option value="exhigh">极高 (HQ 320k)</Option>
+                          <Option value="lossless">无损 (SQ FLAC)</Option>
+                          <Option value="hires">Hi-Res</Option>
+                          <Option value="sky">沉浸环绕声 (杜比/空间)</Option>
+                          <Option value="jymaster">超清母带</Option>
+                        </Dropdown>
+                      }
+                    />
+                  )}
+                  {visibleSources.lx !== false && (
+                    <>
+                      <SettingsSubRow
+                        title="LX 音源目标音质"
+                        control={
+                          <div className="win-segmented">
+                            {(
+                              [
+                                { id: '128k', label: '128k' },
+                                { id: '320k', label: '320k' },
+                                { id: 'flac', label: 'FLAC' },
+                                { id: 'flac24bit', label: '24-bit' },
+                              ] as const
+                            ).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                className={`win-segmented-btn ${lxQuality === opt.id ? 'active' : ''}`}
+                                onClick={() => setLxQuality(opt.id)}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        }
+                      />
+                      <SettingsSubRow
+                        title="灰歌 / 试听自动走 LX 换源"
+                        control={
+                          <Switch
+                            checked={autoLxFallback}
+                            onChange={(_, d) => setAutoLxFallback(d.checked)}
+                          />
+                        }
+                      />
+                    </>
+                  )}
+                </SettingsExpander>
+              )}
 
-              <SettingsCard
-                icon={<Heart20Regular />}
-                title="红心收藏目标平台"
-                control={
-                  <Dropdown
-                    value={likeTargetLabel}
-                    selectedOptions={[likeTargetMode]}
-                    onOptionSelect={(_, d) =>
-                      setLikeTargetMode((d.optionValue || 'auto') as 'auto' | 'netease' | 'local' | 'ask')
-                    }
-                    style={{ minWidth: 200 }}
-                  >
-                    <Option value="auto">跟随歌曲原平台</Option>
-                    <Option value="netease">优先同步网易云 + 本地</Option>
-                    <Option value="local">仅收藏到本地喜欢</Option>
-                    <Option value="ask">每次弹窗选择歌单</Option>
-                  </Dropdown>
-                }
-              />
+              {visibleSources.netease !== false && (
+                <SettingsCard
+                  icon={<Heart20Regular />}
+                  title="红心收藏目标平台"
+                  control={
+                    <Dropdown
+                      value={likeTargetLabel}
+                      selectedOptions={[likeTargetMode]}
+                      onOptionSelect={(_, d) =>
+                        setLikeTargetMode((d.optionValue || 'auto') as 'auto' | 'netease' | 'local' | 'ask')
+                      }
+                      style={{ minWidth: 200 }}
+                    >
+                      <Option value="auto">跟随歌曲原平台</Option>
+                      <Option value="netease">优先同步网易云 + 本地</Option>
+                      <Option value="local">仅收藏到本地喜欢</Option>
+                      <Option value="ask">每次弹窗选择歌单</Option>
+                    </Dropdown>
+                  }
+                />
+              )}
             </div>
           </section>
 
@@ -1321,26 +1421,28 @@ export const SettingsView: React.FC = () => {
           <section className="win-settings-section">
             <h2 className="win-settings-section-title">歌词</h2>
             <div className="win-settings-stack">
-              <SettingsCard
-                icon={<SlideText20Regular />}
-                title="状态栏与桌面歌词"
-                control={
-                  <>
-                    <Switch
-                      checked={desktopLyrics.enabled}
-                      onChange={(_, d) => {
-                        setDesktopLyrics({ enabled: d.checked });
-                        if (d.checked) {
-                          audioEngine.pushDesktopLyricsTimeline();
-                        }
-                      }}
-                    />
-                    <Button appearance="secondary" size="small" onClick={() => setSettingsTab('lyrics')}>
-                      打开配置
-                    </Button>
-                  </>
-                }
-              />
+              {desktopLyrics.enabled && (
+                <SettingsCard
+                  icon={<SlideText20Regular />}
+                  title="状态栏与桌面歌词"
+                  control={
+                    <>
+                      <Switch
+                        checked={desktopLyrics.enabled}
+                        onChange={(_, d) => {
+                          setDesktopLyrics({ enabled: d.checked });
+                          if (d.checked) {
+                            audioEngine.pushDesktopLyricsTimeline();
+                          }
+                        }}
+                      />
+                      <Button appearance="secondary" size="small" onClick={() => setSettingsTab('components')}>
+                        组件库
+                      </Button>
+                    </>
+                  }
+                />
+              )}
 
               <SettingsCard
                 icon={<LoudnessBalanceIcon />}
@@ -1448,7 +1550,7 @@ export const SettingsView: React.FC = () => {
               <SettingsCard
                 icon={<Folder20Regular />}
                 title="下载保存路径"
-                description={cacheInfo.downloadDir}
+                description={cacheInfo.downloadDir.replace(/^\\\\\?\\/, '')}
                 control={
                   <Button
                     appearance="secondary"
@@ -1731,11 +1833,11 @@ export const SettingsView: React.FC = () => {
                     />
                   }
                 />
-                <SettingsSubRow
-                  title="Discord Rich Presence"
-                  control={
-                    <>
-                      {discordRpcEnabled && (
+                {discordRpcEnabled && (
+                  <SettingsSubRow
+                    title="Discord Rich Presence"
+                    control={
+                      <>
                         <Input
                           size="small"
                           style={{ width: 180 }}
@@ -1743,59 +1845,63 @@ export const SettingsView: React.FC = () => {
                           value={discordClientId}
                           onChange={(_, d) => setDiscordRpc(true, d.value)}
                         />
-                      )}
+                        <Switch
+                          checked={discordRpcEnabled}
+                          onChange={(_, d) => setDiscordRpc(d.checked)}
+                        />
+                      </>
+                    }
+                  />
+                )}
+                {visibleSources.netease !== false && (
+                  <SettingsSubRow
+                    title="网易云听歌记录上报"
+                    description="播放达标时自动同步至网易云音乐「最近播放」与听歌排行"
+                    control={
                       <Switch
-                        checked={discordRpcEnabled}
-                        onChange={(_, d) => setDiscordRpc(d.checked)}
+                        checked={neteaseScrobbleEnabled}
+                        onChange={(_, d) => setNeteaseScrobbleEnabled(d.checked)}
                       />
-                    </>
-                  }
-                />
-                <SettingsSubRow
-                  title="网易云听歌记录上报"
-                  description="播放达标时自动同步至网易云音乐「最近播放」与听歌排行"
-                  control={
-                    <Switch
-                      checked={neteaseScrobbleEnabled}
-                      onChange={(_, d) => setNeteaseScrobbleEnabled(d.checked)}
-                    />
-                  }
-                />
-                <SettingsSubRow
-                  title="Last.fm Scrobble"
-                  control={
-                    <Switch
-                      checked={lastFm.enabled}
-                      onChange={(_, d) => setLastFm({ enabled: d.checked })}
-                    />
-                  }
-                />
+                    }
+                  />
+                )}
                 {lastFm.enabled && (
-                  <div style={{ padding: '10px 18px 14px 52px', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <Input
-                      size="small"
-                      style={{ flex: 1, minWidth: 160 }}
-                      placeholder="API Key"
-                      value={lastFm.apiKey}
-                      onChange={(_, d) => setLastFm({ apiKey: d.value })}
+                  <>
+                    <SettingsSubRow
+                      title="Last.fm Scrobble"
+                      control={
+                        <Switch
+                          checked={lastFm.enabled}
+                          onChange={(_, d) => setLastFm({ enabled: d.checked })}
+                        />
+                      }
                     />
-                    <Input
-                      size="small"
-                      style={{ flex: 1, minWidth: 160 }}
-                      placeholder="API Secret"
-                      type="password"
-                      value={lastFm.apiSecret}
-                      onChange={(_, d) => setLastFm({ apiSecret: d.value })}
-                    />
-                    <Input
-                      size="small"
-                      style={{ flex: 1, minWidth: 160 }}
-                      placeholder="Session Key"
-                      type="password"
-                      value={lastFm.sessionKey}
-                      onChange={(_, d) => setLastFm({ sessionKey: d.value })}
-                    />
-                  </div>
+                    <div style={{ padding: '10px 18px 14px 52px', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <Input
+                        size="small"
+                        style={{ flex: 1, minWidth: 160 }}
+                        placeholder="API Key"
+                        value={lastFm.apiKey}
+                        onChange={(_, d) => setLastFm({ apiKey: d.value })}
+                      />
+                      <Input
+                        size="small"
+                        style={{ flex: 1, minWidth: 160 }}
+                        placeholder="API Secret"
+                        type="password"
+                        value={lastFm.apiSecret}
+                        onChange={(_, d) => setLastFm({ apiSecret: d.value })}
+                      />
+                      <Input
+                        size="small"
+                        style={{ flex: 1, minWidth: 160 }}
+                        placeholder="Session Key"
+                        type="password"
+                        value={lastFm.sessionKey}
+                        onChange={(_, d) => setLastFm({ sessionKey: d.value })}
+                      />
+                    </div>
+                  </>
                 )}
               </SettingsExpander>
 

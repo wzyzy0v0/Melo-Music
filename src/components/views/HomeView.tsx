@@ -203,6 +203,8 @@ export const HomeView: React.FC = () => {
   const openDetail = usePlayerStore((s) => s.openDetail);
   const openContextMenu = usePlayerStore((s) => s.openContextMenu);
   const primarySource = usePlayerStore((s) => s.primarySource);
+  const visibleSources = usePlayerStore((s) => s.visibleSources);
+  const neteaseEnabled = visibleSources.netease !== false;
   const localTracks = usePlayerStore((s) => s.localTracks);
   const recentTracks = usePlayerStore((s) => s.recentTracks);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
@@ -240,7 +242,7 @@ export const HomeView: React.FC = () => {
   }, [initialCache]);
 
   useEffect(() => {
-    if (!sidecarOnline) return;
+    if (!sidecarOnline || !neteaseEnabled) return;
     let cancelled = false;
 
     const seed = currentTrack?.source === 'netease' ? currentTrack.rawId : undefined;
@@ -501,28 +503,14 @@ export const HomeView: React.FC = () => {
   ];
 
   const displayPlaylists = useMemo(() => {
-    if (primarySource === 'local' && localPlaylists.length > 0) {
-      return localPlaylists.map((pl) => ({
-        id: pl.id,
-        name: pl.name,
-        coverUrl: pl.coverUrl || pl.tracks[0]?.coverUrl || '',
-        trackCount: pl.tracks.length,
-        playCount: 0,
-        source: 'local' as const,
-      }));
+    if (neteaseEnabled && neteaseRecommendPlaylists.length > 0) {
+      return neteaseRecommendPlaylists;
     }
-    return neteaseRecommendPlaylists;
-  }, [primarySource, localPlaylists, neteaseRecommendPlaylists]);
+    return [];
+  }, [neteaseEnabled, neteaseRecommendPlaylists]);
 
-  const playlistSectionTitle =
-    primarySource === 'local' && localPlaylists.length > 0
-      ? '我的跨源歌单'
-      : '推荐歌单';
-
-  const playlistSectionTab =
-    primarySource === 'local' && localPlaylists.length > 0
-      ? 'playlists'
-      : 'netease';
+  const playlistSectionTitle = '推荐歌单';
+  const playlistSectionTab = 'netease' as const;
 
   const todayList = showAllDaily ? neteaseDailySongs : neteaseDailySongs.slice(0, 8);
 
@@ -593,19 +581,19 @@ export const HomeView: React.FC = () => {
         </div>
       </section>
 
-      {/* Section 2: Primary Source Recommended Playlists (5-Column Flat Grid) */}
-      <section>
-        <div className="home-sec-head">
-          <button
-            className="home-sec-title-btn"
-            onClick={() => setActiveTab(playlistSectionTab)}
-          >
-            <span>{playlistSectionTitle}</span>
-            <ChevronRight20Regular style={{ opacity: 0.7 }} />
-          </button>
-        </div>
+      {/* Section 2: Recommended Playlists (5-Column Flat Grid) */}
+      {displayPlaylists.length > 0 && (
+        <section>
+          <div className="home-sec-head">
+            <button
+              className="home-sec-title-btn"
+              onClick={() => setActiveTab(playlistSectionTab)}
+            >
+              <span>{playlistSectionTitle}</span>
+              <ChevronRight20Regular style={{ opacity: 0.7 }} />
+            </button>
+          </div>
 
-        {displayPlaylists.length > 0 ? (
           <div className="home-playlist-strip">
             {displayPlaylists.slice(0, 10).map((pl) => {
               const playLabel = formatPlayCount(pl.playCount);
@@ -646,12 +634,8 @@ export const HomeView: React.FC = () => {
               );
             })}
           </div>
-        ) : (
-          <div className="win-card" style={{ color: 'var(--win-text-secondary)', fontSize: 13 }}>
-            {sidecarOnline ? '暂无推荐歌单' : '正在连接本地服务…'}
-          </div>
-        )}
-      </section>
+        </section>
+      )}
 
       {/* Section 2.5: 3×3 Flat Personalized Song Picks */}
       {forYouTracks.length > 0 && (

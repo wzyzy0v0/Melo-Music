@@ -1,6 +1,7 @@
 pub mod ai_stem;
 pub mod cache;
 pub mod cloud;
+pub mod components_ext;
 pub mod extras;
 pub mod lx;
 pub mod lyrics;

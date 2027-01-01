@@ -92,6 +92,31 @@ export interface FlowRankScoredItem {
   sameArtist: boolean;
 }
 
+export interface ClapComponentStatus {
+  installed: boolean;
+  modelReady: boolean;
+  runtimeReady: boolean;
+  enabled: boolean;
+  downloading: boolean;
+  downloadPercent: number;
+  downloadMessage: string;
+  extracting: boolean;
+  extractPaused: boolean;
+  extractDone: number;
+  extractTotal: number;
+  cachedCount: number;
+  diskBytes: number;
+  componentDir: string;
+  lastError?: string | null;
+}
+
+export interface ClapDownloadConfig {
+  modelUrl?: string;
+  modelSha256?: string;
+  ortDllUrl?: string;
+  ortDllSha256?: string;
+}
+
 export interface AbLoopRange {
   startMs: number;
   endMs: number;
@@ -532,6 +557,70 @@ class RustAudioBridge {
     } catch {
       return [];
     }
+  }
+
+  async clapGetStatus(): Promise<ClapComponentStatus | null> {
+    if (!isTauri()) return null;
+    try {
+      return await invoke<ClapComponentStatus>('clap_get_status');
+    } catch {
+      return null;
+    }
+  }
+
+  async clapSetEnabled(enabled: boolean): Promise<ClapComponentStatus | null> {
+    if (!isTauri()) return null;
+    return invoke<ClapComponentStatus>('clap_set_enabled', { enabled });
+  }
+
+  async clapDownloadComponent(config?: ClapDownloadConfig): Promise<ClapComponentStatus> {
+    if (!isTauri()) throw new Error('仅桌面端支持下载组件');
+    return invoke<ClapComponentStatus>('clap_download_component', { config: config || null });
+  }
+
+  async clapCancelDownload(): Promise<ClapComponentStatus | null> {
+    if (!isTauri()) return null;
+    return invoke<ClapComponentStatus>('clap_cancel_download');
+  }
+
+  async clapImportLocalFile(sourcePath: string): Promise<ClapComponentStatus> {
+    if (!isTauri()) throw new Error('仅桌面端支持导入组件');
+    return invoke<ClapComponentStatus>('clap_import_local_file', { sourcePath });
+  }
+
+  async clapStartExtraction(
+    tracks: Array<{ trackId: string; localPath: string }>
+  ): Promise<ClapComponentStatus> {
+    if (!isTauri()) throw new Error('仅桌面端支持指纹提取');
+    return invoke<ClapComponentStatus>('clap_start_extraction', { tracks });
+  }
+
+  async clapPauseExtraction(paused: boolean): Promise<ClapComponentStatus | null> {
+    if (!isTauri()) return null;
+    return invoke<ClapComponentStatus>('clap_pause_extraction', { paused });
+  }
+
+  async clapUninstall(): Promise<ClapComponentStatus> {
+    if (!isTauri()) throw new Error('仅桌面端支持卸载组件');
+    return invoke<ClapComponentStatus>('clap_uninstall');
+  }
+
+  subscribeClapStatus(cb: (st: ClapComponentStatus) => void): () => void {
+    if (!isTauri()) return () => {};
+    let unlisten: UnlistenFn | null = null;
+    let disposed = false;
+    listen<ClapComponentStatus>('clap-status', (ev) => {
+      if (!disposed && ev.payload) cb(ev.payload);
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }
 
   stop(): Promise<void> {

@@ -1479,10 +1479,12 @@ fn get_cache_info(app: AppHandle, state: State<'_, AppState>) -> Result<serde_js
         }
     }
     let download_dir = state.access.canonical_download_dir();
+    let display_dir = download_dir.to_string_lossy();
+    let clean_dir = display_dir.strip_prefix(r"\\?\").unwrap_or(&display_dir);
     Ok(serde_json::json!({
         "cacheBytes": total_bytes,
         "cacheFiles": file_count,
-        "downloadDir": download_dir.to_string_lossy().to_string()
+        "downloadDir": clean_dir
     }))
 }
 
@@ -1936,6 +1938,104 @@ async fn audio_ml_rank_flow(
 }
 
 #[tauri::command]
+fn clap_get_status() -> audio_engine::clap_engine::ClapComponentStatus {
+    audio_engine::clap_engine::get_status()
+}
+
+#[tauri::command]
+fn clap_set_enabled(enabled: bool) -> audio_engine::clap_engine::ClapComponentStatus {
+    audio_engine::clap_engine::set_enabled(enabled)
+}
+
+#[tauri::command]
+async fn clap_download_component(
+    app: AppHandle,
+    config: Option<audio_engine::clap_engine::ClapDownloadConfig>,
+) -> Result<audio_engine::clap_engine::ClapComponentStatus, String> {
+    audio_engine::clap_engine::download_component(app, config).await
+}
+
+#[tauri::command]
+fn clap_cancel_download() -> audio_engine::clap_engine::ClapComponentStatus {
+    audio_engine::clap_engine::cancel_download()
+}
+
+#[tauri::command]
+fn clap_import_local_file(
+    source_path: String,
+) -> Result<audio_engine::clap_engine::ClapComponentStatus, String> {
+    audio_engine::clap_engine::import_local_file(&source_path)
+}
+
+#[tauri::command]
+fn clap_start_extraction(
+    app: AppHandle,
+    tracks: Vec<audio_engine::clap_engine::ClapExtractTrackItem>,
+) -> Result<audio_engine::clap_engine::ClapComponentStatus, String> {
+    audio_engine::clap_engine::start_batch_extraction(app, tracks)
+}
+
+#[tauri::command]
+fn clap_pause_extraction(paused: bool) -> audio_engine::clap_engine::ClapComponentStatus {
+    audio_engine::clap_engine::pause_extraction(paused)
+}
+
+#[tauri::command]
+fn clap_uninstall() -> Result<audio_engine::clap_engine::ClapComponentStatus, String> {
+    audio_engine::clap_engine::uninstall()
+}
+
+#[tauri::command]
+async fn cloud_sync_push(
+    config: server::components_ext::CloudSyncConfig,
+    payload_json: String,
+) -> Result<server::components_ext::CloudSyncPushResult, String> {
+    server::components_ext::cloud_sync_push(config, payload_json).await
+}
+
+#[tauri::command]
+async fn cloud_sync_pull(
+    config: server::components_ext::CloudSyncConfig,
+) -> Result<String, String> {
+    server::components_ext::cloud_sync_pull(config).await
+}
+
+#[tauri::command]
+async fn lighting_push_color(
+    config: server::components_ext::AmbientLightingConfig,
+    r: u8,
+    g: u8,
+    b: u8,
+) -> Result<Vec<String>, String> {
+    server::components_ext::lighting_push_color(config, r, g, b).await
+}
+
+#[tauri::command]
+fn read_font_file_data_url(path: String) -> Result<String, String> {
+    use base64::Engine as _;
+    let p = std::path::Path::new(path.trim());
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let mime = match ext.as_str() {
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        _ => return Err("仅支持 .ttf / .otf / .woff2 / .woff 字体文件".to_string()),
+    };
+    let meta = std::fs::metadata(p).map_err(|e| format!("无法读取字体文件: {e}"))?;
+    if meta.len() > 36 * 1024 * 1024 {
+        return Err("字体文件过大（上限 36 MB）".to_string());
+    }
+    let bytes = std::fs::read(p).map_err(|e| format!("读取字体失败: {e}"))?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(format!("data:{mime};base64,{b64}"))
+}
+
+#[tauri::command]
 fn audio_engine_pause() {
     audio_engine::controller().pause();
 }
@@ -2322,6 +2422,18 @@ pub fn run() {
             audio_ml_analyze_track,
             audio_ml_plan_transition,
             audio_ml_rank_flow,
+            clap_get_status,
+            clap_set_enabled,
+            clap_download_component,
+            clap_cancel_download,
+            clap_import_local_file,
+            clap_start_extraction,
+            clap_pause_extraction,
+            clap_uninstall,
+            cloud_sync_push,
+            cloud_sync_pull,
+            lighting_push_color,
+            read_font_file_data_url,
             audio_engine_pause,
             audio_engine_resume,
             audio_engine_seek,

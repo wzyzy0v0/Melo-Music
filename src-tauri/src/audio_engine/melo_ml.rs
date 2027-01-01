@@ -276,9 +276,20 @@ fn cache_profile(profile: TrackAcousticProfile) {
 }
 
 /// Analyze a track's acoustic features natively in Rust using Symphonia + RealFFT.
+/// Only decodes local files on disk — never re-downloads remote HTTP streams while playing.
 pub fn analyze_track_profile(spec: &AudioSourceSpec) -> Result<TrackAcousticProfile, String> {
     if let Some(cached) = get_cached_profile(&spec.track_id) {
         return Ok(cached);
+    }
+
+    // Never open a duplicate remote HTTP download stream in the background while audio is playing
+    let has_local_file = spec
+        .local_path
+        .as_deref()
+        .map(|p| !p.trim().is_empty() && Path::new(p).is_file())
+        .unwrap_or(false);
+    if !has_local_file {
+        return Err("仅对本地文件执行后台全曲声学分析".to_string());
     }
 
     let opened = open_symphonia(spec)?;
@@ -850,7 +861,7 @@ pub fn plan_meloflux_transition(
                             TransitionStrategy::PlainBlend => "PlainBlend",
                         };
 
-                        let length_sec = (slice[4] * 25.0).clamp(1.2, 24.0);
+                        let length_sec = (slice[4] * 25.0).clamp(2.0, 7.0);
                         let duration_ms = (length_sec * 1000.0).round() as u32;
                         let tempo_ratio = (slice[5] + 1.0).clamp(0.92, 1.08);
                         let platform = slice[6].clamp(0.0, 1.0);
@@ -970,16 +981,21 @@ pub fn rank_flow_candidates(req: &FlowRankRequest) -> Vec<FlowRankScoredItem> {
         .or_else(|| get_cached_profile(&req.current_track_id))
         .unwrap_or_else(|| TrackAcousticProfile::fallback(req.current_track_id.clone(), 210.0));
 
-    let cur_clap_ok = req
+    // Auto-inject cached centered CLAP fingerprints when CLAP component is enabled
+    let cached_cur_clap = crate::audio_engine::clap_engine::get_centered_fingerprints(&req.current_track_id);
+    let cur_emb_opt = req
         .current_clap_emb
         .as_ref()
-        .map(|v| v.len() == 512)
-        .unwrap_or(false)
-        && req
-            .current_clap_tail
-            .as_ref()
-            .map(|v| v.len() == 512)
-            .unwrap_or(false);
+        .filter(|v| v.len() == 512)
+        .cloned()
+        .or_else(|| cached_cur_clap.as_ref().map(|c| c.0.clone()));
+    let cur_tail_opt = req
+        .current_clap_tail
+        .as_ref()
+        .filter(|v| v.len() == 512)
+        .cloned()
+        .or_else(|| cached_cur_clap.as_ref().map(|c| c.2.clone()));
+    let cur_clap_ok = cur_emb_opt.is_some() && cur_tail_opt.is_some();
 
     let mut results = Vec::with_capacity(req.candidates.len());
 
@@ -996,19 +1012,32 @@ pub fn rank_flow_candidates(req: &FlowRankRequest) -> Vec<FlowRankScoredItem> {
         let same_artist = artists_match(req.current_artist.as_deref(), cand.artist.as_deref());
         let same_artist_f = if same_artist { 1.0f32 } else { 0.0f32 };
 
-        let cand_clap_ok = cur_clap_ok
-            && cand.clap_emb.as_ref().map(|v| v.len() == 512).unwrap_or(false)
-            && cand.clap_head.as_ref().map(|v| v.len() == 512).unwrap_or(false);
+        let cached_cand_clap = if cur_clap_ok {
+            crate::audio_engine::clap_engine::get_centered_fingerprints(&cand.track_id)
+        } else {
+            None
+        };
+        let cand_emb_opt = cand
+            .clap_emb
+            .as_ref()
+            .filter(|v| v.len() == 512)
+            .cloned()
+            .or_else(|| cached_cand_clap.as_ref().map(|c| c.0.clone()));
+        let cand_head_opt = cand
+            .clap_head
+            .as_ref()
+            .filter(|v| v.len() == 512)
+            .cloned()
+            .or_else(|| cached_cand_clap.as_ref().map(|c| c.1.clone()));
 
         let mut onnx_score: Option<f32> = None;
-        if cand_clap_ok {
-            if let (Some(ref model), Some(ea), Some(ta), Some(eb), Some(hb)) = (
-                &rt.flowrank.model,
-                &req.current_clap_emb,
-                &req.current_clap_tail,
-                &cand.clap_emb,
-                &cand.clap_head,
-            ) {
+        if let (Some(ref model), Some(ea), Some(ta), Some(eb), Some(hb)) = (
+            &rt.flowrank.model,
+            &cur_emb_opt,
+            &cur_tail_opt,
+            &cand_emb_opt,
+            &cand_head_opt,
+        ) {
                 let mut input_vec = Vec::with_capacity(1030);
                 for i in 0..512 {
                     input_vec.push(ea[i] * eb[i]);
@@ -1037,7 +1066,6 @@ pub fn rank_flow_candidates(req: &FlowRankRequest) -> Vec<FlowRankScoredItem> {
                         }
                     }
                 }
-            }
         }
 
         let (score, engine) = if let Some(s) = onnx_score {

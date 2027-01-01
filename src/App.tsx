@@ -30,12 +30,16 @@ import {
   buildFluentThemeFromHex,
   resolveSoftAccent,
 } from './utils/systemTheme';
+import { applyUiFontToDocument } from './data/fontPresets';
 import { audioEngine } from './services/audioEngine';
+import { rustAudioBridge } from './services/audio/rustAudioBridge';
+import { componentRuntime } from './services/componentRuntime';
 import { usePlayerStore } from './store/playerStore';
 import { TitleBar } from './components/TitleBar';
 import { Sidebar } from './components/Sidebar';
 import { PlayerBar } from './components/PlayerBar';
 import { TrackContextMenu } from './components/TrackContextMenu';
+import { QueueDrawer } from './components/QueueDrawer';
 import { TermsModal } from './components/TermsModal';
 import { UpdateBanner } from './components/UpdateBanner';
 import { HomeView } from './components/views/HomeView';
@@ -53,8 +57,11 @@ const MiniPlayerView = lazy(() =>
   import('./components/MiniPlayerView').then((m) => ({ default: m.MiniPlayerView }))
 );
 
-const QueueDrawer = lazy(() =>
-  import('./components/QueueDrawer').then((m) => ({ default: m.QueueDrawer }))
+const SmartShuffleModal = lazy(() =>
+  import('./components/SmartShuffleModal').then((m) => ({ default: m.SmartShuffleModal }))
+);
+const OnboardingWizardModal = lazy(() =>
+  import('./components/OnboardingWizardModal').then((m) => ({ default: m.OnboardingWizardModal }))
 );
 const SongInfoDrawer = lazy(() =>
   import('./components/SongInfoDrawer').then((m) => ({ default: m.SongInfoDrawer }))
@@ -131,8 +138,25 @@ export const App: React.FC = () => {
       const st = usePlayerStore.getState();
       const cur = st.currentTrack;
       const nowMs = st.currentTimeMs;
-      const activeLine = st.lyrics.find((l) => nowMs >= l.startTime && nowMs <= l.endTime);
-      const lyricLine = activeLine ? activeLine.words.map((w) => w.word).join('').trim() : '';
+      const activeIdx = st.lyrics.findIndex((l) => nowMs >= l.startTime && nowMs <= l.endTime);
+      const activeLine = activeIdx >= 0 ? st.lyrics[activeIdx] : undefined;
+      const lineText = (l?: (typeof st.lyrics)[number]) =>
+        l ? l.words.map((w) => w.word).join('').trim() : '';
+      const lyricLine = lineText(activeLine);
+      const lyricTrans = activeLine?.translatedLyric?.trim() || '';
+      const prevLyric = activeIdx > 0 ? lineText(st.lyrics[activeIdx - 1]) : '';
+      const nextLyric =
+        activeIdx >= 0 && activeIdx + 1 < st.lyrics.length ? lineText(st.lyrics[activeIdx + 1]) : '';
+      const accentHex =
+        getComputedStyle(document.documentElement).getPropertyValue('--win-accent').trim() ||
+        '#60a5fa';
+      const startQ = Math.max(0, st.currentIndex - 2);
+      const remoteQueue = st.queue.slice(startQ, startQ + 18).map((t, offset) => ({
+        index: startQ + offset,
+        title: t.title,
+        artist: t.artist,
+        active: startQ + offset === st.currentIndex,
+      }));
       try {
         const res = await remoteApi.sync({
           title: cur?.title || '未播放',
@@ -144,6 +168,14 @@ export const App: React.FC = () => {
           durationMs: st.durationMs,
           volume: st.muted ? 0 : st.volume,
           lyricLine,
+          lyricTrans,
+          prevLyric,
+          nextLyric,
+          isLiked: cur ? st.likedTrackIds.includes(cur.id) : false,
+          playMode: st.playMode,
+          qualityLabel: st.activePlaybackMeta?.badgeLabel || '',
+          accentHex,
+          queue: remoteQueue,
         });
         for (const cmd of res.commands || []) {
           if (cmd.action === 'togglePlay') audioEngine.togglePlay();
@@ -151,10 +183,19 @@ export const App: React.FC = () => {
           else if (cmd.action === 'previous') audioEngine.previous();
           else if (cmd.action === 'volume' && typeof cmd.value === 'number') {
             audioEngine.setVolume(cmd.value);
+          } else if (cmd.action === 'seek' && typeof cmd.value === 'number') {
+            audioEngine.seek(cmd.value);
+          } else if (cmd.action === 'cyclePlayMode') {
+            usePlayerStore.getState().cyclePlayMode();
+          } else if (cmd.action === 'toggleLike' && cur) {
+            void import('./services/trackActions').then((m) => m.toggleLikeTrack(cur));
+          } else if (cmd.action === 'playQueueIndex' && typeof cmd.value === 'number') {
+            const target = usePlayerStore.getState().queue[cmd.value];
+            if (target) void audioEngine.playTrack(target);
           }
         }
       } catch {}
-    }, 1100);
+    }, 900);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -167,6 +208,8 @@ export const App: React.FC = () => {
   const [windowHidden, setWindowHidden] = useState(false);
   const darkMode = usePlayerStore((s) => s.darkMode);
   const backdrop = usePlayerStore((s) => s.backdrop);
+  const uiFontPreset = usePlayerStore((s) => s.uiFontPreset);
+  const customUiFont = usePlayerStore((s) => s.customUiFont);
   const accentColorMode = usePlayerStore((s) => s.accentColorMode);
   const customAccentColor = usePlayerStore((s) => s.customAccentColor);
   const toastMessage = usePlayerStore((s) => s.toastMessage);
@@ -228,6 +271,10 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    applyUiFontToDocument(uiFontPreset, customUiFont);
+  }, [uiFontPreset, customUiFont]);
+
+  useEffect(() => {
     const isLiked = currentTrack ? likedTrackIds.includes(currentTrack.id) : false;
     updateTaskbarThumbnailState({
       title: currentTrack?.title || '',
@@ -237,6 +284,25 @@ export const App: React.FC = () => {
       hasTrack: Boolean(currentTrack),
     });
   }, [currentTrack, isPlaying, likedTrackIds]);
+
+  useEffect(() => {
+    if (!currentTrack) return;
+    componentRuntime.emitEvent('track:change', {
+      id: currentTrack.id,
+      title: currentTrack.title,
+      artist: currentTrack.artist,
+      album: currentTrack.album,
+      durationMs: currentTrack.durationMs,
+      source: currentTrack.source,
+    });
+  }, [currentTrack?.id]);
+
+  useEffect(() => {
+    componentRuntime.emitEvent('playback:state', {
+      isPlaying,
+      trackId: currentTrack?.id ?? null,
+    });
+  }, [isPlaying, currentTrack?.id]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -260,6 +326,82 @@ export const App: React.FC = () => {
     });
 
     audioEngine.init();
+    componentRuntime.setHostAdapter({
+      getPlaybackState: () => {
+        const s = usePlayerStore.getState();
+        return {
+          track: s.currentTrack
+            ? {
+                id: s.currentTrack.id,
+                title: s.currentTrack.title,
+                artist: s.currentTrack.artist,
+                album: s.currentTrack.album,
+                durationMs: s.currentTrack.durationMs,
+                coverUrl: s.currentTrack.coverUrl,
+                source: s.currentTrack.source,
+              }
+            : null,
+          isPlaying: s.isPlaying,
+          currentTimeMs: s.currentTimeMs,
+          durationMs: s.durationMs,
+          volume: s.volume,
+          playMode: s.playMode,
+        };
+      },
+      play: () => {
+        if (!usePlayerStore.getState().isPlaying) audioEngine.togglePlay();
+      },
+      pause: () => {
+        if (usePlayerStore.getState().isPlaying) audioEngine.togglePlay();
+      },
+      togglePlay: () => audioEngine.togglePlay(),
+      next: () => audioEngine.next(),
+      previous: () => audioEngine.previous(),
+      seek: (ms) => audioEngine.seek(ms),
+      setVolume: (v) => audioEngine.setVolume(v),
+      getQueue: () =>
+        usePlayerStore.getState().queue.map((t) => ({
+          id: t.id,
+          title: t.title,
+          artist: t.artist,
+          album: t.album,
+          durationMs: t.durationMs,
+          coverUrl: t.coverUrl,
+          source: t.source,
+        })),
+      getCurrentLyricLine: () => {
+        const s = usePlayerStore.getState();
+        let cur = null;
+        for (let i = s.lyrics.length - 1; i >= 0; i--) {
+          if (s.lyrics[i].startTime <= s.currentTimeMs) {
+            cur = s.lyrics[i];
+            break;
+          }
+        }
+        if (!cur) return null;
+        return {
+          startTimeMs: cur.startTime,
+          text: cur.words.map((w) => w.word).join(''),
+          translation: cur.translatedLyric || undefined,
+        };
+      },
+      getLyrics: () =>
+        usePlayerStore.getState().lyrics.map((l) => ({
+          startTimeMs: l.startTime,
+          text: l.words.map((w) => w.word).join(''),
+          translation: l.translatedLyric || undefined,
+        })),
+      getSpectrum: () => {
+        const buf = new Uint8Array(64);
+        rustAudioBridge.sampleSpectrum(buf);
+        return Array.from(buf);
+      },
+      getAccentColor: () =>
+        getComputedStyle(document.documentElement).getPropertyValue('--win-accent').trim() ||
+        '#0067C0',
+      showToast: (msg) => usePlayerStore.getState().showToast(msg),
+    });
+    componentRuntime.syncFromStorage();
     setWindowBackdrop(backdrop, darkMode);
     setCloseToTray(usePlayerStore.getState().closeToTray);
     getSmtcStatus().then(setSmtcStatus).catch(() => {});
@@ -449,16 +591,52 @@ export const App: React.FC = () => {
             </div>
 
             <PlayerBar />
-            <Suspense fallback={null}>
-              {!windowHidden && queueDrawerOpen && <QueueDrawer />}
-              {!windowHidden && fullPlayerOpen && <ImmersivePlayer />}
-              {!windowHidden && songInfoTrack && <SongInfoDrawer />}
-              {!windowHidden && playlistPickerTrack && <PlaylistPickerModal />}
-              {!windowHidden && tagEditorTrack && <TagEditorModal />}
-              {!windowHidden && commandPaletteOpen && <CommandPalette />}
-              {!windowHidden && lyricCardOpen && <LyricCardModal />}
-              {!windowHidden && <SignalPathModal />}
-            </Suspense>
+            {!windowHidden && queueDrawerOpen && <QueueDrawer />}
+            {!windowHidden && fullPlayerOpen && (
+              <Suspense fallback={null}>
+                <ImmersivePlayer />
+              </Suspense>
+            )}
+            {!windowHidden && songInfoTrack && (
+              <Suspense fallback={null}>
+                <SongInfoDrawer />
+              </Suspense>
+            )}
+            {!windowHidden && playlistPickerTrack && (
+              <Suspense fallback={null}>
+                <PlaylistPickerModal />
+              </Suspense>
+            )}
+            {!windowHidden && tagEditorTrack && (
+              <Suspense fallback={null}>
+                <TagEditorModal />
+              </Suspense>
+            )}
+            {!windowHidden && commandPaletteOpen && (
+              <Suspense fallback={null}>
+                <CommandPalette />
+              </Suspense>
+            )}
+            {!windowHidden && lyricCardOpen && (
+              <Suspense fallback={null}>
+                <LyricCardModal />
+              </Suspense>
+            )}
+            {!windowHidden && (
+              <Suspense fallback={null}>
+                <SignalPathModal />
+              </Suspense>
+            )}
+            {!windowHidden && (
+              <Suspense fallback={null}>
+                <SmartShuffleModal />
+              </Suspense>
+            )}
+            {!windowHidden && (
+              <Suspense fallback={null}>
+                <OnboardingWizardModal />
+              </Suspense>
+            )}
             <TrackContextMenu />
             <TermsModal />
             <UpdateBanner />

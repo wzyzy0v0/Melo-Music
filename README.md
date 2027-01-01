@@ -4,6 +4,7 @@
   <p>基于 Tauri v2 + React + Rust 构建的 Windows 11 现代风格多源音乐播放器（Fluent Design + 原生 Mica 材质）—— 本地无损 + 私有云 NAS + 多平台在线曲库 + 原生 Direct2D 任务栏逐字歌词 + FlowMix 智能过渡。</p>
   <p>
     <a href="https://github.com/wzyzy0v0/Melo-Music/releases/latest"><img src="https://img.shields.io/github/v/release/wzyzy0v0/Melo-Music?style=flat-square" alt="Release" /></a>
+    <a href="https://wiki.wzy0v0.fun"><img src="https://img.shields.io/badge/Wiki-wiki.wzy0v0.fun-0066CC?style=flat-square" alt="Wiki" /></a>
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square" alt="Windows" />
     <img src="https://img.shields.io/badge/License-AGPL--3.0-blue?style=flat-square" alt="AGPL-3.0" />
   </p>
@@ -14,12 +15,16 @@
 ## 界面预览
 
 <p align="center">
-  <img src="./docs/screenshots/04-player.png" alt="Melo 沉浸式流光播放页" width="92%" />
+  <img src="./docs/screenshots/04-player.png" alt="Melo 沉浸式流光播放页" width="94%" />
 </p>
 
-| 浅色主页（Fluent Design） | 深色 Mica 主页 |
+| 浅色主页（Fluent Design） | 深色模式与智能随机维度盘 |
 | :---: | :---: |
-| <img src="./docs/screenshots/01-home.png" alt="浅色主页" width="100%" /> | <img src="./docs/screenshots/05-dark.png" alt="深色 Mica 主页" width="100%" /> |
+| <img src="./docs/screenshots/01-home.png" alt="浅色主页" width="100%" /> | <img src="./docs/screenshots/05-dark.png" alt="深色模式与智能随机维度盘" width="100%" /> |
+
+| 专辑氛围洗色与批量下载 | 模块化组件库 |
+| :---: | :---: |
+| <img src="./docs/screenshots/07-album.png" alt="专辑详情页" width="100%" /> | <img src="./docs/screenshots/06-components.png" alt="模块化组件库" width="100%" /> |
 
 ## 下载安装
 
@@ -50,16 +55,18 @@
 - **智能切歌与音频体验**：采用纯 Rust 原生音频引擎（Symphonia / MediaFoundation / FFmpeg 兜底 + Rubato 重采样 + WASAPI 共享/独占直通），内置 **MeloFlux / FlowRank** 双 ONNX 静态推理模型驱动 FlowMix 智能过渡与队列顺滑排序，支持自动响度均衡与统一缓存上限管理。
 - **批量下载、歌单与换机备份**：支持多选与整张歌单/专辑一键批量下载（3 并发队列、跳过已存在、实时取消与失败重试，可选按歌单/专辑建子文件夹及同步导出 `.lrc` 歌词），支持跨平台歌单导入、智能动态歌单、`.m3u8` 导出、网易云听歌记录上报与 JSON 换机备份。
 
-### 支持的音乐来源
-- **本地音乐**：支持 FLAC、WAV、ALAC、MP3、M4A、OGG 等格式，提供文件夹树浏览、黑名单目录与最短时长过滤、本地曲库去重扫描（安全移入回收站）、智能补全专辑与封面，以及支持直接写回音频文件的标签编辑器。
-- **私有云 / NAS**：原生支持挂载多台 Navidrome / OpenSubsonic 服务器以及 Alist / NAS 的 WebDAV 音乐目录，流式播放无损曲库。
-- **网易云音乐**：扫码或 Cookie 登录，支持每日推荐、个人歌单、**私人漫游无限续播**、心动模式、音乐云盘、榜单、评论区、歌曲百科和逐字歌词。
-- **QQ 音乐歌词源**：仅用于歌词候选搜索与取词，不提供 QQ 音乐账号、曲库或播放。
-- **LX 自定义音源**：兼容洛雪音源脚本协议，支持导入本地 `.js`、填在线链接或直接粘贴，支持**单条导出与一键批量导出全部脚本**，音质不可用时会自动往下降一档重试。
+### 音乐来源与组件库
+- **本地音乐（核心内置）**：支持 FLAC、WAV、ALAC、MP3、M4A、OGG 等格式，提供文件夹树浏览、黑名单目录与最短时长过滤、本地曲库去重扫描（安全移入回收站）、智能补全专辑与封面，以及支持直接写回音频文件的标签编辑器。未启用在线组件时自动作为纯净本地播放器运行。
+- **私有云 / NAS（核心内置）**：原生支持挂载多台 Navidrome / OpenSubsonic 服务器以及 Alist / NAS 的 WebDAV 音乐目录，流式播放无损曲库。
+- **组件库按需开启（默认可自由启停，关闭即隐藏全部入口）**：
+  - **网易云音乐**：扫码或 Cookie 登录，支持每日推荐、个人歌单、**私人漫游无限续播**、心动模式、音乐云盘、榜单、评论区、歌曲百科和逐字歌词。
+  - **LX 自定义音源**：兼容自定义音源脚本协议，支持导入本地 `.js`、填在线链接或直接粘贴，支持**单条导出与一键批量导出全部脚本**，音质不可用时会自动往下降一档重试。
+  - **更多可选组件**：状态栏与桌面歌词、智能风格分析（CLAP）、智能过渡 Ultra、AutoEQ 耳机补偿、融合氛围屏、氛围电台、多端云同步、局域网手机遥控、Discord 状态同步、第三方听歌足迹与智能灯光律动，以及基于 **Melo Pulse** 开放接口的第三方外部组件（文档见 [wiki.wzy0v0.fun](https://wiki.wzy0v0.fun)）。
+- **歌词候选源**：接入 AMLL TTML、LRCLIB、酷狗与 QQ 音乐歌词源（QQ 音乐仅用于歌词候选搜索与取词，不提供账号、曲库或播放）。
 
 ## 从源码构建
 
-需要 Windows 10/11、Node.js 20+、pnpm、Rust 工具链和 [Inno Setup 6](https://jrsoftware.org/isinfo.php)（`winget install -e --id JRSoftware.InnoSetup`）：
+需要 Windows 10/11、Rust 工具链、Node.js 20+ 与 pnpm（仅用于构建前端页面，运行时无需 Node.js）以及 [Inno Setup 6](https://jrsoftware.org/isinfo.php)（`winget install -e --id JRSoftware.InnoSetup`）：
 
 ```powershell
 # 安装依赖
@@ -90,6 +97,11 @@ Melo 用到了下面这些开源项目，也参考了不少前辈的设计思路
 - [Folia](https://github.com/chthollyphile/folia-major) — 过渡交互参考
 - [YumaPlayer](https://github.com/MuwMx/YumaPlayer) / [Mixxx](https://github.com/mixxxdj/mixxx) — 自动混音、BPM 节拍同步与低频错峰思路参考
 - [Demucs](https://github.com/facebookresearch/demucs) / [beat_this](https://github.com/CPJKU/beat_this) / [uv](https://github.com/astral-sh/uv) — Ultra 档位 4 轨音轨分离、重拍检测与免装 Python 便携运行时
+- [LAION-AI CLAP](https://github.com/LAION-AI/CLAP) / [ONNX Runtime (`ort`)](https://github.com/pykeio/ort) — 512 维音频指纹提取与动态按需推理运行时
+- [AutoEq](https://github.com/jaakkopasanen/AutoEq) — 耳机频响校准曲线与 GraphicEQ / ParametricEQ 标准参考
+- [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB) / [Home Assistant](https://github.com/home-assistant/core) / Yeelight — 外设与局域网智能灯光律动联动协议
+- [audioMotion-analyzer](https://github.com/hvianna/audioMotion-analyzer) — 融合氛围屏 LED 峰值保持频谱视觉思路参考
+- [Inter](https://github.com/rsms/inter) / [Noto Sans SC](https://github.com/notofonts/noto-cjk) — 内置中英混排可变字体（OFL 1.1）
 - [windows-rs](https://github.com/microsoft/windows-rs) / [lofty-rs](https://github.com/Serial-ATA/lofty-rs) / [Tokio](https://github.com/tokio-rs/tokio) / [Axum](https://github.com/tokio-rs/axum) / [Symphonia](https://github.com/pdeljanov/Symphonia) / [tract](https://github.com/sonos/tract) / [rquickjs](https://github.com/DelSkayn/rquickjs) / [Reqwest](https://github.com/seanmonstar/reqwest) / [Serde](https://github.com/serde-rs/serde) / [walkdir](https://github.com/BurntSushi/walkdir)
 
 ## 免责声明与隐私说明

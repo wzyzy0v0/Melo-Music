@@ -664,6 +664,10 @@ impl DspChain {
         };
         let apply_gain = (gain - 1.0).abs() >= 0.001;
         for s in interleaved.iter_mut() {
+            if !s.is_finite() {
+                *s = 0.0;
+                continue;
+            }
             if apply_gain {
                 *s *= gain;
             }

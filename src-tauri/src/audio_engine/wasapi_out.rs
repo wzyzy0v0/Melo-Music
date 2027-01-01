@@ -175,11 +175,11 @@ impl WasapiOutput {
         let mix_fmt = audio_client
             .get_mixformat()
             .map_err(|e| format!("无法读取系统混音格式: {e}"))?;
-        let (def_period, _) = audio_client.get_device_period().unwrap_or((100_000, 30_000));
-        let buf_hns = def_period.max(800_000); // ~80ms cushion prevents cold-start shared-mode underrun static
+        // Per Microsoft WASAPI docs, Event-Driven Shared mode should pass 0 so the Windows
+        // Audio Engine uses the device's native period without clock/event drift or underrun pops.
         let mode = wasapi::StreamMode::EventsShared {
             autoconvert: false,
-            buffer_duration_hns: buf_hns,
+            buffer_duration_hns: 0,
         };
         audio_client
             .initialize_client(&mix_fmt, wasapi::Direction::Render, mode, None)

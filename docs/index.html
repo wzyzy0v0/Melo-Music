@@ -1,0 +1,1264 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      document.querySelector('meta[name="color-scheme"]').content =
+        localStorage.getItem('color-scheme') ?? 'light dark';
+    } catch {}
+  </script>
+  <title>Melo Documentation — Pulse SDK</title>
+  <link rel="canonical" href="https://wiki.wzy0v0.fun/">
+  <meta name="description" content="Melo 音乐播放器开发文档与 Pulse 组件接口参考">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", system-ui, sans-serif;
+      --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Segoe UI", system-ui, sans-serif;
+      --font-mono: "SF Mono", "Cascadia Code", ui-monospace, Menlo, Consolas, monospace;
+
+      --bg: light-dark(#ffffff, #000000);
+      --bg-secondary: light-dark(#f5f5f7, #161617);
+      --bg-tertiary: light-dark(#fbfbfd, #1d1d1f);
+      --bg-glass: light-dark(rgba(255, 255, 255, 0.78), rgba(22, 22, 23, 0.78));
+      --bg-code: light-dark(#f5f5f7, #141416);
+
+      --text: light-dark(#1d1d1f, #f5f5f7);
+      --text-secondary: light-dark(#6e6e73, #a1a1a6);
+      --text-tertiary: light-dark(#86868b, #6e6e73);
+
+      --link: light-dark(#0066cc, #2997ff);
+      --link-bg: light-dark(rgba(0, 102, 204, 0.08), rgba(41, 151, 255, 0.14));
+      --border: light-dark(rgba(0, 0, 0, 0.09), rgba(255, 255, 255, 0.13));
+      --border-strong: light-dark(rgba(0, 0, 0, 0.18), rgba(255, 255, 255, 0.24));
+
+      --ok-bg: light-dark(#e8f8ed, rgba(48, 209, 88, 0.16));
+      --ok-fg: light-dark(#1d7a36, #30d158);
+      --err-bg: light-dark(#ffeceb, rgba(255, 69, 58, 0.16));
+      --err-fg: light-dark(#c92a22, #ff453a);
+
+      --radius-s: 8px;
+      --radius-m: 12px;
+      --radius-l: 18px;
+      --topbar-h: 52px;
+      --nav-w: 256px;
+      --toc-w: 216px;
+    }
+
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
+    :root:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.6;
+      color: var(--text);
+      background: var(--bg);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--link); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre { font-family: var(--font-mono); }
+    code {
+      font-size: 13px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border);
+    }
+
+    /* Top Bar (Apple Developer Glass Header) */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      height: var(--topbar-h);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 0 20px;
+      background: var(--bg-glass);
+      backdrop-filter: saturate(180%) blur(20px);
+      -webkit-backdrop-filter: saturate(180%) blur(20px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--text);
+      font-family: var(--font-display);
+      font-weight: 600;
+      font-size: 16px;
+      letter-spacing: -0.02em;
+    }
+    .brand:hover { text-decoration: none; }
+    .brand-dot {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background: var(--text);
+      color: var(--bg);
+      display: grid;
+      place-items: center;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .crumb-sep { color: var(--text-tertiary); }
+    .crumb-cur { font-size: 13.5px; color: var(--text-secondary); white-space: nowrap; }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .search-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-secondary);
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .search-trigger:hover { border-color: var(--border-strong); color: var(--text); }
+    .kbd {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text-secondary);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease;
+      text-decoration: none;
+    }
+    .btn:hover { background: var(--bg-secondary); border-color: var(--border-strong); text-decoration: none; }
+    .btn.primary { background: var(--link); color: #ffffff; border-color: transparent; }
+    .btn.primary:hover { filter: brightness(1.06); }
+    .btn.ghost { border-color: transparent; background: transparent; }
+    .btn.ghost:hover { background: var(--bg-secondary); }
+    .btn.icon { width: 32px; padding: 0; }
+    .mobile-only { display: none; }
+
+    /* Three-column Apple Docs Shell */
+    .shell {
+      max-width: 1440px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: var(--nav-w) minmax(0, 1fr) var(--toc-w);
+    }
+
+    /* Left Sidebar */
+    .sidebar {
+      position: sticky;
+      top: var(--topbar-h);
+      height: calc(100dvh - var(--topbar-h));
+      overflow-y: auto;
+      padding: 20px 14px 28px;
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .nav-group {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-tertiary);
+      padding: 14px 10px 6px;
+    }
+    .nav-group:first-child { padding-top: 2px; }
+    .nav-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 10px;
+      border-radius: var(--radius-s);
+      color: var(--text);
+      font-size: 13.5px;
+      transition: background 120ms ease;
+    }
+    .nav-link:hover { background: var(--bg-secondary); text-decoration: none; }
+    .nav-link.active {
+      background: var(--link-bg);
+      color: var(--link);
+      font-weight: 600;
+    }
+    .nav-count { font-size: 11.5px; color: var(--text-tertiary); }
+
+    .sidebar-foot {
+      margin-top: auto;
+      padding: 14px 10px 0;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    /* Center Article */
+    .content {
+      padding: 36px clamp(20px, 4.5vw, 56px) 80px;
+      min-width: 0;
+      max-width: 900px;
+    }
+
+    .doc-section {
+      padding-bottom: 42px;
+      margin-bottom: 42px;
+      border-bottom: 1px solid var(--border);
+      scroll-margin-top: calc(var(--topbar-h) + 22px);
+    }
+    .doc-section:last-of-type { border-bottom: none; }
+
+    .eyebrow {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+    }
+
+    h1 {
+      margin: 0 0 12px;
+      font-family: var(--font-display);
+      font-size: clamp(30px, 3.6vw, 40px);
+      font-weight: 700;
+      line-height: 1.12;
+      letter-spacing: -0.025em;
+    }
+    .lead {
+      margin: 0 0 22px;
+      font-size: 17px;
+      line-height: 1.5;
+      color: var(--text-secondary);
+    }
+
+    h2 {
+      margin: 0 0 8px;
+      font-family: var(--font-display);
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    h3 {
+      margin: 22px 0 8px;
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .sublead {
+      margin: 0 0 18px;
+      color: var(--text-secondary);
+      font-size: 14.5px;
+    }
+
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 22px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    /* Tabs & Code Blocks */
+    .tabs {
+      display: inline-flex;
+      gap: 4px;
+      padding: 3px;
+      border-radius: 10px;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border);
+      margin-bottom: 12px;
+    }
+    .tab-btn {
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 7px;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--bg);
+      color: var(--text);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+
+    .code-box {
+      border-radius: var(--radius-m);
+      border: 1px solid var(--border);
+      background: var(--bg-code);
+      overflow: hidden;
+      margin: 12px 0;
+    }
+    .code-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+    .code-box pre {
+      margin: 0;
+      padding: 16px;
+      overflow-x: auto;
+      font-size: 13px;
+      line-height: 1.65;
+    }
+
+    /* API Symbol List (Apple Docs style) */
+    .symbol-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+    .symbol-card {
+      padding: 16px 18px;
+      border-radius: var(--radius-m);
+      border: 1px solid var(--border);
+      background: var(--bg-tertiary);
+    }
+    .symbol-kind {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--link);
+      margin-bottom: 4px;
+    }
+    .symbol-name {
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    .symbol-desc {
+      margin: 0;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    /* Responsive Tables (Modern Web Guidance) */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      border-radius: var(--radius-m);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      container-type: inline-size;
+      margin: 12px 0;
+    }
+    table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; }
+    caption {
+      text-align: left;
+      padding: 11px 16px;
+      font-weight: 600;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      background: var(--bg-secondary);
+      border-bottom: 1px solid var(--border);
+    }
+    thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--bg-tertiary); }
+    th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    thead th { font-size: 12px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
+    tbody tr:last-child th, tbody tr:last-child td { border-bottom: none; }
+    tbody th { font-weight: 600; white-space: nowrap; }
+
+    @container (width < 600px) {
+      table, thead, tbody, tr, th, td { display: block; }
+      thead { display: none; }
+      tr { margin: 10px; border: 1px solid var(--border); border-radius: var(--radius-s); overflow: hidden; }
+      tbody th { background: var(--bg-secondary); }
+      td::before { content: attr(data-label) "："; font-weight: 600; color: var(--text-secondary); }
+    }
+
+    /* Interactive Builder */
+    .builder-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+    .panel {
+      padding: 18px;
+      border-radius: var(--radius-m);
+      border: 1px solid var(--border);
+      background: var(--bg-tertiary);
+    }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field.full { grid-column: 1 / -1; }
+    .field label { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+    .field input, .field select {
+      height: 36px;
+      padding: 0 11px;
+      border-radius: var(--radius-s);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13.5px;
+      outline: none;
+    }
+    .field input:focus, .field select:focus { border-color: var(--link); }
+    .perm-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+    .perm-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 9px;
+      border-radius: var(--radius-s);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .perm-tag input { accent-color: var(--link); margin: 0; }
+
+    .status-bar {
+      padding: 10px 14px;
+      border-radius: var(--radius-s);
+      font-size: 13px;
+      font-weight: 500;
+      margin-bottom: 10px;
+    }
+    .status-bar.ok { background: var(--ok-bg); color: var(--ok-fg); }
+    .status-bar.err { background: var(--err-bg); color: var(--err-fg); }
+
+    /* Builtin Directory */
+    .filter-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .chip {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .chip.active { background: var(--text); color: var(--bg); border-color: transparent; font-weight: 600; }
+
+    .comp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+    .comp-item {
+      padding: 14px 16px;
+      border-radius: var(--radius-m);
+      border: 1px solid var(--border);
+      background: var(--bg-tertiary);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .comp-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .comp-title { font-weight: 600; font-size: 14px; }
+    .comp-desc { margin: 0; font-size: 13px; color: var(--text-secondary); }
+    .comp-foot { margin-top: auto; padding-top: 6px; display: flex; justify-content: space-between; font-size: 11.5px; color: var(--text-tertiary); }
+
+    /* Pager */
+    .pager {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .pager-card {
+      padding: 14px 16px;
+      border-radius: var(--radius-m);
+      border: 1px solid var(--border);
+      background: var(--bg-tertiary);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      color: var(--text);
+    }
+    .pager-card:hover { border-color: var(--border-strong); text-decoration: none; }
+    .pager-label { font-size: 12px; color: var(--text-secondary); }
+    .pager-title { font-weight: 600; color: var(--link); }
+
+    /* Right TOC (On This Page) */
+    .toc {
+      position: sticky;
+      top: var(--topbar-h);
+      height: calc(100dvh - var(--topbar-h));
+      padding: 28px 16px;
+      overflow-y: auto;
+      border-left: 1px solid var(--border);
+    }
+    .toc-title {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-tertiary);
+      margin-bottom: 10px;
+    }
+    .toc a {
+      display: block;
+      padding: 5px 0 5px 10px;
+      border-left: 2px solid transparent;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+    .toc a:hover { color: var(--text); text-decoration: none; }
+    .toc a.active { border-left-color: var(--link); color: var(--link); font-weight: 600; }
+
+    /* Search Modal (Ctrl+K) */
+    dialog.search-dialog {
+      width: min(560px, 92vw);
+      padding: 0;
+      border-radius: var(--radius-l);
+      border: 1px solid var(--border-strong);
+      background: var(--bg);
+      color: var(--text);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+    }
+    dialog.search-dialog::backdrop {
+      background: rgba(0, 0, 0, 0.42);
+      backdrop-filter: blur(8px);
+    }
+    .search-input-wrap {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .search-input-wrap input {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 15px;
+      outline: none;
+    }
+    .search-results {
+      max-height: 360px;
+      overflow-y: auto;
+      padding: 8px;
+    }
+    .search-hit {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 10px 12px;
+      border-radius: var(--radius-s);
+      color: var(--text);
+    }
+    .search-hit:hover { background: var(--bg-secondary); text-decoration: none; }
+    .search-hit-sub { font-size: 12px; color: var(--text-secondary); }
+
+    /* Theme icon branching */
+    .icon-sun, .icon-moon { width: 16px; height: 16px; }
+    @media (prefers-color-scheme: dark) {
+      :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .icon-moon { display: none; }
+      :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .icon-sun { display: inline; }
+    }
+    @media (prefers-color-scheme: light) {
+      :root:not(:has(> head > meta[name="color-scheme"][content="dark"])) .icon-sun { display: none; }
+      :root:not(:has(> head > meta[name="color-scheme"][content="dark"])) .icon-moon { display: inline; }
+    }
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) .icon-moon { display: none; }
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) .icon-sun { display: inline; }
+    :root:has(> head > meta[name="color-scheme"][content="light"]) .icon-sun { display: none; }
+    :root:has(> head > meta[name="color-scheme"][content="light"]) .icon-moon { display: inline; }
+
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+    @media (max-width: 1180px) {
+      .shell { grid-template-columns: var(--nav-w) minmax(0, 1fr); }
+      .toc { display: none; }
+    }
+    @media (max-width: 860px) {
+      .shell { grid-template-columns: 1fr; }
+      .mobile-only { display: inline-flex; }
+      .sidebar {
+        position: fixed;
+        top: var(--topbar-h);
+        left: 0;
+        width: min(82vw, 290px);
+        background: var(--bg);
+        z-index: 50;
+        transform: translateX(-105%);
+        transition: transform 200ms ease;
+      }
+      .sidebar.open { transform: translateX(0); }
+      .builder-grid, .pager { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn ghost icon mobile-only" id="menuBtn" aria-label="打开导航">
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+          <path d="M2.5 5h15a.6.6 0 0 1 0 1.2h-15a.6.6 0 0 1 0-1.2Zm0 4.4h15a.6.6 0 0 1 0 1.2h-15a.6.6 0 0 1 0-1.2Zm0 4.4h15a.6.6 0 0 1 0 1.2h-15a.6.6 0 0 1 0-1.2Z"/>
+        </svg>
+      </button>
+      <a class="brand" href="#overview">
+        <span class="brand-dot" aria-hidden="true">M</span>
+        <span>Melo Documentation</span>
+      </a>
+      <span class="crumb-sep">/</span>
+      <span class="crumb-cur">Pulse SDK</span>
+    </div>
+
+    <div class="topbar-right">
+      <button type="button" class="search-trigger" id="openSearch">
+        <span>搜索文档</span>
+        <span class="kbd">Ctrl K</span>
+      </button>
+      <a class="btn ghost" href="https://github.com/wzyzy0v0/Melo-Music" target="_blank" rel="noopener">GitHub</a>
+      <button type="button" class="btn icon" id="themeBtn" title="切换深浅色">
+        <svg class="icon-sun" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 3a.75.75 0 0 1 .75.75v1a.75.75 0 0 1-1.5 0v-1A.75.75 0 0 1 10 3Zm0 11.5a.75.75 0 0 1 .75.75v1a.75.75 0 0 1-1.5 0v-1a.75.75 0 0 1 .75-.75ZM4.52 4.52a.75.75 0 0 1 1.06 0l.7.7a.75.75 0 1 1-1.06 1.06l-.7-.7a.75.75 0 0 1 0-1.06Zm9.2 9.2a.75.75 0 0 1 1.06 0l.7.7a.75.75 0 1 1-1.06 1.06l-.7-.7a.75.75 0 0 1 0-1.06ZM3 10a.75.75 0 0 1 .75-.75h1a.75.75 0 0 1 0 1.5h-1A.75.75 0 0 1 3 10Zm11.5 0a.75.75 0 0 1 .75-.75h1a.75.75 0 0 1 0 1.5h-1a.75.75 0 0 1-.75-.75Zm-9.98 5.48a.75.75 0 0 1 0-1.06l.7-.7a.75.75 0 1 1 1.06 1.06l-.7.7a.75.75 0 0 1-1.06 0Zm9.2-9.2a.75.75 0 0 1 0-1.06l.7-.7a.75.75 0 1 1 1.06 1.06l-.7.7a.75.75 0 0 1-1.06 0ZM10 6.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/></svg>
+        <svg class="icon-moon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10.9 2.55a.75.75 0 0 1 .35.94 5.75 5.75 0 0 0 7.26 7.26.75.75 0 0 1 .95.95A7.5 7.5 0 1 1 10.3 2.5a.75.75 0 0 1 .6.05Z"/></svg>
+        <span class="sr-only">切换主题</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <nav class="sidebar" id="sidebar" aria-label="文档目录">
+      <div class="nav-group">指南</div>
+      <a class="nav-link active" href="#overview"><span>概览</span></a>
+      <a class="nav-link" href="#quickstart"><span>快速开始</span></a>
+
+      <div class="nav-group">接口参考</div>
+      <a class="nav-link" href="#manifest"><span>清单规范</span></a>
+      <a class="nav-link" href="#permissions"><span>权限体系</span><span class="nav-count">9</span></a>
+      <a class="nav-link" href="#runtime"><span>运行时 API</span></a>
+      <a class="nav-link" href="#webhooks"><span>免代码 Webhook</span></a>
+
+      <div class="nav-group">工具与生态</div>
+      <a class="nav-link" href="#builder"><span>清单生成器</span></a>
+      <a class="nav-link" href="#builtins"><span>内置组件目录</span><span class="nav-count">14</span></a>
+
+      <div class="sidebar-foot">
+        <a href="https://github.com/wzyzy0v0/Melo-Music" target="_blank" rel="noopener">wzyzy0v0/Melo-Music</a>
+        <a href="https://github.com/wzyzy0v0/Melo-Music/releases" target="_blank" rel="noopener">下载客户端 Release</a>
+        <span>GNU AGPL-3.0</span>
+      </div>
+    </nav>
+
+    <main class="content">
+      <section class="doc-section" id="overview">
+        <div class="eyebrow">Framework · Melo Pulse</div>
+        <h1>Melo Pulse</h1>
+        <p class="lead">
+          面向 Melo 音乐播放器的统一组件扩展接口。支持声明式设置表单、命令面板动作、权限裁剪运行时 API 与免代码事件 Webhook。
+        </p>
+        <div class="meta-row">
+          <span class="pill">代号 Pulse</span>
+          <span class="pill">TypeScript 声明完备</span>
+          <span class="pill">14 项内置可选组件</span>
+          <span class="pill">GNU AGPL-3.0</span>
+        </div>
+        <div class="hero-actions">
+          <a class="btn primary" href="#builder">生成组件清单</a>
+          <button type="button" class="btn" id="downloadDtsBtn">下载 melo-sdk.d.ts</button>
+          <a class="btn" href="https://github.com/wzyzy0v0/Melo-Music" target="_blank" rel="noopener">查看源码</a>
+        </div>
+      </section>
+
+      <section class="doc-section" id="quickstart">
+        <h2>快速开始</h2>
+        <p class="sublead">编写单个 <code>melo-component.json</code>，在 Melo「设置 → 组件库 → 导入外部组件」中加载并启用。</p>
+
+        <div class="tabs" role="tablist">
+          <button type="button" class="tab-btn active" data-tab="tabWebhook">免代码 Webhook</button>
+          <button type="button" class="tab-btn" data-tab="tabScript">脚本扩展</button>
+        </div>
+
+        <div class="code-box" id="tabWebhook">
+          <div class="code-head">
+            <span>melo-component.json</span>
+            <button type="button" class="btn ghost" style="height:26px;font-size:12px;" data-copy="codeWebhook">复制</button>
+          </div>
+          <pre id="codeWebhook">{
+  "sdk": "pulse",
+  "id": "com.example.obs-bridge",
+  "name": "OBS 曲目推送",
+  "version": "1.0.0",
+  "author": "YourName",
+  "category": "integration",
+  "description": "切歌时将曲目信息推送到本地服务",
+  "permissions": ["playback:read", "network:webhook"],
+  "contributes": {
+    "settings": [
+      {
+        "key": "endpoint",
+        "title": "推送地址",
+        "type": "string",
+        "default": "http://127.0.0.1:9000/melo"
+      }
+    ]
+  },
+  "webhooks": [
+    {
+      "event": "track:change",
+      "url": "{{settings.endpoint}}",
+      "throttleMs": 500
+    }
+  ]
+}</pre>
+        </div>
+
+        <div class="code-box" id="tabScript" hidden>
+          <div class="code-head">
+            <span>melo-component.json（含 entryScript）</span>
+            <button type="button" class="btn ghost" style="height:26px;font-size:12px;" data-copy="codeScript">复制</button>
+          </div>
+          <pre id="codeScript">{
+  "sdk": "pulse",
+  "id": "com.example.now-playing",
+  "name": "曲目快捷播报",
+  "version": "1.0.0",
+  "author": "YourName",
+  "category": "other",
+  "description": "在命令面板添加播报当前曲目的快捷指令",
+  "permissions": ["playback:read", "ui:commands"],
+  "contributes": {
+    "commands": [
+      { "id": "announce", "title": "显示当前播放曲目" }
+    ]
+  },
+  "entryScript": "exports.activate = function(ctx) { ctx.ui.registerCommand('announce', function() { var s = ctx.playback.getState(); if (s.track) ctx.ui.showToast(s.track.title + ' - ' + s.track.artist); }); };"
+}</pre>
+        </div>
+      </section>
+
+      <section class="doc-section" id="manifest">
+        <h2>清单规范</h2>
+        <p class="sublead">由 <code>validateExternalManifest</code> 校验，字段超长自动截断，未声明能力不注入。</p>
+        <div tabindex="0" role="region" aria-labelledby="cap-manifest" class="table-wrapper">
+          <table>
+            <caption id="cap-manifest">MeloComponentManifest</caption>
+            <thead>
+              <tr>
+                <th>字段</th>
+                <th>类型</th>
+                <th>必填</th>
+                <th>说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><th><code>sdk</code></th><td data-label="类型"><code>"pulse"</code></td><td data-label="必填">是</td><td data-label="说明">接口代号</td></tr>
+              <tr><th><code>id</code></th><td data-label="类型"><code>string</code></td><td data-label="必填">是</td><td data-label="说明">正则 <code>/^[a-z0-9][a-z0-9._-]{2,63}$/i</code>，不与 <code>melo.*</code> 冲突</td></tr>
+              <tr><th><code>name</code></th><td data-label="类型"><code>string</code></td><td data-label="必填">是</td><td data-label="说明">组件显示名，上限 48 字</td></tr>
+              <tr><th><code>version</code></th><td data-label="类型"><code>string</code></td><td data-label="必填">否</td><td data-label="说明">语义化版本号，默认 <code>"1.0.0"</code></td></tr>
+              <tr><th><code>category</code></th><td data-label="类型"><code>string</code></td><td data-label="必填">否</td><td data-label="说明"><code>lyrics</code> / <code>ai</code> / <code>audio</code> / <code>integration</code> / <code>other</code></td></tr>
+              <tr><th><code>permissions</code></th><td data-label="类型"><code>string[]</code></td><td data-label="必填">否</td><td data-label="说明">运行权限声明列表</td></tr>
+              <tr><th><code>contributes.settings</code></th><td data-label="类型"><code>MeloSettingSchema[]</code></td><td data-label="必填">否</td><td data-label="说明">在组件库自动渲染配置表单，支持 <code>string</code> / <code>number</code> / <code>boolean</code> / <code>select</code></td></tr>
+              <tr><th><code>contributes.commands</code></th><td data-label="类型"><code>MeloCommandSchema[]</code></td><td data-label="必填">否</td><td data-label="说明">启用后注入命令面板的快捷指令</td></tr>
+              <tr><th><code>webhooks</code></th><td data-label="类型"><code>MeloWebhookRule[]</code></td><td data-label="必填">否</td><td data-label="说明">事件触发 POST 规则，支持 <code>{{settings.key}}</code> 模板</td></tr>
+              <tr><th><code>entryScript</code></th><td data-label="类型"><code>string</code></td><td data-label="必填">否</td><td data-label="说明">内联 JS 模块，导出 <code>activate(ctx)</code> 与 <code>deactivate()</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="doc-section" id="permissions">
+        <h2>权限体系</h2>
+        <p class="sublead">宿主严格依据清单声明裁剪 <code>MeloPluginContext</code>。</p>
+        <div tabindex="0" role="region" aria-labelledby="cap-perm" class="table-wrapper">
+          <table>
+            <caption id="cap-perm">MeloComponentPermission</caption>
+            <thead>
+              <tr>
+                <th>权限</th>
+                <th>对应接口 / 事件</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><th><code>playback:read</code></th><td data-label="能力"><code>ctx.playback.getState()</code>、事件 <code>track:change</code> / <code>playback:state</code></td></tr>
+              <tr><th><code>playback:control</code></th><td data-label="能力"><code>play</code> / <code>pause</code> / <code>togglePlay</code> / <code>next</code> / <code>previous</code> / <code>seek</code> / <code>setVolume</code></td></tr>
+              <tr><th><code>queue:read</code></th><td data-label="能力"><code>ctx.queue.getQueue()</code></td></tr>
+              <tr><th><code>queue:write</code></th><td data-label="能力">队列重排与写入能力</td></tr>
+              <tr><th><code>lyrics:read</code></th><td data-label="能力"><code>ctx.lyrics.getCurrentLine()</code> / <code>getLines()</code>、事件 <code>lyric:line</code></td></tr>
+              <tr><th><code>audio:features</code></th><td data-label="能力"><code>ctx.audio.getSpectrum()</code> / <code>getAccentColor()</code>、事件 <code>accent:change</code></td></tr>
+              <tr><th><code>storage</code></th><td data-label="能力">组件独立 KV 存储 <code>ctx.storage</code>（<code>get</code> / <code>set</code> / <code>remove</code> / <code>clear</code>）</td></tr>
+              <tr><th><code>network:webhook</code></th><td data-label="能力">启用 <code>webhooks</code> 节流 HTTP POST 推送</td></tr>
+              <tr><th><code>ui:commands</code></th><td data-label="能力"><code>ctx.ui.registerCommand()</code> 与 <code>ctx.ui.showToast()</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="doc-section" id="runtime">
+        <h2>运行时 API</h2>
+        <p class="sublead">所有订阅、命令与设置监听自动注册到 <code>ctx.subscriptions</code>，组件关闭或卸载时统一释放。</p>
+        <div class="symbol-grid">
+          <div class="symbol-card">
+            <div class="symbol-kind">Lifecycle</div>
+            <div class="symbol-name">exports.activate(ctx)</div>
+            <p class="symbol-desc">组件启用时调用，可返回清理函数；停用时触发 <code>deactivate()</code> 并释放全部 <code>Disposable</code>。</p>
+          </div>
+          <div class="symbol-card">
+            <div class="symbol-kind">Events</div>
+            <div class="symbol-name">ctx.on(event, handler)</div>
+            <p class="symbol-desc">订阅 <code>track:change</code>、<code>playback:state</code>、<code>lyric:line</code>、<code>accent:change</code>。</p>
+          </div>
+          <div class="symbol-card">
+            <div class="symbol-kind">Settings</div>
+            <div class="symbol-name">ctx.settings.onChange(cb)</div>
+            <p class="symbol-desc">读取或实时监听用户在组件库表单中修改的配置值。</p>
+          </div>
+          <div class="symbol-card">
+            <div class="symbol-kind">Commands</div>
+            <div class="symbol-name">ctx.ui.registerCommand(id, fn)</div>
+            <p class="symbol-desc">将动作注入全局命令面板，组件关闭时自动移除。</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="doc-section" id="webhooks">
+        <h2>免代码 Webhook</h2>
+        <p class="sublead">声明 <code>network:webhook</code> 权限后，可按事件自动向本地或远程 HTTP 端点推送 JSON。</p>
+        <div class="code-box">
+          <div class="code-head">
+            <span>POST Payload</span>
+            <button type="button" class="btn ghost" style="height:26px;font-size:12px;" data-copy="codePayload">复制</button>
+          </div>
+          <pre id="codePayload">{
+  "sdk": "pulse",
+  "componentId": "com.example.obs-bridge",
+  "event": "track:change",
+  "timestamp": 1798793000000,
+  "payload": {
+    "id": "ncm_123456",
+    "title": "曲目名称",
+    "artist": "歌手",
+    "album": "专辑",
+    "durationMs": 238000,
+    "source": "netease"
+  }
+}</pre>
+        </div>
+      </section>
+
+      <section class="doc-section" id="builder">
+        <h2>清单生成器与校验</h2>
+        <p class="sublead">与客户端使用同一套校验逻辑，实时生成可导入的 <code>melo-component.json</code>。</p>
+        <div class="builder-grid">
+          <div class="panel">
+            <div class="form-grid">
+              <div class="field full">
+                <label for="fId">组件 ID</label>
+                <input id="fId" value="com.dev.melo-bridge">
+              </div>
+              <div class="field">
+                <label for="fName">名称</label>
+                <input id="fName" value="自定义联动组件" maxlength="48">
+              </div>
+              <div class="field">
+                <label for="fVersion">版本</label>
+                <input id="fVersion" value="1.0.0" maxlength="24">
+              </div>
+              <div class="field">
+                <label for="fAuthor">作者</label>
+                <input id="fAuthor" value="Developer" maxlength="40">
+              </div>
+              <div class="field">
+                <label for="fCategory">分类</label>
+                <select id="fCategory">
+                  <option value="integration">integration</option>
+                  <option value="audio">audio</option>
+                  <option value="lyrics">lyrics</option>
+                  <option value="ai">ai</option>
+                  <option value="other">other</option>
+                </select>
+              </div>
+              <div class="field full">
+                <label for="fDesc">描述</label>
+                <input id="fDesc" value="切歌时向本地服务推送当前曲目" maxlength="120">
+              </div>
+              <div class="field full">
+                <label for="fWebhook">Webhook URL（留空则不生成）</label>
+                <input id="fWebhook" value="http://127.0.0.1:9000/melo">
+              </div>
+              <div class="field full">
+                <label>权限</label>
+                <div class="perm-list" id="permList">
+                  <label class="perm-tag"><input type="checkbox" value="playback:read" checked> playback:read</label>
+                  <label class="perm-tag"><input type="checkbox" value="playback:control"> playback:control</label>
+                  <label class="perm-tag"><input type="checkbox" value="queue:read"> queue:read</label>
+                  <label class="perm-tag"><input type="checkbox" value="queue:write"> queue:write</label>
+                  <label class="perm-tag"><input type="checkbox" value="lyrics:read"> lyrics:read</label>
+                  <label class="perm-tag"><input type="checkbox" value="audio:features"> audio:features</label>
+                  <label class="perm-tag"><input type="checkbox" value="storage"> storage</label>
+                  <label class="perm-tag"><input type="checkbox" value="network:webhook" checked> network:webhook</label>
+                  <label class="perm-tag"><input type="checkbox" value="ui:commands"> ui:commands</label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="status-bar ok" id="vStatus">校验通过</div>
+            <div class="code-box" style="margin-top:0;">
+              <div class="code-head">
+                <span>melo-component.json</span>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn ghost" style="height:26px;font-size:12px;" data-copy="genOut">复制</button>
+                  <button type="button" class="btn primary" style="height:26px;font-size:12px;" id="dlJsonBtn">下载 JSON</button>
+                </div>
+              </div>
+              <pre id="genOut"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="doc-section" id="builtins">
+        <h2>内置组件目录</h2>
+        <p class="sublead">共 14 项内置可选组件，默认关闭，未开启不出现在设置页与主界面。</p>
+        <div class="filter-row" id="catRow">
+          <button type="button" class="chip active" data-cat="all">全部</button>
+          <button type="button" class="chip" data-cat="integration">联动</button>
+          <button type="button" class="chip" data-cat="audio">音频</button>
+          <button type="button" class="chip" data-cat="ai">智能分析</button>
+          <button type="button" class="chip" data-cat="lyrics">歌词</button>
+        </div>
+        <div class="comp-grid" id="compGrid"></div>
+
+        <div class="pager" style="margin-top:32px;">
+          <a class="pager-card" href="#builder">
+            <span class="pager-label">上一节</span>
+            <span class="pager-title">清单生成器与校验</span>
+          </a>
+          <a class="pager-card" href="https://github.com/wzyzy0v0/Melo-Music" target="_blank" rel="noopener">
+            <span class="pager-label">项目仓库</span>
+            <span class="pager-title">wzyzy0v0/Melo-Music →</span>
+          </a>
+        </div>
+      </section>
+    </main>
+
+    <aside class="toc" aria-label="本页目录">
+      <div class="toc-title">本页目录</div>
+      <a class="active" href="#overview">概览</a>
+      <a href="#quickstart">快速开始</a>
+      <a href="#manifest">清单规范</a>
+      <a href="#permissions">权限体系</a>
+      <a href="#runtime">运行时 API</a>
+      <a href="#webhooks">免代码 Webhook</a>
+      <a href="#builder">清单生成器</a>
+      <a href="#builtins">内置组件目录</a>
+    </aside>
+  </div>
+
+  <!-- Ctrl+K Search Dialog -->
+  <dialog class="search-dialog" id="searchDialog" aria-label="搜索文档">
+    <div class="search-input-wrap">
+      <input type="search" id="searchInput" placeholder="搜索章节、权限、API 或内置组件…" autocomplete="off">
+      <button type="button" class="btn ghost" id="closeSearch" style="height:26px;font-size:12px;">Esc</button>
+    </div>
+    <div class="search-results" id="searchResults"></div>
+  </dialog>
+
+  <script>
+    const BUILTINS = [
+      { id: 'melo.netease-source', name: '网易云音乐', cat: 'integration', size: '内置', desc: '账号登录、同步歌单、每日推荐、私人漫游与音乐云盘' },
+      { id: 'melo.lx-source', name: 'LX 自定义音源', cat: 'integration', size: '内置', desc: '自定义音源脚本，多平台搜索与无损换源' },
+      { id: 'melo.desktop-lyrics', name: '状态栏与桌面歌词', cat: 'lyrics', size: '内置', desc: '任务栏与桌面逐字歌词浮窗' },
+      { id: 'melo.clap-fingerprint', name: '智能风格分析（CLAP）', cat: 'ai', size: '约 125 MB', desc: '512 维音频指纹，增强队列顺滑排序与维度推荐' },
+      { id: 'melo.automix-ultra', name: '智能过渡 Ultra', cat: 'audio', size: '按需下载', desc: '4 轨音轨分离与重拍检测' },
+      { id: 'melo.discord-rpc', name: 'Discord 状态同步', cat: 'integration', size: '内置', desc: '实时展示当前播放曲目' },
+      { id: 'melo.scrobbler-sync', name: '第三方听歌足迹同步', cat: 'integration', size: '内置', desc: '同步至 Last.fm 与 ListenBrainz' },
+      { id: 'melo.lan-remote', name: '局域网遥控器', cat: 'integration', size: '内置', desc: '手机浏览器扫码播控、歌词与队列管理' },
+      { id: 'melo.autoeq-spatial', name: 'AutoEQ 耳机补偿与声场', cat: 'audio', size: '内置', desc: '按耳机型号应用 10 段频响校准与空间声场' },
+      { id: 'melo.spectrum-widget', name: '频谱氛围屏', cat: 'audio', size: '内置', desc: '64 频段实时频谱全屏律动与时钟' },
+      { id: 'melo.ai-radio', name: 'AI 氛围电台', cat: 'ai', size: '内置', desc: '按场景与心情编排顺滑播放队列' },
+      { id: 'melo.local-scraper', name: '本地曲库批量刮削', cat: 'ai', size: '内置', desc: '批量补全缺失封面与曲目元数据' },
+      { id: 'melo.cloud-sync', name: '多端云同步', cat: 'integration', size: '内置', desc: 'WebDAV / GitHub Gist 双向同步歌单与统计' },
+      { id: 'melo.ambient-lighting', name: '智能灯光律动', cat: 'integration', size: '内置', desc: 'Yeelight 局域网、OpenRGB 与 Home Assistant 联动' }
+    ];
+    const BUILTIN_IDS = new Set(BUILTINS.map((b) => b.id));
+
+    const DTS_TEXT = `export type MeloComponentPermission =
+  | 'playback:read' | 'playback:control' | 'queue:read' | 'queue:write'
+  | 'lyrics:read' | 'audio:features' | 'storage' | 'network:webhook' | 'ui:commands';
+
+export type MeloComponentEventName =
+  | 'track:change' | 'playback:state' | 'lyric:line' | 'accent:change';
+
+export interface MeloDisposable { dispose(): void; }
+
+export interface MeloPluginContext {
+  readonly apiVersion: number;
+  readonly subscriptions: MeloDisposable[];
+  readonly settings: {
+    get<T = string | number | boolean>(key: string): T | undefined;
+    getAll(): Record<string, string | number | boolean>;
+    onChange(cb: (values: Record<string, string | number | boolean>) => void): MeloDisposable;
+  };
+  readonly storage?: {
+    get<T = unknown>(key: string): T | undefined;
+    set(key: string, value: unknown): void;
+    remove(key: string): void;
+    clear(): void;
+  };
+  readonly playback?: {
+    getState?(): { track: any; isPlaying: boolean; currentTimeMs: number; durationMs: number; volume: number; playMode: string };
+    play?(): void; pause?(): void; togglePlay?(): void; next?(): void; previous?(): void; seek?(ms: number): void; setVolume?(v: number): void;
+  };
+  readonly queue?: { getQueue?(): any[] };
+  readonly lyrics?: { getCurrentLine(): any; getLines(): any[] };
+  readonly audio?: { getSpectrum(): number[]; getAccentColor(): string };
+  readonly ui?: { showToast(msg: string): void; registerCommand(id: string, fn: () => void | Promise<void>): MeloDisposable };
+  on(event: MeloComponentEventName, handler: (payload: unknown) => void): MeloDisposable;
+}
+`;
+
+    // Theme toggle (Modern Web Guidance)
+    const metaScheme = document.querySelector('meta[name="color-scheme"]');
+    const sysDark = window.matchMedia('(prefers-color-scheme: dark)');
+    document.getElementById('themeBtn').addEventListener('click', () => {
+      const sys = sysDark.matches ? 'dark' : 'light';
+      let stored = null;
+      try { stored = localStorage.getItem('color-scheme'); } catch {}
+      const target = (stored || sys) === 'dark' ? 'light' : 'dark';
+      if (target === sys) {
+        try { localStorage.removeItem('color-scheme'); } catch {}
+        metaScheme.content = 'light dark';
+      } else {
+        try { localStorage.setItem('color-scheme', target); } catch {}
+        metaScheme.content = target;
+      }
+    });
+
+    // Mobile drawer
+    const sidebar = document.getElementById('sidebar');
+    document.getElementById('menuBtn').addEventListener('click', () => sidebar.classList.toggle('open'));
+    sidebar.querySelectorAll('.nav-link').forEach((a) => a.addEventListener('click', () => sidebar.classList.remove('open')));
+
+    // Tabs
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        document.getElementById('tabWebhook').hidden = btn.dataset.tab !== 'tabWebhook';
+        document.getElementById('tabScript').hidden = btn.dataset.tab !== 'tabScript';
+      });
+    });
+
+    // Scroll spy for sidebar & right TOC
+    const allSections = Array.from(document.querySelectorAll('main .doc-section[id]'));
+    const spyLinks = Array.from(document.querySelectorAll('.sidebar .nav-link, .toc a'));
+    const io = new IntersectionObserver(
+      (entries) => {
+        const hit = entries.find((e) => e.isIntersecting);
+        if (!hit) return;
+        const href = '#' + hit.target.id;
+        spyLinks.forEach((l) => l.classList.toggle('active', l.getAttribute('href') === href));
+      },
+      { rootMargin: '-14% 0px -72% 0px' }
+    );
+    allSections.forEach((s) => io.observe(s));
+
+    // Builtins render & filter
+    const compGrid = document.getElementById('compGrid');
+    function renderBuiltins(cat = 'all') {
+      const list = cat === 'all' ? BUILTINS : BUILTINS.filter((b) => b.cat === cat);
+      compGrid.innerHTML = list.map((b) => `
+        <article class="comp-item">
+          <div class="comp-top">
+            <span class="comp-title">${b.name}</span>
+            <span class="pill" style="padding:1px 7px;font-size:11px;">${b.size}</span>
+          </div>
+          <p class="comp-desc">${b.desc}</p>
+          <div class="comp-foot"><code>${b.id}</code></div>
+        </article>`).join('');
+    }
+    document.getElementById('catRow').addEventListener('click', (e) => {
+      const chip = e.target.closest('.chip');
+      if (!chip) return;
+      document.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === chip));
+      renderBuiltins(chip.dataset.cat);
+    });
+    renderBuiltins();
+
+    // Builder
+    const fId = document.getElementById('fId');
+    const fName = document.getElementById('fName');
+    const fVersion = document.getElementById('fVersion');
+    const fAuthor = document.getElementById('fAuthor');
+    const fCategory = document.getElementById('fCategory');
+    const fDesc = document.getElementById('fDesc');
+    const fWebhook = document.getElementById('fWebhook');
+    const permList = document.getElementById('permList');
+    const genOut = document.getElementById('genOut');
+    const vStatus = document.getElementById('vStatus');
+    const dlJsonBtn = document.getElementById('dlJsonBtn');
+
+    function syncBuilder() {
+      const id = fId.value.trim();
+      const name = fName.value.trim();
+      const perms = Array.from(permList.querySelectorAll('input:checked')).map((i) => i.value);
+      const hookUrl = fWebhook.value.trim();
+      const obj = {
+        sdk: 'pulse',
+        id,
+        name,
+        version: fVersion.value.trim() || '1.0.0',
+        author: fAuthor.value.trim() || '第三方开发者',
+        category: fCategory.value,
+        description: fDesc.value.trim(),
+        permissions: perms,
+        ...(hookUrl ? { webhooks: [{ event: 'track:change', url: hookUrl, throttleMs: 500 }] } : {})
+      };
+      genOut.textContent = JSON.stringify(obj, null, 2);
+
+      let err = '';
+      if (!/^[a-z0-9][a-z0-9._-]{2,63}$/i.test(id)) err = 'id 需为 3~64 位字母、数字、点、横线或下划线';
+      else if (BUILTIN_IDS.has(id)) err = `id 与内置组件冲突：${id}`;
+      else if (!name) err = '缺少组件名称';
+      else if (hookUrl && !/^https?:\/\//i.test(hookUrl) && !/^\{\{settings\.[a-z0-9_.-]+\}\}/i.test(hookUrl)) err = 'Webhook 仅支持 http/https 或 {{settings.key}}';
+
+      vStatus.className = err ? 'status-bar err' : 'status-bar ok';
+      vStatus.textContent = err || '校验通过';
+      dlJsonBtn.disabled = Boolean(err);
+    }
+    [fId, fName, fVersion, fAuthor, fCategory, fDesc, fWebhook].forEach((el) => {
+      el.addEventListener('input', syncBuilder);
+      el.addEventListener('change', syncBuilder);
+    });
+    permList.addEventListener('change', syncBuilder);
+    syncBuilder();
+
+    // Downloads & Copy
+    function triggerDownload(filename, text, type) {
+      const blob = new Blob([text], { type });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+    dlJsonBtn.addEventListener('click', () => triggerDownload('melo-component.json', genOut.textContent, 'application/json'));
+    document.getElementById('downloadDtsBtn').addEventListener('click', () => triggerDownload('melo-sdk.d.ts', DTS_TEXT, 'text/plain'));
+    document.querySelectorAll('[data-copy]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const el = document.getElementById(btn.dataset.copy);
+        if (!el) return;
+        try {
+          await navigator.clipboard.writeText(el.textContent);
+          const orig = btn.textContent;
+          btn.textContent = '已复制';
+          setTimeout(() => { btn.textContent = orig; }, 1200);
+        } catch {}
+      });
+    });
+
+    // Ctrl+K Search
+    const searchDialog = document.getElementById('searchDialog');
+    const searchInput = document.getElementById('searchInput');
+    const searchResults = document.getElementById('searchResults');
+    const INDEX = [
+      { title: '概览', sub: 'Melo Pulse 组件扩展接口', href: '#overview' },
+      { title: '快速开始', sub: '免代码 Webhook 与 entryScript 示例', href: '#quickstart' },
+      { title: '清单规范', sub: 'sdk / contributes / webhooks / entryScript', href: '#manifest' },
+      { title: '权限体系', sub: '9 项运行时权限与裁剪边界', href: '#permissions' },
+      { title: '运行时 API', sub: 'activate / deactivate / Disposable / ctx.on', href: '#runtime' },
+      { title: '免代码 Webhook', sub: 'HTTP POST JSON 载荷格式', href: '#webhooks' },
+      { title: '清单生成器', sub: '在线生成并校验 melo-component.json', href: '#builder' },
+      ...BUILTINS.map((b) => ({ title: b.name, sub: `${b.id} · ${b.desc}`, href: '#builtins' }))
+    ];
+
+    function renderHits(q = '') {
+      const kw = q.trim().toLowerCase();
+      const hits = kw ? INDEX.filter((i) => i.title.toLowerCase().includes(kw) || i.sub.toLowerCase().includes(kw)) : INDEX.slice(0, 8);
+      searchResults.innerHTML = hits.map((h) => `
+        <a class="search-hit" href="${h.href}">
+          <strong>${h.title}</strong>
+          <span class="search-hit-sub">${h.sub}</span>
+        </a>`).join('');
+    }
+    function openSearch() {
+      searchInput.value = '';
+      renderHits('');
+      searchDialog.showModal();
+      searchInput.focus();
+    }
+    document.getElementById('openSearch').addEventListener('click', openSearch);
+    document.getElementById('closeSearch').addEventListener('click', () => searchDialog.close());
+    searchDialog.addEventListener('click', (e) => {
+      if (e.target === searchDialog || e.target.closest('.search-hit')) searchDialog.close();
+    });
+    searchInput.addEventListener('input', (e) => renderHits(e.target.value));
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        openSearch();
+      }
+    });
+  </script>
+</body>
+</html>

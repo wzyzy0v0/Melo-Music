@@ -1011,7 +1011,14 @@
 }
 
 .melo-lyric-stage .amll-lyric-player {
-  font-family: "SF Pro Display", "PingFang SC", "Segoe UI Variable Display", "Microsoft YaHei UI", system-ui, sans-serif;
+  font-family: var(
+    --melo-font-lyric,
+    "Inter Variable",
+    "Noto Sans SC Variable",
+    system-ui,
+    -apple-system,
+    sans-serif
+  );
   font-weight: 700;
   letter-spacing: -0.012em;
   --amll-lp-color: rgba(255, 255, 255, 0.96);

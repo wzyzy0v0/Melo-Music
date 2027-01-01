@@ -580,7 +580,9 @@ export const ImmersivePlayer: React.FC = () => {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (showMoreMenu) {
+        if (queueDrawerOpen) {
+          setQueueDrawerOpen(false);
+        } else if (showMoreMenu) {
           setShowMoreMenu(false);
           setMoreSubmenu('main');
         } else if (showCustomPanel) {
@@ -611,6 +613,8 @@ export const ImmersivePlayer: React.FC = () => {
     };
   }, [
     fullPlayerOpen,
+    queueDrawerOpen,
+    setQueueDrawerOpen,
     showMoreMenu,
     showCustomPanel,
     rightPaneMode,
@@ -686,12 +690,12 @@ export const ImmersivePlayer: React.FC = () => {
 
   const playModeTitle =
     playMode === 'shuffle'
-      ? '智能随机'
+      ? '智能随机 · 右键调维度'
       : playMode === 'single'
-      ? '单曲循环'
+      ? '单曲循环 · 右键调维度'
       : playMode === 'loop'
-      ? '列表循环'
-      : '顺序播放';
+      ? '列表循环 · 右键调维度'
+      : '顺序播放 · 右键调维度';
   const playModeIcon =
     playMode === 'shuffle' ? (
       <ArrowShuffle20Regular />
@@ -1153,6 +1157,11 @@ export const ImmersivePlayer: React.FC = () => {
                     type="button"
                     className={`melo-am-tool-btn ${playMode !== 'sequence' ? 'is-active' : ''}`}
                     onClick={cyclePlayMode}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      usePlayerStore.getState().setSmartShuffleModalOpen(true);
+                    }}
                     title={playModeTitle}
                     aria-label={playModeTitle}
                   >

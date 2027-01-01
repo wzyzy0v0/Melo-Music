@@ -3,6 +3,8 @@ import ReactDOM from 'react-dom/client';
 import { CURRENT_TERMS_VERSION } from './constants/storage';
 import { getTermsAcceptedVersionNative, initSidecarToken } from './services/api';
 import { usePlayerStore } from './store/playerStore';
+import '@fontsource-variable/inter';
+import '@fontsource-variable/noto-sans-sc';
 import './styles/winui3.css';
 
 const isTrayMenuView =

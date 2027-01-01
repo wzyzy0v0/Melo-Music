@@ -1,6 +1,6 @@
 [package]
 name = "melo-music"
-version = "2.1.0"
+version = "2.2.0"
 description = "Melo - Windows 11 Fluent Design Multi-Source Music Player"
 authors = ["Melo"]
 license = "AGPL-3.0-or-later"
@@ -52,6 +52,8 @@ rubato = "0.16"
 realfft = "3.5"
 stream-download = { version = "0.25", default-features = false, features = ["reqwest-rustls", "temp-storage", "http"] }
 tract-onnx = "0.21"
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["load-dynamic"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.28"

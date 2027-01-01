@@ -51,12 +51,17 @@ import {
   smartMatchLocalTrackMetaService,
 } from './audio/lyricService';
 import { extractCoverArtAndAccent } from './lyrics';
+import {
+  loadAmbientLightingConfig,
+  pushAmbientLightingColor,
+} from './componentTools';
 import { readPersistedRaw, writePersistedRaw } from '../constants/storage';
 import { usePlayerStore } from '../store/playerStore';
-import { buildSmartShuffleOrder } from '../utils/smartShuffle';
+import { buildSmartShuffleOrder, describeSmartShuffleDims } from '../utils/smartShuffle';
 import type {
   ExternalMediaState,
   LyricCandidate,
+  SmartShuffleDims,
   Track,
 } from '../types/music';
 
@@ -105,6 +110,9 @@ class MeloAudioEngine {
   } | null = null;
   private previousTrackRef: Track | null = null;
   private previousSpecRef: AudioSourceSpec | null = null;
+  private flowScoreCache = new Map<string, Record<string, number>>();
+  private preanalyzedTrackIds = new Set<string>();
+  private preanalyzeTimerId: number | null = null;
 
   /** Silently pre-resolve playback URL into 5-min cache (search top hits / row hover) */
   prefetchTrackUrl(track: Track) {
@@ -842,8 +850,8 @@ class MeloAudioEngine {
               Boolean(curTrack.artist && nextTrack.artist) &&
               curTrack.artist.trim().toLowerCase() === nextTrack.artist.trim().toLowerCase();
             const planRes = await rustAudioBridge.planMeloFluxTransition({
-              currentSpec: this.currentSpec,
-              nextSpec,
+              currentSpec: this.currentSpec?.localPath ? this.currentSpec : null,
+              nextSpec: nextSpec.localPath ? nextSpec : null,
               currentTrackId: curTrack.id,
               nextTrackId: nextTrack.id,
               currentDurationSec: (curTrack.durationMs || latest.durationMs || 210000) / 1000,
@@ -1058,10 +1066,11 @@ class MeloAudioEngine {
       this.syncEngineStatus(status);
       store.setIsLoadingTrack(false);
       store.setIsPlaying(true);
-      if (usePlayerStore.getState().transitionMode === 'smart') {
+      if (usePlayerStore.getState().transitionMode === 'smart' && resolved.spec.localPath) {
         void rustAudioBridge.analyzeTrackProfile(resolved.spec).catch(() => {});
       }
       this.scheduleNextTrackPreload();
+      this.scheduleQueuePreanalysis();
       return status;
     };
 
@@ -1531,15 +1540,148 @@ class MeloAudioEngine {
       if (res) {
         setDesktopLyricsAccent(res.rgb[0], res.rgb[1], res.rgb[2]);
         setDesktopLyricsCover(res.width, res.height, res.bgra);
+        const lightCfg = loadAmbientLightingConfig();
+        if (lightCfg.enabled) {
+          void pushAmbientLightingColor(lightCfg, res.rgb).catch(() => {});
+        }
       }
     });
   }
 
+  private scheduleQueuePreanalysis() {
+    if (this.preanalyzeTimerId !== null) {
+      window.clearTimeout(this.preanalyzeTimerId);
+      this.preanalyzeTimerId = null;
+    }
+    this.preanalyzeTimerId = window.setTimeout(async () => {
+      this.preanalyzeTimerId = null;
+      const st = usePlayerStore.getState();
+      if (!st.isPlaying || st.queue.length < 2) return;
+      const upcoming = st.queue.slice(Math.max(0, st.currentIndex + 1), st.currentIndex + 4);
+      let analyzedAny = false;
+      for (const t of upcoming) {
+        if (t.source !== 'local' || !t.localPath || this.preanalyzedTrackIds.has(t.id)) continue;
+        this.preanalyzedTrackIds.add(t.id);
+        await rustAudioBridge
+          .analyzeTrackProfile({ trackId: t.id, localPath: t.localPath })
+          .catch(() => null);
+        analyzedAny = true;
+      }
+      if (analyzedAny || (st.currentTrack && !this.flowScoreCache.has(st.currentTrack.id))) {
+        void this.fetchFlowScoresForQueue().catch(() => {});
+      }
+    }, 6500);
+  }
+
+  private buildSmartShuffleContext(anchorTrackId?: string) {
+    const st = usePlayerStore.getState();
+    const playCounts: Record<string, number> = {};
+    for (const [id, entry] of Object.entries(st.listeningStats?.tracks || {})) {
+      playCounts[id] = entry?.playCount || 0;
+    }
+    return {
+      recentTrackIds: st.recentTracks.map((t) => t.id),
+      dims: st.smartShuffleDims,
+      flowScores: anchorTrackId ? this.flowScoreCache.get(anchorTrackId) || {} : {},
+      playCounts,
+      likedIds: new Set(st.likedTrackIds),
+    };
+  }
+
+  async fetchFlowScoresForQueue(): Promise<Record<string, number>> {
+    const st = usePlayerStore.getState();
+    const cur = st.currentTrack;
+    if (!cur || st.queue.length < 2) return {};
+
+    // Opportunistically analyze a few local tracks so FlowRank has real BPM/Key/Energy
+    const localCandidates = st.queue
+      .filter((t) => t.id !== cur.id && t.source === 'local' && t.localPath && !this.preanalyzedTrackIds.has(t.id))
+      .slice(0, 6);
+    for (const t of localCandidates) {
+      this.preanalyzedTrackIds.add(t.id);
+      await rustAudioBridge
+        .analyzeTrackProfile({ trackId: t.id, localPath: t.localPath })
+        .catch(() => null);
+    }
+
+    const candidates = st.queue.filter((t) => t.id !== cur.id);
+    if (candidates.length === 0) return {};
+    const scored = await rustAudioBridge.rankFlowCandidates({
+      currentTrackId: cur.id,
+      currentArtist: cur.artist,
+      candidates: candidates.map((t) => ({ trackId: t.id, artist: t.artist })),
+    });
+    const map: Record<string, number> = {};
+    for (const item of scored) {
+      map[item.trackId] = item.score;
+    }
+    this.flowScoreCache.set(cur.id, map);
+    if (this.flowScoreCache.size > 32) {
+      const oldest = this.flowScoreCache.keys().next().value;
+      if (oldest) this.flowScoreCache.delete(oldest);
+    }
+    return map;
+  }
+
+  async applySmartShuffleDimensions(dims: SmartShuffleDims, seed?: number): Promise<number> {
+    const store = usePlayerStore.getState();
+    store.setSmartShuffleDims(dims);
+    if (store.playMode !== 'shuffle') {
+      store.setPlayMode('shuffle');
+    }
+    const latest = usePlayerStore.getState();
+    const curIdx = latest.currentIndex;
+    const cur = latest.currentTrack;
+    if (latest.queue.length < 2 || curIdx < 0 || !cur) {
+      latest.showToast(`智能随机已设为：${describeSmartShuffleDims(dims)}`);
+      return 0;
+    }
+
+    const flowScores =
+      this.flowScoreCache.get(cur.id) || (await this.fetchFlowScoresForQueue());
+    const ctx = this.buildSmartShuffleContext(cur.id);
+    const order = buildSmartShuffleOrder(latest.queue, curIdx, {
+      ...ctx,
+      dims,
+      flowScores,
+      seed,
+    });
+
+    // Reorder queue cleanly keeping current track at its position so QueueDrawer reflects the exact upcoming flow
+    const head = latest.queue.slice(0, curIdx);
+    const upcomingOrder = order.filter((idx) => idx !== curIdx);
+    const reorderedUpcoming = upcomingOrder
+      .map((idx) => latest.queue[idx])
+      .filter((t): t is Track => Boolean(t));
+    const headIds = new Set(head.map((t) => t.id));
+    const tailTracks = reorderedUpcoming.filter((t) => !headIds.has(t.id));
+    const headAfterReorder = reorderedUpcoming.filter((t) => headIds.has(t.id));
+    const nextQueue = [...headAfterReorder, cur, ...tailTracks];
+    const nextCurIdx = headAfterReorder.length;
+
+    latest.setQueueAndTrack(nextQueue, nextCurIdx);
+    this.shuffleOrder = nextQueue.map((_, i) => (nextCurIdx + i) % nextQueue.length);
+    this.shufflePos = 0;
+    this.shuffleQueueSig = `${nextQueue.length}:${nextQueue[0]?.id || ''}:${nextQueue[nextQueue.length - 1]?.id || ''}:${dims.familiarity.toFixed(2)}:${dims.styleJump.toFixed(2)}`;
+    this.prefetchedTrackKey = '';
+    this.preparedTransition = null;
+    this.scheduleNextTrackPreload();
+
+    latest.showToast(`已应用：${describeSmartShuffleDims(dims)}`);
+    return tailTracks.length;
+  }
+
   private ensureSmartShuffle(queue: Track[], currentIndex: number) {
-    const sig = `${queue.length}:${queue[0]?.id || ''}:${queue[queue.length - 1]?.id || ''}`;
+    const st = usePlayerStore.getState();
+    const dims = st.smartShuffleDims;
+    const sig = `${queue.length}:${queue[0]?.id || ''}:${queue[queue.length - 1]?.id || ''}:${dims.familiarity.toFixed(2)}:${dims.styleJump.toFixed(2)}`;
     if (this.shuffleQueueSig !== sig || this.shuffleOrder.length !== queue.length) {
-      const recentIds = usePlayerStore.getState().recentTracks.map((t) => t.id);
-      this.shuffleOrder = buildSmartShuffleOrder(queue, currentIndex, recentIds);
+      const anchorId = queue[currentIndex]?.id;
+      this.shuffleOrder = buildSmartShuffleOrder(
+        queue,
+        currentIndex,
+        this.buildSmartShuffleContext(anchorId)
+      );
       this.shufflePos = Math.max(0, this.shuffleOrder.indexOf(currentIndex));
       this.shuffleQueueSig = sig;
     } else {
@@ -1580,8 +1722,30 @@ class MeloAudioEngine {
         }
       }
       if (picked.length > 0) {
-        usePlayerStore.getState().appendTracksToQueue(picked);
-        usePlayerStore.getState().showToast(`已自动续播 ${picked.length} 首`);
+        // Rank Guest DJ candidates with FlowRank so appended tracks flow smoothly after current track
+        let ordered = picked;
+        if (cur && picked.length >= 2) {
+          const scored = await rustAudioBridge.rankFlowCandidates({
+            currentTrackId: cur.id,
+            currentArtist: cur.artist,
+            candidates: picked.map((t) => ({ trackId: t.id, artist: t.artist })),
+          });
+          if (scored.length > 0) {
+            const byId = new Map(picked.map((t) => [t.id, t]));
+            const ranked: Track[] = [];
+            for (const s of scored) {
+              const hit = byId.get(s.trackId);
+              if (hit) {
+                ranked.push(hit);
+                byId.delete(s.trackId);
+              }
+            }
+            for (const rest of byId.values()) ranked.push(rest);
+            ordered = ranked;
+          }
+        }
+        usePlayerStore.getState().appendTracksToQueue(ordered);
+        usePlayerStore.getState().showToast(`已自动续播 ${ordered.length} 首`);
       }
     } finally {
       this.autoplayLoading = false;
@@ -1837,12 +2001,7 @@ class MeloAudioEngine {
     this.preparedTransition = null;
     this.scheduleNextTrackPreload();
 
-    const usedOnnx = scored.some((s) => s.engine === 'flowrank_onnx');
-    store.showToast(
-      `已按 FlowRank 顺滑重排后续 ${reordered.length} 首（${
-        usedOnnx ? 'ONNX 模型' : '规则老师兜底'
-      }）`
-    );
+    store.showToast(`已顺滑重排后续 ${reordered.length} 首`);
     return reordered.length;
   }
 }

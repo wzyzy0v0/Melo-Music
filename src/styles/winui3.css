@@ -77,10 +77,21 @@ body,
   height: 100%;
   overflow: hidden;
   background: transparent;
-  font-family: 'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Segoe UI',
-    'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
+  font-family: var(
+    --melo-font-sans,
+    "Inter Variable",
+    "Noto Sans SC Variable",
+    system-ui,
+    -apple-system,
+    sans-serif
+  );
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   color: var(--win-text-primary);
   -webkit-font-smoothing: antialiased;
+}
+
+.fui-FluentProvider {
+  font-family: var(--melo-font-sans, inherit) !important;
 }
 
 /* Fallback subtle Mica gradient when previewed outside Tauri native window */
@@ -789,7 +800,7 @@ body.melo-tray-menu-doc #root {
   border: 1px solid rgba(0, 0, 0, 0.06);
   background: transparent;
   color: rgba(22, 22, 24, 0.92);
-  font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+  font-family: var(--melo-font-sans, "Inter Variable", "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif);
   user-select: none;
   overflow: hidden;
 }
@@ -3252,9 +3263,9 @@ body.melo-tray-menu-doc #root {
 .win-segmented {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   padding: 3px;
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--win-nav-hover);
   border: 1px solid var(--win-stroke);
   flex-shrink: 0;
@@ -3264,10 +3275,11 @@ body.melo-tray-menu-doc #root {
   border: none;
   background: transparent;
   color: var(--win-text-secondary);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
-  padding: 5px 12px;
-  border-radius: 4px;
+  min-height: 28px;
+  padding: 5px 14px;
+  border-radius: 6px;
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
@@ -3281,7 +3293,36 @@ body.melo-tray-menu-doc #root {
   background: var(--win-card-hover);
   color: var(--win-text-primary);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+/* Unified generous sizing & Fluent pill feel across Settings & Component Library */
+.win-settings-shell .fui-Button {
+  min-height: 32px;
+  padding-inline: 14px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+
+.win-settings-shell .fui-Button.fui-Button--iconOnly,
+.win-settings-shell .fui-Button:has(> .fui-Button__icon:only-child) {
+  padding-inline: 8px;
+  min-width: 32px;
+}
+
+.win-settings-shell .fui-Dropdown {
+  min-height: 34px;
+  border-radius: 7px;
+  font-size: 13px;
+  background: var(--win-card-hover);
+  border: 1px solid var(--win-stroke);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.win-settings-shell .fui-Input {
+  min-height: 34px;
+  border-radius: 7px;
+  font-size: 13px;
 }
 
 .win-status-pill {

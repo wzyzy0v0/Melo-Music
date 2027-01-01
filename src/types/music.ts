@@ -60,6 +60,15 @@ export type WaveformStyle = 'bars' | 'mirror' | 'line' | 'curve' | 'dots' | 'rib
 export type SpectrumStyle = 'bars' | 'wave' | 'dots' | 'mirror';
 export type GuestDjMode = 'off' | 'autoplay' | 'similar-artist' | 'forgotten' | 'shuffle-library';
 
+export interface SmartShuffleDims {
+  /** -1 (极少听) .. 0 (均衡) .. +1 (最常听) */
+  familiarity: number;
+  /** -1 (风格相似 / FlowRank 顺滑) .. 0 (均衡) .. +1 (风格跳跃) */
+  styleJump: number;
+  /** 调节面板预览是否展示歌单原始顺序 */
+  showOriginalOrder?: boolean;
+}
+
 export interface AiPlaylistConfig {
   provider?: string;
   baseUrl: string;

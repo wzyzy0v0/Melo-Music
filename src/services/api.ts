@@ -1541,6 +1541,14 @@ export const remoteApi = {
     durationMs: number;
     volume: number;
     lyricLine: string;
+    lyricTrans?: string;
+    prevLyric?: string;
+    nextLyric?: string;
+    isLiked?: boolean;
+    playMode?: string;
+    qualityLabel?: string;
+    accentHex?: string;
+    queue?: Array<{ index: number; title: string; artist: string; active: boolean }>;
   }) =>
     sidecarFetch<{ ok: boolean; commands: Array<{ action: string; value?: unknown }> }>(
       '/api/remote/sync',

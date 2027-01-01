@@ -13,6 +13,7 @@ import {
 } from '@fluentui/react-icons';
 import { neteaseApi, setMiniModeWindow, setWindowBackdrop } from '../services/api';
 import { audioEngine } from '../services/audioEngine';
+import { componentRuntime } from '../services/componentRuntime';
 import { usePlayerStore } from '../store/playerStore';
 import type { Track } from '../types/music';
 
@@ -242,6 +243,16 @@ export const CommandPalette: React.FC = () => {
         icon: <Settings16Regular />,
         action: closeAnd(() => setActiveTab('settings')),
       },
+      ...componentRuntime.getRegisteredCommands().map((extCmd) => ({
+        id: `ext_${extCmd.componentId}_${extCmd.commandId}`,
+        group: '快捷操作' as const,
+        title: extCmd.title,
+        subtitle: extCmd.description || extCmd.componentName,
+        icon: <Play16Regular />,
+        action: closeAnd(() => {
+          componentRuntime.executeCommand(extCmd.componentId, extCmd.commandId).catch(() => {});
+        }),
+      })),
     ];
 
     const matchedCmds = q

@@ -361,106 +361,105 @@ export const AdvancedAudioAndRemoteSection: React.FC = () => {
         </div>
       </section>
 
-      <section className="win-settings-section">
-        <h2 className="win-settings-section-title">手机扫码遥控与听歌足迹</h2>
-        <div className="win-settings-stack">
-          <div className="win-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-              <div className="win-settings-card-main">
-                <div className="win-settings-icon">
-                  <Phone20Regular />
-                </div>
-                <div className="win-settings-text">
-                  <div className="win-settings-title">手机扫码遥控</div>
-                  <div className="win-settings-desc">
-                    同一 Wi-Fi 下手机扫码即可切歌、调音量和查看实时歌词，免装手机 App（关闭即停止端口）
+      {(lanRemoteEnabled || listenBrainz.enabled) && (
+        <section className="win-settings-section">
+          <h2 className="win-settings-section-title">已启用联动组件</h2>
+          <div className="win-settings-stack">
+            {lanRemoteEnabled && (
+              <div className="win-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                  <div className="win-settings-card-main">
+                    <div className="win-settings-icon">
+                      <Phone20Regular />
+                    </div>
+                    <div className="win-settings-text">
+                      <div className="win-settings-title">手机扫码遥控</div>
+                      <div className="win-settings-desc">同一 Wi-Fi 下手机扫码控制播放、歌词与队列</div>
+                    </div>
                   </div>
-                </div>
-              </div>
-              <Switch
-                checked={lanRemoteEnabled}
-                onChange={async (_, d) => {
-                  setLanRemoteEnabled(d.checked);
-                  if (!d.checked) {
-                    remoteApi.toggle(false).catch(() => {});
-                  }
-                }}
-              />
-            </div>
-
-            {lanRemoteEnabled && remoteUrl && (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 16,
-                  padding: '12px 14px',
-                  borderRadius: 8,
-                  background: 'var(--win-subtle-bg)',
-                  border: '1px solid var(--win-stroke)',
-                }}
-              >
-                {qrDataUrl && (
-                  <img
-                    src={qrDataUrl}
-                    alt="手机扫码遥控二维码"
-                    style={{ width: 126, height: 126, borderRadius: 8, background: '#fff', padding: 4 }}
+                  <Switch
+                    checked={lanRemoteEnabled}
+                    onChange={async (_, d) => {
+                      setLanRemoteEnabled(d.checked);
+                      if (!d.checked) {
+                        remoteApi.toggle(false).catch(() => {});
+                      }
+                    }}
                   />
-                )}
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
-                    请用手机相机或浏览器扫描二维码
-                  </div>
+                </div>
+
+                {remoteUrl && (
                   <div
                     style={{
-                      fontSize: 12,
-                      color: 'var(--win-text-secondary)',
-                      wordBreak: 'break-all',
-                      marginBottom: 6,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 16,
+                      padding: '12px 14px',
+                      borderRadius: 8,
+                      background: 'var(--win-subtle-bg)',
+                      border: '1px solid var(--win-stroke)',
                     }}
                   >
-                    访问地址：{remoteUrl}
+                    {qrDataUrl && (
+                      <img
+                        src={qrDataUrl}
+                        alt="手机扫码遥控二维码"
+                        style={{ width: 126, height: 126, borderRadius: 8, background: '#fff', padding: 4 }}
+                      />
+                    )}
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
+                        手机扫码直连遥控
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 12,
+                          color: 'var(--win-text-secondary)',
+                          wordBreak: 'break-all',
+                          marginBottom: 6,
+                        }}
+                      >
+                        {remoteUrl}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--win-text-tertiary)' }}>
+                        配对码：<strong>{remotePin}</strong>
+                      </div>
+                    </div>
                   </div>
-                  <div style={{ fontSize: 12, color: 'var(--win-text-tertiary)' }}>
-                    本次随机配对码：<strong>{remotePin}</strong>（重启后自动重置）
-                  </div>
-                </div>
+                )}
               </div>
             )}
-          </div>
 
-          <div className="win-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-              <div className="win-settings-card-main">
-                <div className="win-settings-icon">
-                  <Pulse20Regular />
-                </div>
-                <div className="win-settings-text">
-                  <div className="win-settings-title">听歌足迹同步（开源开放协议）</div>
-                  <div className="win-settings-desc">
-                    填入你的开源听歌记录服务 User Token，切歌与播放满 30 秒自动记录历史
-                  </div>
-                </div>
-              </div>
-              <Switch
-                checked={listenBrainz.enabled}
-                onChange={(_, d) => setListenBrainz({ enabled: d.checked })}
-              />
-            </div>
             {listenBrainz.enabled && (
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <Input
-                  type="password"
-                  style={{ flex: 1 }}
-                  placeholder="粘贴你的 User Token"
-                  value={listenBrainz.token}
-                  onChange={(_, d) => setListenBrainz({ token: d.value })}
-                />
+              <div className="win-settings-card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                  <div className="win-settings-card-main">
+                    <div className="win-settings-icon">
+                      <Pulse20Regular />
+                    </div>
+                    <div className="win-settings-text">
+                      <div className="win-settings-title">听歌足迹同步（ListenBrainz）</div>
+                    </div>
+                  </div>
+                  <Switch
+                    checked={listenBrainz.enabled}
+                    onChange={(_, d) => setListenBrainz({ enabled: d.checked })}
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <Input
+                    type="password"
+                    style={{ flex: 1 }}
+                    placeholder="粘贴你的 User Token"
+                    value={listenBrainz.token}
+                    onChange={(_, d) => setListenBrainz({ token: d.value })}
+                  />
+                </div>
               </div>
             )}
           </div>
-        </div>
-      </section>
+        </section>
+      )}
     </>
   );
 };

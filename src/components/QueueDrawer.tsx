@@ -1,16 +1,20 @@
 import React, { useState } from 'react';
 import { Button } from '@fluentui/react-components';
 import {
+  ArrowShuffle20Regular,
   ArrowSortDownLines20Regular,
   Dismiss16Regular,
   MusicNote220Regular,
 } from '@fluentui/react-icons';
 import { audioEngine } from '../services/audioEngine';
 import { usePlayerStore } from '../store/playerStore';
+import { describeSmartShuffleDims } from '../utils/smartShuffle';
 
 export const QueueDrawer: React.FC = () => {
   const queueDrawerOpen = usePlayerStore((s) => s.queueDrawerOpen);
   const setQueueDrawerOpen = usePlayerStore((s) => s.setQueueDrawerOpen);
+  const setSmartShuffleModalOpen = usePlayerStore((s) => s.setSmartShuffleModalOpen);
+  const smartShuffleDims = usePlayerStore((s) => s.smartShuffleDims);
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
@@ -22,6 +26,7 @@ export const QueueDrawer: React.FC = () => {
   if (!queueDrawerOpen) return null;
 
   const canRankUpcoming = currentIndex >= 0 && queue.length - currentIndex - 1 >= 2;
+  const dimLabel = describeSmartShuffleDims(smartShuffleDims);
 
   const handleFlowRank = async () => {
     if (ranking) return;
@@ -46,6 +51,17 @@ export const QueueDrawer: React.FC = () => {
       >
         <div style={{ fontWeight: 600, fontSize: 15 }}>播放队列 ({queue.length})</div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {queue.length >= 2 && (
+            <Button
+              appearance="subtle"
+              size="small"
+              icon={<ArrowShuffle20Regular />}
+              title={`智能随机维度调节（当前：${dimLabel}）`}
+              onClick={() => setSmartShuffleModalOpen(true)}
+            >
+              维度
+            </Button>
+          )}
           {canRankUpcoming && (
             <Button
               appearance="subtle"
@@ -55,7 +71,7 @@ export const QueueDrawer: React.FC = () => {
               title="按 FlowRank 顺滑度重排后续待播歌曲"
               onClick={handleFlowRank}
             >
-              {ranking ? '排序中…' : '顺滑排序'}
+              {ranking ? '排序中…' : '顺滑'}
             </Button>
           )}
           <Button
